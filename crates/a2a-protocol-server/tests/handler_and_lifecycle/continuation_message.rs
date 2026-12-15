@@ -288,7 +288,7 @@ async fn only_a_task_that_waited_is_re_parked() {
 /// terminal `canceled` (independent review, 2026-10-23).
 #[tokio::test]
 async fn a_cancelled_follow_up_is_not_re_parked() {
-    use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+    use a2a_protocol_server::store::{EventLog, InMemoryTaskStore, TaskStore};
     use a2a_protocol_types::params::CancelTaskParams;
     use a2a_protocol_types::task::TaskId;
     use std::sync::Arc;

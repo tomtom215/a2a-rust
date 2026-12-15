@@ -67,7 +67,7 @@
 //!   unfinished ones past a longer one. A run's content (the conversation,
 //!   tool arguments and results, the trace) is in the entry's body, which
 //!   `ToolLoop::with_journal_cipher` (the `encryption` feature) seals with a
-//!   `ContentCipher`; without one the body is JSON.
+//!   `AeadCipher`; without one the body is JSON.
 //!
 //! The journal is the run's, not the task's: it is keyed by what the loop is
 //! given as its scope. Neither the task store's erasure nor the audit log's

@@ -130,7 +130,7 @@ async fn turn_claims_that_cannot_carry_a_dead_processs_ending_are_refused() {
 /// no tasks.
 #[tokio::test]
 async fn each_claim_store_says_what_it_keeps_and_finds() {
-    use crate::store::{Durability, TaskStore as _, TurnClaimStore as _};
+    use crate::store::{Durability, TaskRepository as _, TurnClaimStore as _};
     let db = Db::new();
     let on_file = SqliteTaskStore::new(&db.url()).await.unwrap();
     let claims = on_file.turn_claims().expect("the store's claims");

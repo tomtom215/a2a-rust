@@ -33,7 +33,7 @@ fn task(id: &str, state: TaskState) -> Task {
 /// Backdates a key so a policy measured in days can be tested in seconds.
 async fn age_key(store: &SqliteTaskStore, key: &str, seconds: i64) {
     sqlx::query(
-        "UPDATE idempotency_keys SET created_at = strftime('%Y-%m-%d %H:%M:%S','now', ?1) \
+        "UPDATE tenant_idempotency_keys SET created_at = strftime('%Y-%m-%d %H:%M:%S','now', ?1) \
          WHERE key = ?2",
     )
     .bind(format!("-{seconds} seconds"))
@@ -44,7 +44,7 @@ async fn age_key(store: &SqliteTaskStore, key: &str, seconds: i64) {
 }
 
 async fn key_count(store: &SqliteTaskStore) -> i64 {
-    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM idempotency_keys")
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tenant_idempotency_keys")
         .fetch_one(&store.pool)
         .await
         .expect("count keys")
@@ -90,7 +90,7 @@ async fn the_sweep_expires_old_keys_and_keeps_recent_ones() {
         "exactly the expired key, and the report says so"
     );
     let remaining: Vec<String> =
-        sqlx::query_scalar::<_, String>("SELECT key FROM idempotency_keys")
+        sqlx::query_scalar::<_, String>("SELECT key FROM tenant_idempotency_keys")
             .fetch_all(&store.pool)
             .await
             .expect("remaining");

@@ -370,7 +370,12 @@ pub async fn a_turns_terminal_event_is_logged_before_its_claim_is_released(db: &
     let deadline = Instant::now() + Duration::from_secs(10);
     for task in &tasks {
         loop {
-            let log = store.read_events(&task.id, 0, 100).await.expect("log");
+            let log = store
+                .event_log()
+                .expect("event log")
+                .read_events(&task.id, 0, 100)
+                .await
+                .expect("log");
             let last = log.last().map(|e| match &e.event {
                 a2a_protocol_types::events::StreamResponse::StatusUpdate(u) => Some(u.status.state),
                 _ => None,

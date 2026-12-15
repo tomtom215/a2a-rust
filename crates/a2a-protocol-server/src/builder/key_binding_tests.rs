@@ -18,7 +18,10 @@ use a2a_protocol_types::task::{Task, TaskId};
 
 use super::{authenticated, durable, refusal};
 use crate::profile::Profile;
-use crate::store::{Durability, IdempotencyClaim, InMemoryTaskStore, TaskStore};
+use crate::store::{
+    Durability, IdempotencyClaim, IdempotencyHolder, IdempotencyStore, InMemoryTaskStore,
+    RequestFingerprint, TaskRepository, TaskStore,
+};
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
@@ -40,7 +43,7 @@ impl OwnStore {
     }
 }
 
-impl TaskStore for OwnStore {
+impl TaskRepository for OwnStore {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -62,11 +65,21 @@ impl TaskStore for OwnStore {
     fn health_verified(&self) -> bool {
         true
     }
-    fn supports_idempotency(&self) -> bool {
-        self.keys
-    }
+}
+
+impl IdempotencyStore for OwnStore {
     fn binds_request_content(&self) -> bool {
         self.binds
+    }
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a RequestFingerprint,
+    ) -> Fut<'a, IdempotencyClaim> {
+        self.inner
+            .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
     }
     fn claim_idempotency_key<'a>(
         &'a self,
@@ -75,6 +88,24 @@ impl TaskStore for OwnStore {
         task_id: &'a TaskId,
     ) -> Fut<'a, IdempotencyClaim> {
         self.inner.claim_idempotency_key(key, message_id, task_id)
+    }
+    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
+        self.inner.commit_idempotency_key(key, task_id)
+    }
+    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
+        self.inner.release_idempotency_key(key)
+    }
+    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
+        self.inner.release_idempotency_key_for(key, task_id)
+    }
+    fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
+        self.inner.idempotency_holder(key)
+    }
+}
+
+impl TaskStore for OwnStore {
+    fn idempotency_store(&self) -> Option<&dyn IdempotencyStore> {
+        self.keys.then_some(self)
     }
 }
 

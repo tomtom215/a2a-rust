@@ -17,7 +17,7 @@ use std::time::Duration;
 use a2a_protocol_server::agent_executor;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{HandlerLimits, RequestHandler};
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository};
 use a2a_protocol_server::streaming::EventQueueReader;
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::params::TaskIdParams;

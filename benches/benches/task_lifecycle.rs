@@ -31,7 +31,7 @@ use a2a_benchmarks::fixtures;
 use a2a_benchmarks::server;
 
 use a2a_protocol_client::ClientBuilder;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository};
 use a2a_protocol_server::streaming::{EventQueueManager, EventQueueReader, EventQueueWriter};
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState};

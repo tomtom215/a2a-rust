@@ -64,7 +64,7 @@ impl Wrapped {
     }
 }
 
-impl TaskStore for Wrapped {
+impl crate::store::TaskRepository for Wrapped {
     fn save<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
         self.inner.save(t)
     }
@@ -80,9 +80,9 @@ impl TaskStore for Wrapped {
     fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        self.log
-    }
+}
+
+impl crate::store::EventLog for Wrapped {
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         self.inner.append_event(id, seq, e)
     }
@@ -106,8 +106,17 @@ impl TaskStore for Wrapped {
             None => self.inner.earliest_event_seq(id),
         }
     }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> F<'a, u64> {
+        self.inner.trim_event_log(id, below)
+    }
     fn hold_events(&self, id: &TaskId, after: u64) -> Option<EventHold> {
         self.inner.hold_events(id, after)
+    }
+}
+
+impl TaskStore for Wrapped {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        self.log.then_some(self as &dyn crate::store::EventLog)
     }
 }
 
@@ -173,6 +182,8 @@ async fn log(handler: &RequestHandler, id: &TaskId, positions: &[u64]) {
         );
         handler
             .task_store
+            .event_log()
+            .expect("event log")
             .append_event(id, seq, &event)
             .await
             .expect("append");

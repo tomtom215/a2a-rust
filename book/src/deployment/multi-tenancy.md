@@ -280,9 +280,9 @@ counts as finished for this too.)
 tenant stores have no total; size their tables with the database.
 
 ```rust
-use a2a_protocol_server::{TenantAwareInMemoryTaskStore, TenantStoreConfig};
+use a2a_protocol_server::{InMemoryTaskStore, TenantStoreConfig};
 
-let store = TenantAwareInMemoryTaskStore::with_config(
+let store = InMemoryTaskStore::with_tenant_config(
     TenantStoreConfig::default().with_max_total_tasks(100_000),
 );
 assert_eq!(store.total_tasks(), Some(0));
@@ -353,11 +353,11 @@ store (`with_task_store_arc`, `with_push_config_store_arc`) to call it.
 ```rust
 # async fn run() {
 use std::sync::Arc;
-use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::push::InMemoryPushConfigStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 
-let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
-let webhooks = Arc::new(TenantAwareInMemoryPushConfigStore::new());
+let tasks = Arc::new(InMemoryTaskStore::new());
+let webhooks = Arc::new(InMemoryPushConfigStore::new());
 // ... builder.with_task_store_arc(tasks.clone()).with_push_config_store_arc(webhooks.clone())
 
 let caller = a2a_protocol_server::auth::caller_id::bearer("alice");

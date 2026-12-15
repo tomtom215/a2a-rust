@@ -86,7 +86,7 @@ async fn scratch(tag: &str) -> (sqlx::PgConnection, String, String) {
 #[tokio::test]
 #[ignore = "needs a live PostgreSQL (A2A_TEST_POSTGRES_URL)"]
 async fn a_role_with_only_data_privileges_starts_a_store_its_owner_made() {
-    use crate::store::{PostgresTaskStore, TaskStore};
+    use crate::store::{PostgresTaskStore, TaskRepository};
     use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
     use sqlx::Connection as _;
 
@@ -301,7 +301,8 @@ async fn a_replica_start_does_not_stall_writes_behind_an_open_one() {
         .await
         .expect("begin");
     sqlx::query(
-        "INSERT INTO tasks (id, context_id, state, data) VALUES ('held', 'c', 'working', '{}')",
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data) \
+         VALUES ('', 'held', 'c', 'working', '{}')",
     )
     .execute(&mut open)
     .await
@@ -314,7 +315,8 @@ async fn a_replica_start_does_not_stall_writes_behind_an_open_one() {
         .await
         .expect("set");
     let wrote = sqlx::query(
-        "INSERT INTO tasks (id, context_id, state, data) VALUES ('third', 'c', 'working', '{}')",
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data) \
+         VALUES ('', 'third', 'c', 'working', '{}')",
     )
     .execute(&mut third)
     .await;

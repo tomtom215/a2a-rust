@@ -16,21 +16,15 @@ pub mod outbox;
 mod pinning;
 mod request;
 pub mod sender;
-pub mod tenant_config_store;
 pub mod webhook;
 
 #[cfg(feature = "sqlite")]
 pub mod sqlite_config_store;
-#[cfg(feature = "sqlite")]
-pub mod tenant_sqlite_config_store;
 
 #[cfg(feature = "postgres")]
 pub mod postgres_config_store;
-#[cfg(feature = "postgres")]
-pub mod tenant_postgres_config_store;
 
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub use cipher::PushConfigCipher;
+pub use a2a_protocol_types::cipher::AeadCipher;
 pub use config_store::{InMemoryPushConfigStore, PushConfigStore};
 #[cfg(feature = "postgres")]
 pub use outbox::PostgresPushOutbox;
@@ -42,20 +36,15 @@ pub use outbox::{
 };
 pub use request::{current_delivery_id, with_delivery_id};
 pub use sender::{HttpPushSender, PushRetryPolicy, PushSender};
-pub use tenant_config_store::TenantAwareInMemoryPushConfigStore;
 pub use webhook::{WEBHOOK_ID_HEADER, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER};
 #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
 pub use webhook::{WebhookSigningAlg, WebhookSigningConfig};
 
 #[cfg(feature = "sqlite")]
 pub use sqlite_config_store::SqlitePushConfigStore;
-#[cfg(feature = "sqlite")]
-pub use tenant_sqlite_config_store::TenantAwareSqlitePushConfigStore;
 
 #[cfg(feature = "postgres")]
 pub use postgres_config_store::PostgresPushConfigStore;
-#[cfg(feature = "postgres")]
-pub use tenant_postgres_config_store::TenantAwarePostgresPushConfigStore;
 
 /// Whether `event` ends a turn: a terminal or interrupted status. Here, below
 /// the handler, because the outbox and push health decide by it as the

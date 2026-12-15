@@ -8,15 +8,15 @@ mod shared;
 
 use std::sync::Arc;
 
-use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::push::InMemoryPushConfigStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::store::caller_keys::CallerErasure;
 use shared::{alice_is_erased_and_bob_is_not, handler};
 
 #[tokio::test]
 async fn erase_caller_removes_a_callers_data_from_the_in_memory_stores() {
-    let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
-    let push = Arc::new(TenantAwareInMemoryPushConfigStore::new());
+    let tasks = Arc::new(InMemoryTaskStore::new());
+    let push = Arc::new(InMemoryPushConfigStore::new());
     let h = handler(tasks.clone(), push.clone());
     let erase = Box::pin(async {
         (
@@ -36,16 +36,16 @@ async fn erase_caller_removes_a_callers_data_from_the_in_memory_stores() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn erase_caller_removes_a_callers_data_from_the_sqlite_stores() {
-    use a2a_protocol_server::push::TenantAwareSqlitePushConfigStore;
-    use a2a_protocol_server::store::TenantAwareSqliteTaskStore;
+    use a2a_protocol_server::push::SqlitePushConfigStore;
+    use a2a_protocol_server::store::SqliteTaskStore;
 
     let tasks = Arc::new(
-        TenantAwareSqliteTaskStore::new("sqlite::memory:")
+        SqliteTaskStore::new("sqlite::memory:")
             .await
             .expect("task store"),
     );
     let push = Arc::new(
-        TenantAwareSqlitePushConfigStore::new("sqlite::memory:")
+        SqlitePushConfigStore::new("sqlite::memory:")
             .await
             .expect("push store"),
     );

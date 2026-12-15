@@ -48,7 +48,7 @@
 //! # The limit that is not here
 //!
 //! A per-tenant cap on *stored tasks* lives on the store, as
-//! [`TenantAwareInMemoryTaskStore::with_tenant_override`](crate::TenantAwareInMemoryTaskStore::with_tenant_override),
+//! [`InMemoryTaskStore::with_tenant_override`](crate::InMemoryTaskStore::with_tenant_override),
 //! because only the store can enforce it — a store is constructed
 //! independently and handed to the builder, and never sees a
 //! `PerTenantConfig`. `TenantLimits::max_stored_tasks`, which tried to be it

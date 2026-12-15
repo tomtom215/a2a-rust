@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::store::{
-    InMemoryTaskStore, TaskStore, TenantAwareInMemoryTaskStore, TenantContext,
+    EventLog, InMemoryTaskStore, TaskRepository, TaskStore, TenantContext,
 };
 use a2a_protocol_server::{EventEmitter, agent_executor};
 use a2a_protocol_types::message::{Message, Part};
@@ -23,7 +23,7 @@ async fn the_in_memory_store_keeps_the_applied_position() {
 
 #[tokio::test]
 async fn the_tenant_aware_in_memory_store_keeps_the_applied_position() {
-    let store = TenantAwareInMemoryTaskStore::new();
+    let store = InMemoryTaskStore::new();
     TenantContext::scope("acme", keeps_the_applied_position(&store)).await;
 }
 
@@ -39,7 +39,7 @@ async fn the_sqlite_store_keeps_the_applied_position() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn the_tenant_aware_sqlite_store_keeps_the_applied_position() {
-    let store = a2a_protocol_server::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let store = a2a_protocol_server::store::SqliteTaskStore::new("sqlite::memory:")
         .await
         .expect("store");
     TenantContext::scope("acme", keeps_the_applied_position(&store)).await;
@@ -130,7 +130,7 @@ async fn the_migrated_sqlite_store_keeps_the_applied_position() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn a_sqlite_database_from_before_the_column_gains_it() {
-    use a2a_protocol_server::store::{SqliteTaskStore, TenantAwareSqliteTaskStore};
+    use a2a_protocol_server::store::SqliteTaskStore;
 
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
@@ -161,11 +161,11 @@ async fn a_sqlite_database_from_before_the_column_gains_it() {
         .await
         .expect("opened again");
 
-    let tenants = TenantAwareSqliteTaskStore::from_pool(pool.clone())
+    let tenants = SqliteTaskStore::from_pool(pool.clone())
         .await
         .expect("opened");
     TenantContext::scope("acme", keeps_the_applied_position(&tenants)).await;
-    TenantAwareSqliteTaskStore::from_pool(pool)
+    SqliteTaskStore::from_pool(pool)
         .await
         .expect("opened again");
 }

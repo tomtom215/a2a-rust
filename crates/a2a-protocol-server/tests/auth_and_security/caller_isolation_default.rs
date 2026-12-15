@@ -182,8 +182,7 @@ async fn explicit_isolation_refuses_an_unidentified_caller() {
 }
 
 /// With no interceptor that authenticates there is nobody to tell apart:
-/// callers share, and the stores stay the plain in-memory ones, which serve
-/// only the default tenant.
+/// callers share within a partition, while unified stores keep tenants apart.
 #[tokio::test]
 async fn without_an_authenticating_interceptor_nothing_changes() {
     let h = RequestHandlerBuilder::new(Worker)
@@ -193,12 +192,14 @@ async fn without_an_authenticating_interceptor_nothing_changes() {
     let id = start(&h, &named("alice")).await.expect("start");
     assert!(reads(&h, &id, &named("bob")).await, "nobody is identified");
 
+    // Unified built-in stores partition natively by tenant, so a task saved
+    // in the default partition is not visible in tenant "acme".
     let tenanted = h
         .on_get_task(TaskQueryParams::new(&id).with_tenant("acme"), None)
         .await;
     assert!(
-        matches!(tenanted, Err(ServerError::UnsupportedOperation(_))),
-        "the plain store cannot keep tenants apart: {tenanted:?}"
+        matches!(tenanted, Err(ServerError::TaskNotFound(_))),
+        "tenant acme must not see default-partition task: {tenanted:?}"
     );
 }
 
@@ -206,20 +207,63 @@ async fn without_an_authenticating_interceptor_nothing_changes() {
 /// does not is refused, naming both ways out; sharing accepts it.
 #[test]
 fn by_default_a_store_that_cannot_partition_is_refused() {
+    use a2a_protocol_server::store::{TaskRepository, TaskStore};
+    use a2a_protocol_types::error::A2aResult;
+    use a2a_protocol_types::params::ListTasksParams;
+    use a2a_protocol_types::responses::TaskListResponse;
+    use a2a_protocol_types::task::{Task, TaskId};
+    use std::future::Future;
+    use std::pin::Pin;
+
+    struct Unisolated(InMemoryTaskStore);
+    impl TaskRepository for Unisolated {
+        fn save<'a>(
+            &'a self,
+            t: &'a Task,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            self.0.save(t)
+        }
+        fn get<'a>(
+            &'a self,
+            id: &'a TaskId,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
+            self.0.get(id)
+        }
+        fn list<'a>(
+            &'a self,
+            p: &'a ListTasksParams,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> {
+            self.0.list(p)
+        }
+        fn insert_if_absent<'a>(
+            &'a self,
+            t: &'a Task,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+            self.0.insert_if_absent(t)
+        }
+        fn delete<'a>(
+            &'a self,
+            id: &'a TaskId,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            self.0.delete(id)
+        }
+    }
+    impl TaskStore for Unisolated {}
+
     let err = RequestHandlerBuilder::new(Worker)
         .without_agent_card()
         .with_interceptor(NamesSomeCallers)
-        .with_task_store(InMemoryTaskStore::new())
+        .with_task_store(Unisolated(InMemoryTaskStore::new()))
         .build()
         .expect_err("callers are isolated by default");
     let why = err.to_string();
-    assert!(why.contains("TenantAware"), "{why}");
+    assert!(why.contains("tenant-isolating"), "{why}");
     assert!(why.contains("share_tasks_across_callers()"), "{why}");
 
     RequestHandlerBuilder::new(Worker)
         .without_agent_card()
         .with_interceptor(NamesSomeCallers)
-        .with_task_store(InMemoryTaskStore::new())
+        .with_task_store(Unisolated(InMemoryTaskStore::new()))
         .share_tasks_across_callers()
         .build()
         .expect("sharing needs no partitions");

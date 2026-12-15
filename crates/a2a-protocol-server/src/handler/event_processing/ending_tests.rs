@@ -235,7 +235,7 @@ async fn a_saturated_lane_keeps_the_ending_and_delivers_it_last() {
 /// A task store whose log refuses every append, as unavailable.
 struct LogDown(InMemoryTaskStore);
 
-impl crate::store::TaskStore for LogDown {
+impl crate::store::TaskRepository for LogDown {
     fn save<'a>(&'a self, task: &'a a2a_protocol_types::task::Task) -> Fut<'a, ()> {
         self.0.save(task)
     }
@@ -254,9 +254,9 @@ impl crate::store::TaskStore for LogDown {
     fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
         self.0.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+}
+
+impl crate::store::EventLog for LogDown {
     fn append_event<'a>(&'a self, _: &'a TaskId, _: u64, _: &'a StreamResponse) -> Fut<'a, ()> {
         Box::pin(async {
             Err(a2a_protocol_types::error::A2aError::unavailable(
@@ -280,6 +280,15 @@ impl crate::store::TaskStore for LogDown {
     }
     fn event_log_covers<'a>(&'a self, id: &'a TaskId, after: u64) -> Fut<'a, bool> {
         self.0.event_log_covers(id, after)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> Fut<'a, u64> {
+        self.0.trim_event_log(id, below)
+    }
+}
+
+impl crate::store::TaskStore for LogDown {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        Some(self)
     }
 }
 

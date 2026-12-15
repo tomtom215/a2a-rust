@@ -87,10 +87,53 @@ struct GatedGetStore {
     gate: watch::Receiver<bool>,
 }
 
-impl TaskStore for GatedGetStore {
-    fn supports_idempotency(&self) -> bool {
-        true
+impl a2a_protocol_server::store::TaskRepository for GatedGetStore {
+    fn save<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.inner.save(task)
     }
+    fn get<'a>(
+        &'a self,
+        id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
+        let mut slot = self.armed.lock().expect("mutex");
+        let should_pause = slot.as_ref().is_some_and(|target| target == id);
+        if should_pause {
+            *slot = None;
+        }
+        drop(slot);
+        Box::pin(async move {
+            if should_pause {
+                let mut gate = self.gate.clone();
+                self.entered.notify_one();
+                let _ = gate.wait_for(|&open| open).await;
+            }
+            self.inner.get(id).await
+        })
+    }
+    fn list<'a>(
+        &'a self,
+        params: &'a ListTasksParams,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> {
+        self.inner.list(params)
+    }
+    fn insert_if_absent<'a>(
+        &'a self,
+        task: &'a Task,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        self.inner.insert_if_absent(task)
+    }
+    fn delete<'a>(
+        &'a self,
+        id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.inner.delete(id)
+    }
+}
+
+impl a2a_protocol_server::store::IdempotencyStore for GatedGetStore {
     fn binds_request_content(&self) -> bool {
         true
     }
@@ -148,48 +191,11 @@ impl TaskStore for GatedGetStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<IdempotencyHolder>>> + Send + 'a>> {
         self.inner.idempotency_holder(key)
     }
-    fn save<'a>(
-        &'a self,
-        task: &'a Task,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.inner.save(task)
-    }
-    fn get<'a>(
-        &'a self,
-        id: &'a TaskId,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
-        let mut slot = self.armed.lock().expect("mutex");
-        let should_pause = slot.as_ref().is_some_and(|target| target == id);
-        if should_pause {
-            *slot = None;
-        }
-        drop(slot);
-        Box::pin(async move {
-            if should_pause {
-                let mut gate = self.gate.clone();
-                self.entered.notify_one();
-                let _ = gate.wait_for(|&open| open).await;
-            }
-            self.inner.get(id).await
-        })
-    }
-    fn list<'a>(
-        &'a self,
-        params: &'a ListTasksParams,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> {
-        self.inner.list(params)
-    }
-    fn insert_if_absent<'a>(
-        &'a self,
-        task: &'a Task,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
-        self.inner.insert_if_absent(task)
-    }
-    fn delete<'a>(
-        &'a self,
-        id: &'a TaskId,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.inner.delete(id)
+}
+
+impl TaskStore for GatedGetStore {
+    fn idempotency_store(&self) -> Option<&dyn a2a_protocol_server::store::IdempotencyStore> {
+        Some(self)
     }
 }
 
@@ -264,11 +270,15 @@ async fn verify_pending_crash_returns_overloaded(long_store: Arc<dyn TaskStore>)
     let msg_id = MessageId::new("msg-crash-1");
     let crashed_task_id = TaskId::new("crashed-before-save");
     let claim = long_store
+        .idempotency_store()
+        .expect("idempotency")
         .claim_idempotency_key(KEY_A, &msg_id, &crashed_task_id)
         .await
         .expect("initial claim succeeds");
     assert_eq!(claim, IdempotencyClaim::Claimed);
     let holder = long_store
+        .idempotency_store()
+        .expect("idempotency")
         .idempotency_holder(KEY_A)
         .await
         .expect("holder")
@@ -303,6 +313,8 @@ async fn verify_expired_pending_recovers_and_fences(short_store: Arc<dyn TaskSto
     let crashed_id = TaskId::new("crashed-short");
     assert_eq!(
         short_store
+            .idempotency_store()
+            .expect("idempotency")
             .claim_idempotency_key(KEY_B, &MessageId::new("msg-recover"), &crashed_id)
             .await
             .expect("claim"),
@@ -312,7 +324,12 @@ async fn verify_expired_pending_recovers_and_fences(short_store: Arc<dyn TaskSto
     // Wait strictly past the 60ms pending lease (lease expiry is the subject).
     tokio::time::sleep(Duration::from_millis(90)).await;
     assert_eq!(
-        short_store.idempotency_holder(KEY_B).await.expect("peek"),
+        short_store
+            .idempotency_store()
+            .expect("idempotency")
+            .idempotency_holder(KEY_B)
+            .await
+            .expect("peek"),
         None,
         "expired pending claim must not appear held"
     );
@@ -355,6 +372,8 @@ async fn verify_committed_fencing_and_sweep(
     winner_id: &TaskId,
 ) {
     let committed_holder = store
+        .idempotency_store()
+        .expect("idempotency")
         .idempotency_holder(KEY_B)
         .await
         .expect("holder")
@@ -367,17 +386,23 @@ async fn verify_committed_fencing_and_sweep(
 
     assert!(
         !store
+            .idempotency_store()
+            .expect("idempotency")
             .commit_idempotency_key(KEY_B, crashed_id)
             .await
             .expect("stale commit check"),
         "stale replica must be fenced out of committing"
     );
     store
+        .idempotency_store()
+        .expect("idempotency")
         .release_idempotency_key_for(KEY_B, crashed_id)
         .await
         .expect("fenced release");
     assert_eq!(
         store
+            .idempotency_store()
+            .expect("idempotency")
             .idempotency_holder(KEY_B)
             .await
             .expect("holder")
@@ -463,7 +488,7 @@ impl Drop for TempSqliteDb {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn crash_between_key_claim_and_task_save_recovers_on_sqlite_and_tenant_sqlite() {
-    use a2a_protocol_server::store::{SqliteTaskStore, TenantAwareSqliteTaskStore};
+    use a2a_protocol_server::store::SqliteTaskStore;
 
     let db_short = TempSqliteDb::new("idem-short");
     let db_long = TempSqliteDb::new("idem-long");
@@ -484,13 +509,13 @@ async fn crash_between_key_claim_and_task_save_recovers_on_sqlite_and_tenant_sql
     let db_t_short = TempSqliteDb::new("tidem-short");
     let db_t_long = TempSqliteDb::new("tidem-long");
     let t_short = Arc::new(
-        TenantAwareSqliteTaskStore::new(&db_t_short.url())
+        SqliteTaskStore::new(&db_t_short.url())
             .await
             .expect("tenant sqlite short")
             .with_idempotency_pending_lease(Duration::from_millis(60)),
     );
     let t_long = Arc::new(
-        TenantAwareSqliteTaskStore::new(&db_t_long.url())
+        SqliteTaskStore::new(&db_t_long.url())
             .await
             .expect("tenant sqlite long")
             .with_idempotency_pending_lease(Duration::from_secs(30)),

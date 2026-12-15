@@ -246,6 +246,7 @@ impl RequestHandler {
                 .steering
                 .map(|config| std::sync::Arc::new(Inbox::new(config.inbox_capacity())));
             ctx.inbox.clone_from(&inbox);
+            ctx.turn_checkpoints.clone_from(&self.turn_checkpoints);
             if let Some(config) = params.configuration.as_ref() {
                 ctx = ctx.with_accepted_output_modes(config.accepted_output_modes.clone());
             }

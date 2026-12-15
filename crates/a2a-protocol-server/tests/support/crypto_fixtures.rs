@@ -12,7 +12,7 @@ use std::sync::Arc;
 use a2a_protocol_server::audit::record::{Actor, AuditRecord, digest_value};
 use a2a_protocol_server::audit::{AuditLog, AuditPrivacy, InMemoryAuditStore};
 use a2a_protocol_server::push::{PushConfigStore, SqlitePushConfigStore};
-use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher, EncryptedTaskStore};
+use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher, EncryptedTaskStore};
 use a2a_protocol_server::store::tenant::TenantContext;
 use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
 use a2a_protocol_types::artifact::Artifact;
@@ -142,8 +142,15 @@ impl Group {
             }
             Some(seq) => {
                 to.save(&self.task(Vec::new())).await?;
-                to.append_event(&self.task, seq, &self.event(parts)).await?;
-                let events = from.read_events(&self.task, seq - 1, 1).await?;
+                to.event_log()
+                    .expect("event log")
+                    .append_event(&self.task, seq, &self.event(parts))
+                    .await?;
+                let events = from
+                    .event_log()
+                    .expect("event log")
+                    .read_events(&self.task, seq - 1, 1)
+                    .await?;
                 let event = events
                     .into_iter()
                     .find(|e| e.seq == seq)
@@ -245,7 +252,7 @@ pub async fn generate() -> Value {
         ("long, non-ASCII context", &ring, long, "[\"é\",1]"),
         ("sealed by the older key", &old, b"rotated".to_vec(), "ctx"),
     ] {
-        let sealed = ContentCipher::seal(by, plaintext.clone(), aad.as_bytes())
+        let sealed = AeadCipher::seal(by, plaintext.clone(), aad.as_bytes())
             .await
             .expect("seal");
         cipher.push(

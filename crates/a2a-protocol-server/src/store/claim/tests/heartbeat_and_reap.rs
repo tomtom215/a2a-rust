@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
-use crate::store::{ClaimedAbandoned, Handed, PostgresTaskStore, TaskStore, TurnClaimStore};
+use crate::store::{ClaimedAbandoned, Handed, PostgresTaskStore, TaskRepository, TurnClaimStore};
 
 const HEARTBEAT_TASK_COUNT: usize = 200;
 const REAP_TASK_COUNT: i64 = 1_000;
@@ -204,8 +204,8 @@ async fn seed_killed_replica_tasks(pool: &PgPool, total: i64) {
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO tasks (id, context_id, state, data, updated_at)
-         SELECT 'dead-' || g, 'ctx-' || g, 'TASK_STATE_WORKING',
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
+         SELECT '', 'dead-' || g, 'ctx-' || g, 'TASK_STATE_WORKING',
                 jsonb_build_object('id', 'dead-' || g, 'contextId', 'ctx-' || g,
                                    'status', jsonb_build_object('state', 'TASK_STATE_WORKING')),
                 now() - interval '2 minutes' - g * interval '1 millisecond'
@@ -276,7 +276,7 @@ async fn parallel_skip_locked_reaper_recovers_1000_killed_replica_tasks_with_zer
 
     seed_killed_replica_tasks(&pool, REAP_TASK_COUNT).await;
     let handed_off: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE hand_off_until IS NOT NULL")
+        sqlx::query_scalar("SELECT COUNT(*) FROM tenant_tasks WHERE hand_off_until IS NOT NULL")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -457,10 +457,13 @@ async fn concurrent_heartbeat_promotion_blocks_epq_takeover_cancel_miss_and_lega
     });
     let pool_for_legacy = pool.clone();
     let legacy = tokio::spawn(async move {
-        sqlx::query("UPDATE tasks SET state = 'TASK_STATE_WORKING' WHERE id = 'epq-legacy'")
-            .execute(&pool_for_legacy)
-            .await
-            .expect_err("legacy unmarked write must be refused while live")
+        sqlx::query(
+            "UPDATE tenant_tasks SET state = 'TASK_STATE_WORKING' \
+             WHERE tenant_id = '' AND id = 'epq-legacy'",
+        )
+        .execute(&pool_for_legacy)
+        .await
+        .expect_err("legacy unmarked write must be refused while live")
     });
 
     tokio::time::sleep(Duration::from_millis(80)).await;

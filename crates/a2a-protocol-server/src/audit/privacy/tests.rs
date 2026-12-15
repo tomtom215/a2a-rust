@@ -27,7 +27,7 @@ pub(super) const BOB: &str = "bearer:bob@example.test";
 pub(super) const DPO: &str = "bearer:dpo@example.test";
 pub(super) const SECRET: &str = "the quarterly figures";
 
-pub(super) fn kek(byte: u8) -> Arc<dyn ContentCipher> {
+pub(super) fn kek(byte: u8) -> Arc<dyn AeadCipher> {
     Arc::new(Aes256GcmCipher::new("kek-1", [byte; AES_256_KEY_LEN]).unwrap())
 }
 

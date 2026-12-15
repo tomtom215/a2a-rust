@@ -13,8 +13,8 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::super::{ClaimLost, ClaimRelease};
 use super::TTL;
-use crate::store::TaskStore;
 use crate::store::tenant::TenantContext;
+use crate::store::{TaskRepository, TaskStore};
 
 fn task(id: &str, state: TaskState) -> Task {
     Task::new(TaskId::new(id), ContextId::new("c"), TaskStatus::new(state))
@@ -72,6 +72,8 @@ async fn kept_when_ended(store: &dyn TaskStore, run: &str) {
             ClaimRelease::KeptEnded
         );
         store
+            .event_log()
+            .expect("event log")
             .append_event(&TaskId::new(id.as_str()), 1, &ending(&id))
             .await
             .expect("the ending is appended under the kept claim");
@@ -136,7 +138,7 @@ async fn sqlite_releases_unless_ended() {
         .await
         .unwrap();
     contract(&store).await;
-    let tenant = crate::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let tenant = crate::store::SqliteTaskStore::new("sqlite::memory:")
         .await
         .unwrap();
     contract(&tenant).await;
@@ -148,12 +150,7 @@ async fn sqlite_releases_unless_ended() {
 async fn postgres_releases_unless_ended() {
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     contract(&crate::store::PostgresTaskStore::new(&url).await.unwrap()).await;
-    contract(
-        &crate::store::TenantAwarePostgresTaskStore::new(&url)
-            .await
-            .unwrap(),
-    )
-    .await;
+    contract(&crate::store::PostgresTaskStore::new(&url).await.unwrap()).await;
 }
 
 /// The interleaving on PostgreSQL, held open by hand: a turn's terminal
@@ -178,7 +175,8 @@ async fn postgres_release_waits_for_a_terminal_write_in_flight() {
     // The store's own fence, as a turn's write carries it: this release's
     // mark, and the claim locked `FOR KEY SHARE`.
     let done = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE tasks SET state = 'TASK_STATE_COMPLETED' WHERE id = $1 AND {}",
+        "UPDATE tenant_tasks SET state = 'TASK_STATE_COMPLETED' \
+         WHERE tenant_id = '' AND id = $1 AND {}",
         crate::store::claim::fence_sql!(postgres "$2::text", "$1")
     )))
     .bind(&id)

@@ -100,7 +100,7 @@ use std::sync::Arc;
 use a2a_protocol_server::audit::{AuditLog, AuditPrivacy, InMemoryAuditStore};
 use a2a_protocol_server::profile::{ExternalControl, Profile};
 use a2a_protocol_server::push::HttpPushSender;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, EncryptedTaskStore};
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder};
 # struct MyAgent;
@@ -115,7 +115,7 @@ let log = AuditLog::new(Arc::new(InMemoryAuditStore::new()))
 
 let task_cipher = Aes256GcmCipher::new("tasks-2026-10", kms_key("tasks"))?;
 let task_store = EncryptedTaskStore::new(
-    TenantAwareInMemoryTaskStore::new(),
+    InMemoryTaskStore::new(),
     task_cipher.into_arc(),
 );
 

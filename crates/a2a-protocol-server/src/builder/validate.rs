@@ -183,6 +183,12 @@ impl RequestHandlerBuilder {
         }
         if self
             .profiles
+            .contains(&crate::profile::ProfileKind::DelegatedFleet)
+        {
+            self.check_delegated_fleet()?;
+        }
+        if self
+            .profiles
             .contains(&crate::profile::ProfileKind::MultiTenant)
         {
             self.check_multi_tenant()?;

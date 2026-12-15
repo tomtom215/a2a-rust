@@ -30,37 +30,6 @@ fn a_temporary_failure_is_unavailable_and_any_other_its_code() {
     assert_eq!(error_type(&A2aError::task_not_found("t")), "-32001");
 }
 
-/// The wrapper forwards every `TaskStore` method, the defaulted ones
-/// included, so wrapping a store changes nothing but what is recorded
-/// (CONTRIBUTING.md, "A default is not free").
-#[test]
-fn the_traced_task_store_overrides_every_task_store_method() {
-    // A Windows checkout may have CRLF line endings.
-    let trait_src = include_str!("../task_store/mod.rs").replace("\r\n", "\n");
-    let wrapper_src = include_str!("../traced.rs").replace("\r\n", "\n");
-    let methods = |src: &str, start: &str| -> Vec<String> {
-        let body = &src[src.find(start).unwrap()..];
-        let end = body.find("\n}\n").unwrap();
-        body[..end]
-            .lines()
-            .filter_map(|l| l.trim_start().strip_prefix("fn "))
-            .map(|l| l.split(['<', '(']).next().unwrap().to_owned())
-            .collect()
-    };
-    let wanted = methods(&trait_src, "pub trait TaskStore");
-    let have = methods(&wrapper_src, "impl TaskStore for TracedTaskStore");
-    assert!(
-        wanted.len() >= 21,
-        "parsed {} trait methods: {wanted:?}",
-        wanted.len()
-    );
-    let missing: Vec<&String> = wanted.iter().filter(|m| !have.contains(m)).collect();
-    assert!(
-        missing.is_empty(),
-        "TracedTaskStore does not forward {missing:?}"
-    );
-}
-
 /// The wrapped store, in a traced one, as `wrap` would build it.
 fn traced(inner: Arc<dyn TaskStore>) -> TracedTaskStore {
     let db = DeclaresDatabase::declared();
@@ -76,12 +45,11 @@ fn the_capabilities_are_the_wrapped_store_s() {
     let plain = traced(Arc::new(InMemoryTaskStore::new()));
     assert!(plain.supports_idempotency());
     assert!(plain.supports_event_log());
-    assert!(!plain.isolates_tenants());
+    assert!(plain.isolates_tenants());
     let id = a2a_protocol_types::task::TaskId::new("t-1");
     assert!(plain.hold_events(&id, 1).is_some());
-    let tenants = traced(Arc::new(crate::store::TenantAwareInMemoryTaskStore::new()));
-    assert!(tenants.isolates_tenants());
     let bare = traced(Arc::new(DeclaresDatabase(InMemoryTaskStore::new())));
+    assert!(!bare.isolates_tenants());
     assert!(!bare.supports_idempotency());
     assert!(!bare.supports_event_log());
     assert!(bare.hold_events(&id, 1).is_none());

@@ -56,7 +56,7 @@ impl Observed {
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for Observed {
+impl a2a_protocol_server::store::TaskRepository for Observed {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         Box::pin(async move {
             let result = self.inner.save(task).await;
@@ -140,43 +140,16 @@ impl TaskStore for Observed {
     fn count<'a>(&'a self) -> Fut<'a, u64> {
         self.inner.count()
     }
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
+}
+
+impl TaskStore for Observed {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        self.inner.event_log()
     }
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
+    fn idempotency_store(&self) -> Option<&dyn a2a_protocol_server::store::IdempotencyStore> {
+        self.inner.idempotency_store()
     }
-    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key(key)
-    }
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
-    }
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> Fut<'a, ()> {
-        self.inner.append_event(task_id, seq, event)
-    }
-    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(task_id)
-    }
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> Fut<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(task_id, after_seq, limit)
-    }
-    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.inner.earliest_event_seq(task_id)
+    fn event_bus(&self) -> Option<&dyn a2a_protocol_server::store::EventBus> {
+        self.inner.event_bus()
     }
 }

@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher};
+use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher};
 
 /// A warning at half the limit and one at nine tenths, and none otherwise:
 /// the operator hears before the refusal. Limit 10: the 5th and the 9th.

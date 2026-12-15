@@ -5,7 +5,7 @@
 //! - plain `PostgresTaskStore` (v10 embedded history -> v12 `a2a_task_messages`,
 //!   v10 idempotency key -> v11 `pending_until`, v10 claim -> v13 heartbeat renewal,
 //!   v14 retention/expiry indexes)
-//! - `TenantAwarePostgresTaskStore` + `EncryptedTaskStore` + caller partitions
+//! - `PostgresTaskStore` + `EncryptedTaskStore` + caller partitions
 //! - `PostgresAuditStore` legacy migration & `a2a_audit_chains` catalog backfill.
 
 #![cfg(all(feature = "audit", feature = "encryption"))]
@@ -17,7 +17,7 @@ use a2a_protocol_server::audit::{AuditLog, AuditStore, PostgresAuditStore};
 use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, EncryptedTaskStore};
 use a2a_protocol_server::store::pg_migration::{BUILTIN_PG_MIGRATIONS, PgMigrationRunner};
 use a2a_protocol_server::store::{
-    HistoryLimit, IdempotencyClaim, PostgresTaskStore, TaskStore, TenantAwarePostgresTaskStore,
+    HistoryLimit, IdempotencyClaim, IdempotencyStore, PostgresTaskStore, TaskRepository,
     TenantContext,
 };
 use a2a_protocol_types::message::{Message, MessageId};
@@ -112,13 +112,14 @@ async fn postgres_rolling_upgrade_10_to_14_plain_tenant_encrypted_caller_and_aud
     .await
     .expect("seed legacy audit table");
 
-    // 2. Run rolling upgrade migrations v10 -> latest (v14).
+    // 2. Run rolling upgrade migrations v10 -> latest (v15, including unified
+    //    partitioned table backfill from legacy v10 single-tenant rows).
     let runner = PgMigrationRunner::new(pool.clone());
-    let upgraded = runner.run_pending().await.expect("upgrade v10 -> v14");
-    assert_eq!(upgraded, vec![11, 12, 13, 14]);
+    let upgraded = runner.run_pending().await.expect("upgrade v10 -> v15");
+    assert_eq!(upgraded, vec![11, 12, 13, 14, 15]);
     assert!(
         runner.run_pending().await.expect("idempotent").is_empty(),
-        "re-running migrations after v14 must be a no-op"
+        "re-running migrations after v15 must be a no-op"
     );
 
     // 3. Verify plain PostgresTaskStore reads v10 task, migrates embedded history on append,
@@ -182,8 +183,8 @@ async fn postgres_rolling_upgrade_10_to_14_plain_tenant_encrypted_caller_and_aud
     assert_eq!(renewed.len(), 1);
     assert_eq!(renewed[0].token, "tok-v10");
 
-    // 4. Verify TenantAwarePostgresTaskStore + EncryptedTaskStore + caller partitions.
-    let tenant_raw = TenantAwarePostgresTaskStore::from_pool(pool.clone())
+    // 4. Verify PostgresTaskStore + EncryptedTaskStore + caller partitions.
+    let tenant_raw = PostgresTaskStore::from_pool(pool.clone())
         .await
         .expect("tenant store");
     let cipher = Aes256GcmCipher::new("k-upgrade", [0x42; 32])

@@ -8,7 +8,7 @@
 //!
 //! The SQL push-config stores keep each config as JSON, and a config carries
 //! secrets: the client's `token`, and the `authentication.credentials` the
-//! agent presents to the webhook. Given a [`PushConfigCipher`] (each SQL
+//! agent presents to the webhook. Given an [`AeadCipher`] (each SQL
 //! store's `with_cipher`), a store writes every config sealed: its whole JSON
 //! document, encrypted by the cipher, stored as the text
 //! `a2a-sealed:v1:<base64>` (in Postgres's `JSONB` column, as a JSON string).
@@ -34,41 +34,13 @@
 //! as they are; each is sealed when it is next written. Without a cipher, a
 //! sealed row is refused.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
+pub use a2a_protocol_types::cipher::AeadCipher;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-
-/// Encrypts push notification configs for an SQL store; see the
-/// [module docs](self).
-pub trait PushConfigCipher: Send + Sync + 'static {
-    /// Encrypts `plaintext`, authenticating `context` with it.
-    ///
-    /// # Errors
-    ///
-    /// An error fails the store's write, and nothing is stored.
-    fn seal<'a>(
-        &'a self,
-        plaintext: Vec<u8>,
-        context: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>>;
-
-    /// Decrypts what [`seal`](Self::seal) returned for the same `context`.
-    ///
-    /// # Errors
-    ///
-    /// Must fail when `sealed` was altered or sealed under another context.
-    /// The store's read then fails.
-    fn open<'a>(
-        &'a self,
-        sealed: Vec<u8>,
-        context: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>>;
-}
 
 /// Marks a sealed config; see the [module docs](self).
 const SEALED_PREFIX: &str = "a2a-sealed:v1:";
@@ -77,7 +49,7 @@ const SEALED_PREFIX: &str = "a2a-sealed:v1:";
 /// as plain JSON without one.
 #[derive(Clone, Default)]
 pub(crate) struct Sealing {
-    cipher: Option<Arc<dyn PushConfigCipher>>,
+    cipher: Option<Arc<dyn AeadCipher>>,
     accept_unsealed: bool,
 }
 
@@ -96,7 +68,7 @@ fn deserialize_error(e: &serde_json::Error) -> A2aError {
 
 impl Sealing {
     /// Seals every config written from now on with `cipher`.
-    pub(crate) fn with_cipher(mut self, cipher: Arc<dyn PushConfigCipher>) -> Self {
+    pub(crate) fn with_cipher(mut self, cipher: Arc<dyn AeadCipher>) -> Self {
         self.cipher = Some(cipher);
         self
     }

@@ -51,11 +51,15 @@ impl RequestHandlerBuilder {
                  (with_authorized_tenant_resolver): a tenant the client chose isolates nothing",
             );
         }
-        if self.caller_isolation == Some(CallerIsolation::Shared) && self.task_store.is_none() {
+        if self.caller_isolation == Some(CallerIsolation::Shared)
+            && self
+                .task_store
+                .as_ref()
+                .is_some_and(|s| !s.isolates_tenants())
+        {
             return refuse(
                 "was told to share tasks across callers within a tenant, which needs a \
-                 tenant-aware task store you supply: the default keeps one set of records \
-                 for every tenant",
+                 tenant-partitioning task store",
             );
         }
         // What `build()` will use: a store given, or the default, which
@@ -75,9 +79,9 @@ impl RequestHandlerBuilder {
             || !(task_partitions && push_partitions)
         {
             return refuse(
-                "needs a task store and a push-config store that partition by tenant (the \
-                 TenantAware* stores) and does not accept stores that share records across \
-                 tenants (accept_unisolated_tenants)",
+                "needs a task store and a push-config store that partition by tenant \
+                 (`isolates_tenants() == true`) and does not accept stores that share records \
+                 across tenants (accept_unisolated_tenants)",
             );
         }
         let Some(config) = &self.tenant_config else {

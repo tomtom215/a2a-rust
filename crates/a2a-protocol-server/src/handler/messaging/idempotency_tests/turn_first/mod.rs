@@ -14,6 +14,7 @@
 //! holder, read without claiming it. Those cases are pinned here too: they
 //! are what taking the turn first must not break.
 
+use crate::store::{IdempotencyStore as _, TaskRepository as _};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -166,7 +167,7 @@ impl AgentExecutor for Counted {
 
 /// A store that cannot honour idempotency keys.
 struct NoKeys(InMemoryTaskStore);
-impl TaskStore for NoKeys {
+impl crate::store::TaskRepository for NoKeys {
     fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
         self.0.save(t)
     }
@@ -183,6 +184,8 @@ impl TaskStore for NoKeys {
         self.0.delete(id)
     }
 }
+
+impl crate::store::TaskStore for NoKeys {}
 
 /// A store with a task another turn is waiting on, so a send to it is a
 /// continuation.

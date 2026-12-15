@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use a2a_protocol_server::audit::{AuditStore as _, SqliteAuditStore};
 use a2a_protocol_server::store::{
-    IdempotencyClaim, LeaseStore as _, SqliteLeaseStore, SqliteTaskStore, TaskStore as _,
+    IdempotencyClaim, IdempotencyStore as _, LeaseStore as _, SqliteLeaseStore, SqliteTaskStore,
 };
 use a2a_protocol_types::message::MessageId;
 use a2a_protocol_types::task::TaskId;

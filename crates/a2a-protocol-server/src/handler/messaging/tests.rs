@@ -1622,7 +1622,7 @@ async fn send_message_with_tenant() {
     // Covers line 46: tenant scoping with non-default tenant.
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .build()
         .expect("tenant-aware handler");
     let mut params = make_params(None);
@@ -3097,7 +3097,7 @@ struct GatedStore {
     entered: tokio::sync::Notify,
 }
 
-impl crate::store::TaskStore for GatedStore {
+impl crate::store::TaskRepository for GatedStore {
     fn save<'a>(
         &'a self,
         task: &'a a2a_protocol_types::task::Task,
@@ -3162,32 +3162,6 @@ impl crate::store::TaskStore for GatedStore {
     > {
         self.inner.delete(id)
     }
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = a2a_protocol_types::error::A2aResult<crate::store::IdempotencyClaim>,
-                > + Send
-                + 'a,
-        >,
-    > {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-    fn release_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
-    > {
-        self.inner.release_idempotency_key(key)
-    }
     fn save_appending_history<'a>(
         &'a self,
         task: &'a a2a_protocol_types::task::Task,
@@ -3208,6 +3182,12 @@ impl crate::store::TaskStore for GatedStore {
     }
 }
 
+impl crate::store::TaskStore for GatedStore {
+    fn idempotency_store(&self) -> Option<&dyn crate::store::IdempotencyStore> {
+        self.inner.idempotency_store()
+    }
+}
+
 /// A continuation whose request is dropped while its turn is being persisted
 /// leaves nothing behind: no token, no queue, and the next continuation of
 /// the same task is admitted.
@@ -3215,7 +3195,7 @@ impl crate::store::TaskStore for GatedStore {
 async fn a_send_dropped_mid_commit_releases_what_it_took() {
     let (store, handler) = gated_handler(std::time::Duration::ZERO);
     let id = TaskId::new("t-dropped");
-    crate::store::TaskStore::save(
+    crate::store::TaskRepository::save(
         &store.inner,
         &a2a_protocol_types::task::Task::new(
             id.clone(),

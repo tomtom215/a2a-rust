@@ -32,7 +32,7 @@ use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::store::{AuditStore, SubjectKey};
-use crate::store::encrypted::ContentCipher;
+use crate::store::encrypted::AeadCipher;
 
 /// The prefix of a v1 (`HKDF-SHA-256`) sealed value in a record.
 pub const SEALED_PREFIX: &str = super::store::SEALED_VALUE_PREFIX;
@@ -108,7 +108,7 @@ pub enum PrivacyHashAlg {
 ///
 /// A person's key is 32 random bytes, kept by the audit store
 /// ([`SubjectKey`]) wrapped by the operator's key-encryption key (a
-/// [`ContentCipher`]) under `["a2a-audit-subject-key/v1", chain, sid,
+/// [`AeadCipher`]) under `["a2a-audit-subject-key/v1", chain, sid,
 /// lookup]`. The store finds it by `lookup`, HMAC-SHA-256 under the HMAC key
 /// of `["a2a-audit-subject/v1", chain, subject]`, so it holds no person's
 /// name either. Records carry only the random `sid`.
@@ -151,7 +151,7 @@ pub enum PrivacyHashAlg {
 /// key-encryption key rotates through its own ring (for example
 /// [`Aes256GcmCipher`](crate::store::encrypted::Aes256GcmCipher)).
 pub struct AuditPrivacy {
-    kek: Arc<dyn ContentCipher>,
+    kek: Arc<dyn AeadCipher>,
     active: String,
     hash_alg: PrivacyHashAlg,
     hmac: HashMap<String, (PrivacyHashAlg, hmac::Key)>,
@@ -231,7 +231,7 @@ impl AuditPrivacy {
     ///
     /// [`A2aError::invalid_params`] when `hmac_kid` is empty or holds `:`.
     pub fn new(
-        kek: Arc<dyn ContentCipher>,
+        kek: Arc<dyn AeadCipher>,
         hmac_kid: impl Into<String>,
         hmac_key: [u8; HMAC_KEY_LEN],
     ) -> A2aResult<Self> {
@@ -259,7 +259,7 @@ impl AuditPrivacy {
     ///
     /// [`A2aError::invalid_params`] when `hmac_kid` is empty or holds `:`.
     pub fn new_sha384(
-        kek: Arc<dyn ContentCipher>,
+        kek: Arc<dyn AeadCipher>,
         hmac_kid: impl Into<String>,
         hmac_key: [u8; HMAC_SHA384_KEY_LEN],
     ) -> A2aResult<Self> {

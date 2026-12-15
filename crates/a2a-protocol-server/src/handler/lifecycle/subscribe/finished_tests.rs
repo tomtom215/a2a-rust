@@ -21,7 +21,7 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 use tokio::time::Instant;
 
 use super::finished;
-use crate::store::{InMemoryTaskStore, TaskStore, TaskStoreConfig};
+use crate::store::{EventLog, InMemoryTaskStore, TaskRepository, TaskStoreConfig};
 use crate::streaming::event_queue::Reattached;
 
 fn terminal_task() -> Task {

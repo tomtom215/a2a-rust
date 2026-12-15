@@ -306,16 +306,8 @@ async fn the_bound_displaces_no_owed_row_on(
 async fn sqlite_under_durable_production_the_bound_displaces_no_owed_row() {
     let path = std::env::temp_dir().join(format!("a2a-r004-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite:{}?mode=rwc", path.display());
-    let tasks = Arc::new(
-        crate::store::TenantAwareSqliteTaskStore::new(&url)
-            .await
-            .unwrap(),
-    );
-    let configs = Arc::new(
-        crate::push::TenantAwareSqlitePushConfigStore::new(&url)
-            .await
-            .unwrap(),
-    );
+    let tasks = Arc::new(crate::store::SqliteTaskStore::new(&url).await.unwrap());
+    let configs = Arc::new(crate::push::SqlitePushConfigStore::new(&url).await.unwrap());
     let outbox = Arc::new(crate::push::SqlitePushOutbox::new(&url).await.unwrap());
     the_bound_displaces_no_owed_row_on(tasks, configs, outbox).await;
     for suffix in ["", "-wal", "-shm"] {
@@ -336,13 +328,9 @@ async fn postgres_under_durable_production_the_bound_displaces_no_owed_row() {
         .unwrap();
     let sep = if url.contains('?') { '&' } else { '?' };
     let scoped = format!("{url}{sep}options=-c%20search_path%3D{schema}");
-    let tasks = Arc::new(
-        crate::store::TenantAwarePostgresTaskStore::new(&scoped)
-            .await
-            .unwrap(),
-    );
+    let tasks = Arc::new(crate::store::PostgresTaskStore::new(&scoped).await.unwrap());
     let configs = Arc::new(
-        crate::push::TenantAwarePostgresPushConfigStore::new(&scoped)
+        crate::push::PostgresPushConfigStore::new(&scoped)
             .await
             .unwrap(),
     );

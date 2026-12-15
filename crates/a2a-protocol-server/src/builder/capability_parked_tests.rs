@@ -10,12 +10,15 @@ use super::*;
 /// Declares durability and health, and lists its parked tasks or not.
 struct Parks(InMemoryTaskStore, bool);
 
-impl TaskStore for Parks {
+impl crate::store::TaskRepository for Parks {
     required!();
     fn durability(&self) -> Durability {
         Durability::Persistent
     }
     fn health_verified(&self) -> bool {
+        true
+    }
+    fn isolates_tenants(&self) -> bool {
         true
     }
     fn parked_tasks<'a>(
@@ -30,9 +33,11 @@ impl TaskStore for Parks {
     }
 }
 
-/// The production profile promises that a halt ends the parked tasks it
-/// covers: a store keeping `lists_parked_tasks()`'s default is refused, and
-/// the same store declaring it is not (2026-11-28 review).
+impl crate::store::TaskStore for Parks {}
+
+/// When a halt store is configured under `Profile::Production` (or always under
+/// `Profile::DelegatedFleet`), a task store keeping `lists_parked_tasks()`'s
+/// default is refused, and declaring it clears the check.
 #[test]
 fn production_refuses_a_task_store_that_cannot_list_its_parked_tasks() {
     let production = |lists| {
@@ -47,8 +52,16 @@ fn production_refuses_a_task_store_that_cannot_list_its_parked_tasks() {
     };
     let why = refusal(production(false));
     assert!(why.contains("lists_parked_tasks()"), "{why}");
-    // Declared, it passes this check; what is refused next is the signer.
-    let next = refusal(production(true));
+    // Declared, it passes this check (and under DelegatedFleet, what is refused next is the signer).
+    let fleet = crate::RequestHandlerBuilder::new(super::super::Idle)
+        .without_agent_card()
+        .with_profile(crate::profile::Profile::DelegatedFleet)
+        .with_interceptor(authenticated())
+        .with_halt_store(crate::store::InMemoryHaltStore::new())
+        .with_lease_store(crate::store::InMemoryLeaseStore::new())
+        .with_turn_claims(crate::store::InMemoryTurnClaims::new())
+        .with_task_store(Parks(InMemoryTaskStore::new(), true));
+    let next = refusal(fleet);
     assert!(!next.contains("lists_parked_tasks()"), "{next}");
     assert!(next.contains("content signer"), "{next}");
 }
@@ -58,7 +71,7 @@ fn production_refuses_a_task_store_that_cannot_list_its_parked_tasks() {
 #[test]
 fn the_shipped_stores_and_wrappers_list_their_parked_tasks() {
     assert!(InMemoryTaskStore::new().lists_parked_tasks());
-    assert!(crate::store::TenantAwareInMemoryTaskStore::new().lists_parked_tasks());
+    assert!(crate::store::InMemoryTaskStore::new().lists_parked_tasks());
     assert!(!Parks(InMemoryTaskStore::new(), false).lists_parked_tasks());
 }
 
@@ -68,7 +81,7 @@ fn the_shipped_stores_and_wrappers_list_their_parked_tasks() {
 struct Named(InMemoryTaskStore, bool);
 
 #[cfg(feature = "tracing")]
-impl TaskStore for Named {
+impl crate::store::TaskRepository for Named {
     required!();
     fn database(&self) -> Option<crate::store::StoreDatabase> {
         Some(crate::store::database::DeclaresDatabase::declared())
@@ -80,6 +93,8 @@ impl TaskStore for Named {
         self.1
     }
 }
+
+impl crate::store::TaskStore for Named {}
 
 /// `TracedTaskStore::wrap` wraps only a store that names a database, so the
 /// in-memory stores of the test below come back unwrapped: this one is what

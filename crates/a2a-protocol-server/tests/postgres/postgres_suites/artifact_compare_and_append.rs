@@ -134,11 +134,12 @@ async fn a_part_for_a_replaced_artifact_is_not_appended_to_its_successor() {
 #[tokio::test]
 #[ignore = "needs A2A_TEST_POSTGRES_URL"]
 async fn an_encrypted_record_stays_readable_after_a_stale_append() {
+    use a2a_protocol_server::store::TaskRepository;
     use a2a_protocol_server::store::encrypted::{
         AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore,
     };
     let db = Db::create("sealed").await;
-    let cipher: Arc<dyn a2a_protocol_server::store::encrypted::ContentCipher> =
+    let cipher: Arc<dyn a2a_protocol_server::store::encrypted::AeadCipher> =
         Aes256GcmCipher::new("k1", [7; AES_256_KEY_LEN])
             .expect("cipher")
             .into_arc();

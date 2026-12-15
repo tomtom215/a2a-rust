@@ -11,8 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use a2a_protocol_extensions::delegation_journal::{
-    BudgetSnapshot, DelegationJournal, DelegationRecord, JournalCipher, JournalFence,
-    journal_blob_aad,
+    AeadCipher, BudgetSnapshot, DelegationJournal, DelegationRecord, JournalFence, journal_blob_aad,
 };
 use a2a_protocol_types::MessageSendParams;
 use tokio::sync::watch;
@@ -157,7 +156,7 @@ fn spawn_claim_renewer(
 pub(in crate::delegation) async fn encode_params(
     params: &MessageSendParams,
     record: &DelegationRecord,
-    cipher: Option<&Arc<dyn JournalCipher>>,
+    cipher: Option<&Arc<dyn AeadCipher>>,
 ) -> ClientResult<Vec<u8>> {
     let raw =
         zeroize::Zeroizing::new(serde_json::to_vec(params).map_err(ClientError::Serialization)?);
@@ -168,7 +167,7 @@ pub(in crate::delegation) async fn encode_params(
 /// [`DelegationRecord`].
 pub(in crate::delegation) async fn decode_params(
     record: &DelegationRecord,
-    cipher: Option<&Arc<dyn JournalCipher>>,
+    cipher: Option<&Arc<dyn AeadCipher>>,
 ) -> ClientResult<Option<MessageSendParams>> {
     let Some(blob) = record.params_blob.as_ref() else {
         return Ok(None);
@@ -185,7 +184,7 @@ pub(in crate::delegation) async fn encode_budget(
     record_id: &str,
     owner: &str,
     tenant: Option<&str>,
-    cipher: Option<&Arc<dyn JournalCipher>>,
+    cipher: Option<&Arc<dyn AeadCipher>>,
 ) -> ClientResult<Vec<u8>> {
     let mut raw =
         zeroize::Zeroizing::new(serde_json::to_vec(snapshot).map_err(ClientError::Serialization)?);
@@ -204,7 +203,7 @@ pub(in crate::delegation) async fn encode_budget(
 /// [`DelegationRecord`].
 pub(in crate::delegation) async fn decode_budget(
     record: &DelegationRecord,
-    cipher: Option<&Arc<dyn JournalCipher>>,
+    cipher: Option<&Arc<dyn AeadCipher>>,
 ) -> ClientResult<Option<BudgetSnapshot>> {
     let Some(blob) = record.budget_blob.as_ref() else {
         return Ok(None);
@@ -219,7 +218,7 @@ async fn seal_blob(
     mut raw: zeroize::Zeroizing<Vec<u8>>,
     record: &DelegationRecord,
     field: &str,
-    cipher: Option<&Arc<dyn JournalCipher>>,
+    cipher: Option<&Arc<dyn AeadCipher>>,
 ) -> ClientResult<Vec<u8>> {
     let Some(cipher) = cipher else {
         return Ok(std::mem::take(&mut *raw));
@@ -236,7 +235,7 @@ async fn open_blob(
     blob: Vec<u8>,
     record: &DelegationRecord,
     field: &str,
-    cipher: Option<&Arc<dyn JournalCipher>>,
+    cipher: Option<&Arc<dyn AeadCipher>>,
 ) -> ClientResult<Vec<u8>> {
     let Some(cipher) = cipher else {
         return Ok(blob);

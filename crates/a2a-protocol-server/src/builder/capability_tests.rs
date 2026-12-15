@@ -8,6 +8,7 @@
 //! declaring both is accepted; the stores this crate ships and its wrappers
 //! answer for themselves.
 
+use crate::store::TaskRepository as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -51,11 +52,13 @@ macro_rules! required {
     };
 }
 
-impl TaskStore for Legacy {
+impl crate::store::TaskRepository for Legacy {
     required!();
 }
 
-impl TaskStore for Declared {
+impl crate::store::TaskStore for Legacy {}
+
+impl crate::store::TaskRepository for Declared {
     required!();
     fn durability(&self) -> Durability {
         Durability::Persistent
@@ -65,15 +68,19 @@ impl TaskStore for Declared {
     }
 }
 
+impl crate::store::TaskStore for Declared {}
+
 /// Declares durability and nothing about its health probe.
 struct DurableOnly(InMemoryTaskStore);
 
-impl TaskStore for DurableOnly {
+impl crate::store::TaskRepository for DurableOnly {
     required!();
     fn durability(&self) -> Durability {
         Durability::Persistent
     }
 }
+
+impl crate::store::TaskStore for DurableOnly {}
 
 #[test]
 fn the_defaults_establish_neither_durability_nor_a_real_health_probe() {
@@ -257,7 +264,7 @@ fn wrappers_answer_for_the_store_they_wrap() {
         use crate::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore};
         let cipher = || {
             Arc::new(Aes256GcmCipher::new("k", [1; AES_256_KEY_LEN]).unwrap())
-                as Arc<dyn crate::store::encrypted::ContentCipher>
+                as Arc<dyn crate::store::encrypted::AeadCipher>
         };
         expect(
             "encrypted legacy",
@@ -286,7 +293,7 @@ fn wrappers_answer_for_the_store_they_wrap() {
 fn the_shipped_in_memory_stores_answer_for_themselves() {
     for store in [
         Arc::new(InMemoryTaskStore::new()) as Arc<dyn TaskStore>,
-        Arc::new(crate::store::TenantAwareInMemoryTaskStore::new()),
+        Arc::new(crate::store::InMemoryTaskStore::new()),
     ] {
         assert_eq!(store.durability(), Durability::Volatile);
         assert!(store.health_verified());
@@ -303,12 +310,10 @@ mod sqlite {
     use super::*;
     use crate::push::{
         PushConfigStore as _, PushOutbox as _, SqlitePushConfigStore, SqlitePushOutbox,
-        TenantAwareSqlitePushConfigStore,
     };
     use crate::sqlite_pool::sqlite_pool;
     use crate::store::{
         HaltStore as _, LeaseStore as _, SqliteHaltStore, SqliteLeaseStore, SqliteTaskStore,
-        TenantAwareSqliteTaskStore,
     };
 
     struct File(std::path::PathBuf);
@@ -347,11 +352,11 @@ mod sqlite {
             };
         }
         both!("task", SqliteTaskStore);
-        both!("tenant task", TenantAwareSqliteTaskStore);
+        both!("tenant task", SqliteTaskStore);
         both!("halt", SqliteHaltStore);
         both!("lease", SqliteLeaseStore);
         both!("push config", SqlitePushConfigStore);
-        both!("tenant push config", TenantAwareSqlitePushConfigStore);
+        both!("tenant push config", SqlitePushConfigStore);
         both!("outbox", SqlitePushOutbox);
         #[cfg(feature = "audit")]
         {
@@ -389,11 +394,7 @@ mod sqlite {
         }
         for store in [
             Arc::new(SqliteTaskStore::new("sqlite::memory:").await.unwrap()) as Arc<dyn TaskStore>,
-            Arc::new(
-                TenantAwareSqliteTaskStore::new("sqlite::memory:")
-                    .await
-                    .unwrap(),
-            ),
+            Arc::new(SqliteTaskStore::new("sqlite::memory:").await.unwrap()),
         ] {
             assert!(store.health_verified());
         }

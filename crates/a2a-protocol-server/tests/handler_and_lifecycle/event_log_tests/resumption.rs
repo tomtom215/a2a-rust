@@ -8,7 +8,7 @@
 
 use super::{NoLog, ThreeSteps, drain_positions, handler_with, header, parked_task_with_log};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{EventLog, InMemoryTaskStore, TaskRepository, TaskStore};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::{MessageSendParams, TaskIdParams};
@@ -281,11 +281,11 @@ async fn a_continuation_resumes_the_log_rather_than_colliding_with_it() {
 /// data leak rather than a missing event — so it gets a test.
 #[tokio::test]
 async fn a_replay_never_crosses_the_tenant_boundary() {
-    use a2a_protocol_server::store::{TenantAwareInMemoryTaskStore, TenantContext};
+    use a2a_protocol_server::store::{EventLog, InMemoryTaskStore, TaskRepository, TenantContext};
 
     // `with_task_store_arc` so the test keeps a handle to the same store the
     // handler uses; seeding a per-tenant log has no public API otherwise.
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let handler = RequestHandlerBuilder::new(ThreeSteps)
         .without_agent_card()
         .with_task_store_arc(Arc::clone(&store) as Arc<dyn TaskStore>)

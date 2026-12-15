@@ -28,7 +28,7 @@ use a2a_protocol_server::TerminalConfirmation;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{HandlerLimits, RequestHandler, SendMessageResult};
 use a2a_protocol_server::push::{HttpPushSender, InMemoryPushOutbox, PushOutbox, PushRetryPolicy};
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::streaming::EventQueueReader;
 use a2a_protocol_server::tool_loop::{
     OpenAiChatModel, Tool, ToolError, ToolInvocation, ToolLoop, ToolLoopExecutor, ToolSet,
@@ -104,7 +104,7 @@ impl RejectsCompleted {
 
 type F<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for RejectsCompleted {
+impl a2a_protocol_server::store::TaskRepository for RejectsCompleted {
     fn save<'a>(&'a self, task: &'a Task) -> F<'a, ()> {
         Box::pin(async move {
             self.refuse(task)?;
@@ -136,6 +136,8 @@ impl TaskStore for RejectsCompleted {
         self.inner.delete(id)
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for RejectsCompleted {}
 
 fn card() -> AgentCard {
     AgentCard::new(

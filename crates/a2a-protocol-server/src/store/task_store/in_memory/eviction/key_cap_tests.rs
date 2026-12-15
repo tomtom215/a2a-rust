@@ -10,7 +10,7 @@
 //! expiring what it can, and never evicts a live one to make room.
 
 use super::super::InMemoryTaskStore;
-use crate::store::{IdempotencyClaim, TaskStore, TaskStoreConfig};
+use crate::store::{IdempotencyClaim, IdempotencyStore, TaskStoreConfig};
 use a2a_protocol_types::message::MessageId;
 use a2a_protocol_types::task::TaskId;
 use std::time::Duration;

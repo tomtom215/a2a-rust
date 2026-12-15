@@ -160,7 +160,7 @@ impl DeltaRecordingStore {
     }
 }
 
-impl TaskStore for DeltaRecordingStore {
+impl a2a_protocol_server::store::TaskRepository for DeltaRecordingStore {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -213,6 +213,8 @@ impl TaskStore for DeltaRecordingStore {
         self.inner.try_save_artifact_delta(task, delta)
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for DeltaRecordingStore {}
 
 /// An executor that pushes `count` distinct artifacts, then completes.
 struct PushingExecutor {

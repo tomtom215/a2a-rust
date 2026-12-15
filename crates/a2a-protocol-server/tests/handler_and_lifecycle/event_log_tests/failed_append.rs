@@ -22,7 +22,9 @@ use std::time::Duration;
 use a2a_protocol_server::EventEmitter;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{HandlerLimits, SendMessageResult};
-use a2a_protocol_server::store::{InMemoryTaskStore, RecordedEvent, TaskStore};
+use a2a_protocol_server::store::{
+    EventLog as _, InMemoryTaskStore, RecordedEvent, TaskRepository as _, TaskStore,
+};
 use a2a_protocol_server::streaming::EventQueueReader as _;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
@@ -42,7 +44,7 @@ struct FailsOnce {
     positioned: bool,
 }
 
-impl TaskStore for FailsOnce {
+impl a2a_protocol_server::store::TaskRepository for FailsOnce {
     fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
         self.inner.save(t)
     }
@@ -65,9 +67,9 @@ impl TaskStore for FailsOnce {
     fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+}
+
+impl a2a_protocol_server::store::EventLog for FailsOnce {
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> Fut<'a, ()> {
         if seq == self.fail_at && !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Box::pin(async { Err(A2aError::internal("append failed")) });
@@ -87,6 +89,15 @@ impl TaskStore for FailsOnce {
     }
     fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> Fut<'a, Option<u64>> {
         self.inner.earliest_event_seq(id)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> Fut<'a, u64> {
+        self.inner.trim_event_log(id, below)
+    }
+}
+
+impl TaskStore for FailsOnce {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        Some(self)
     }
 }
 

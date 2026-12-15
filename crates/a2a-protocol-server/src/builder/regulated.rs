@@ -197,7 +197,7 @@ impl RequestHandlerBuilder {
             if !store.seals_content() {
                 return refuse(
                     "found a push-config store that does not seal webhook credentials at rest: \
-                     configure with_cipher (PushConfigCipher), or declare \
+                     configure with_cipher (AeadCipher), or declare \
                      ExternalControl::EncryptionAtRest",
                 );
             }
@@ -213,7 +213,7 @@ impl RequestHandlerBuilder {
         {
             return refuse(
                 "found a push outbox that does not seal event payloads at rest: \
-                 configure with_cipher (PushConfigCipher), or declare \
+                 configure with_cipher (AeadCipher), or declare \
                  ExternalControl::EncryptionAtRest",
             );
         }
@@ -235,7 +235,7 @@ impl RequestHandlerBuilder {
         if self.executor.delegation_journal_sealed() == Some(false) {
             return refuse(
                 "found a delegation journal on the executor that does not seal payloads at rest: \
-                 configure a JournalCipher, or declare ExternalControl::EncryptionAtRest",
+                 configure a AeadCipher, or declare ExternalControl::EncryptionAtRest",
             );
         }
         Ok(())

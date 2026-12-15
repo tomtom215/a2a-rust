@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use a2a_protocol_extensions::budget::ChildGrant;
 use a2a_protocol_extensions::delegation_journal::{
-    DelegationJournal, DelegationRecord, JournalCipher, JournalFence,
+    AeadCipher, DelegationJournal, DelegationRecord, JournalFence,
 };
 use a2a_protocol_extensions::lineage::Lineage;
 
@@ -98,7 +98,7 @@ pub struct DelegationOptions {
     pub(super) journal_group_id: Option<String>,
     pub(super) persist_params: bool,
     pub(super) persist_budget: bool,
-    pub(super) journal_cipher: Option<Arc<dyn JournalCipher>>,
+    pub(super) journal_cipher: Option<Arc<dyn AeadCipher>>,
     pub(super) journal_cleanup: Option<JournalCleanupSlot>,
     pub(super) resume: Option<ResumePolicy>,
     pub(super) id_wait: Option<Duration>,
@@ -313,7 +313,7 @@ impl DelegationOptions {
     /// Encrypts `params_blob` and `budget_blob` snapshots with AEAD bound to
     /// `(record_id, owner, tenant, field)` (`F-007`).
     #[must_use]
-    pub fn with_journal_cipher(mut self, cipher: Arc<dyn JournalCipher>) -> Self {
+    pub fn with_journal_cipher(mut self, cipher: Arc<dyn AeadCipher>) -> Self {
         self.journal_cipher = Some(cipher);
         self
     }

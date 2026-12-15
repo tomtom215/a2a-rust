@@ -22,7 +22,9 @@ use crate::executor::AgentExecutor;
 use crate::request_context::RequestContext;
 use crate::store::claim::{InMemoryTurnClaims, TurnClaimStore};
 use crate::store::lease::{LapsedLease, LapsedLeases, now_unix_ms};
-use crate::store::{InMemoryLeaseStore, InMemoryTaskStore, LeaseStore, TaskStore};
+use crate::store::{
+    EventLog, InMemoryLeaseStore, InMemoryTaskStore, LeaseStore, TaskRepository, TaskStore,
+};
 use crate::streaming::EventQueueWriter;
 
 /// What the executor's `cancel` hook does.

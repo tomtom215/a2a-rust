@@ -66,15 +66,6 @@ const CLAIM_SQL: &str = "INSERT INTO a2a_task_claims
 /// Tasks left `submitted` or `working` with no live claim, in each table,
 /// except a turn handed back to its caller less than the hand-off window
 /// (`?4`, a date modifier) ago, which waits for its caller, not the reaper (ADR 0054).
-const ABANDONED_PLAIN_SQL: &str = "SELECT '' AS scope, t.id FROM tasks t
-    WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
-      AND t.updated_at < strftime('%Y-%m-%d %H:%M:%f', 'now', ?1)
-      AND NOT EXISTS (SELECT 1 FROM a2a_task_claims c
-                      WHERE c.scope = '' AND c.task_id = t.id AND c.expires_at_ms > ?2)
-      AND NOT COALESCE(json_type(t.data, '$.status.message.metadata.\"a2a-rust.com/hand-off\"') = 'true'
-                       AND t.updated_at > strftime('%Y-%m-%d %H:%M:%f', 'now', ?4), 0)
-    ORDER BY t.updated_at LIMIT ?3";
-
 const ABANDONED_TENANT_SQL: &str = "SELECT t.tenant_id, t.id FROM tenant_tasks t
     WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
       AND t.updated_at < strftime('%Y-%m-%d %H:%M:%f', 'now', ?1)
@@ -87,13 +78,6 @@ const ABANDONED_TENANT_SQL: &str = "SELECT t.tenant_id, t.id FROM tenant_tasks t
 /// Finished tasks whose claim is still there and expired before `?1` (a time
 /// in milliseconds): a turn whose replica stopped before it released the claim
 /// (see `TurnClaimStore::ended_unreleased`).
-const ENDED_UNRELEASED_PLAIN_SQL: &str = "SELECT c.scope, c.task_id FROM a2a_task_claims c
-    JOIN tasks t ON c.scope = '' AND t.id = c.task_id
-    WHERE t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
-                      'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')
-      AND c.expires_at_ms < ?1
-    ORDER BY c.expires_at_ms LIMIT ?2";
-
 const ENDED_UNRELEASED_TENANT_SQL: &str = "SELECT c.scope, c.task_id FROM a2a_task_claims c
     JOIN tenant_tasks t ON t.tenant_id = c.scope AND t.id = c.task_id
     WHERE t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
@@ -104,12 +88,6 @@ const ENDED_UNRELEASED_TENANT_SQL: &str = "SELECT c.scope, c.task_id FROM a2a_ta
 /// The claim `?1` names, deleted unless its task is stored ended: one
 /// statement, and `SQLite` runs one writer at a time, so no terminal write
 /// lands between the check and the delete (`TurnClaimStore::release_unless_ended`).
-const RELEASE_UNLESS_ENDED_PLAIN_SQL: &str = "DELETE FROM a2a_task_claims WHERE token = ?1
-    AND NOT EXISTS (SELECT 1 FROM tasks t
-        WHERE a2a_task_claims.scope = '' AND t.id = a2a_task_claims.task_id
-          AND t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
-                          'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'))";
-
 const RELEASE_UNLESS_ENDED_TENANT_SQL: &str = "DELETE FROM a2a_task_claims WHERE token = ?1
     AND NOT EXISTS (SELECT 1 FROM tenant_tasks t
         WHERE t.tenant_id = a2a_task_claims.scope AND t.id = a2a_task_claims.task_id
@@ -336,7 +314,6 @@ impl TurnClaimStore for SqliteTurnClaims {
                 return Ok(super::ClaimRelease::Unsupported);
             };
             let sql = match tasks {
-                super::ClaimedTasks::Plain => RELEASE_UNLESS_ENDED_PLAIN_SQL,
                 super::ClaimedTasks::Tenant => RELEASE_UNLESS_ENDED_TENANT_SQL,
             };
             let deleted = sqlx::query(sql)
@@ -464,7 +441,6 @@ impl TurnClaimStore for SqliteTurnClaims {
                 return Ok(Vec::new());
             };
             let sql = match tasks {
-                super::ClaimedTasks::Plain => ENDED_UNRELEASED_PLAIN_SQL,
                 super::ClaimedTasks::Tenant => ENDED_UNRELEASED_TENANT_SQL,
             };
             let quiet_ms = i64::try_from(quiet.as_millis()).unwrap_or(i64::MAX);
@@ -492,7 +468,6 @@ impl TurnClaimStore for SqliteTurnClaims {
                 return Ok(Vec::new());
             };
             let sql = match tasks {
-                super::ClaimedTasks::Plain => ABANDONED_PLAIN_SQL,
                 super::ClaimedTasks::Tenant => ABANDONED_TENANT_SQL,
             };
             // `updated_at` is UTC text, 'YYYY-MM-DD HH:MM:SS.SSS', which

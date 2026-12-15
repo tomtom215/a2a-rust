@@ -264,14 +264,26 @@ async fn slow_tenant_webhook_does_not_stall_other_tenant_delivery() {
     }
 
     let store = Arc::new(InMemoryPushConfigStore::new());
-    store
-        .set(TaskPushNotificationConfig::new("t-slow", "http://slow.example/hook").with_id("c-a"))
-        .await
-        .unwrap();
-    store
-        .set(TaskPushNotificationConfig::new("t-fast", "http://fast.example/hook").with_id("c-b"))
-        .await
-        .unwrap();
+    TenantContext::scope("tenant-a", async {
+        store
+            .set(
+                TaskPushNotificationConfig::new("t-slow", "http://slow.example/hook")
+                    .with_id("c-a"),
+            )
+            .await
+            .unwrap();
+    })
+    .await;
+    TenantContext::scope("tenant-b", async {
+        store
+            .set(
+                TaskPushNotificationConfig::new("t-fast", "http://fast.example/hook")
+                    .with_id("c-b"),
+            )
+            .await
+            .unwrap();
+    })
+    .await;
     let outbox = Arc::new(InMemoryPushOutbox::new());
     let sender = Arc::new(PerUrlSender {
         slow_started: tokio::sync::Notify::new(),

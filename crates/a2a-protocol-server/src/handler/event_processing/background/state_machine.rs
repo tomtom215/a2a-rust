@@ -397,7 +397,7 @@ mod tests {
 
     use crate::limits::HandlerLimits;
     use crate::push::InMemoryPushConfigStore;
-    use crate::store::InMemoryTaskStore;
+    use crate::store::{InMemoryTaskStore, TaskRepository as _};
 
     use super::*;
 
@@ -1002,7 +1002,7 @@ mod tests {
         }
     }
 
-    impl crate::store::TaskStore for FailingSaveStore {
+    impl crate::store::TaskRepository for FailingSaveStore {
         fn save<'a>(
             &'a self,
             _task: &'a Task,
@@ -1041,6 +1041,8 @@ mod tests {
             self.inner.delete(id)
         }
     }
+
+    impl crate::store::TaskStore for FailingSaveStore {}
 
     /// A refused history append leaves the in-memory task as it was.
     ///
@@ -1896,7 +1898,7 @@ mod failure_reporting_tests {
     use a2a_protocol_types::task::ContextId;
 
     use crate::metrics::Metrics;
-    use crate::store::InMemoryTaskStore;
+    use crate::store::{InMemoryTaskStore, TaskRepository as _};
 
     use super::*;
 
@@ -1919,7 +1921,7 @@ mod failure_reporting_tests {
     /// away.
     struct AlwaysFailingStore;
 
-    impl TaskStore for AlwaysFailingStore {
+    impl crate::store::TaskRepository for AlwaysFailingStore {
         fn save<'a>(
             &'a self,
             _task: &'a Task,
@@ -1988,6 +1990,8 @@ mod failure_reporting_tests {
             Box::pin(async { Ok(()) })
         }
     }
+
+    impl crate::store::TaskStore for AlwaysFailingStore {}
 
     fn working_task() -> Task {
         Task::new(

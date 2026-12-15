@@ -184,7 +184,7 @@ async fn seeded(url: &str) -> (sqlx::postgres::PgPool, sqlx::postgres::PgPool, S
         .await
         .unwrap();
     // The store's own schema: the indexes under test are the ones it creates.
-    crate::store::TenantAwarePostgresTaskStore::from_pool(pool.clone())
+    crate::store::PostgresTaskStore::from_pool(pool.clone())
         .await
         .unwrap();
     // Marked as this release's writes, as the store marks its own, so the

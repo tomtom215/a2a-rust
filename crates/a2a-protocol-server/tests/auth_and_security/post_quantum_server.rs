@@ -507,7 +507,7 @@ async fn cnsa20_sha384_audit_privacy_sqlite_wal_and_regulated_profiles_with_ml_d
     }
     let _cleanup = Cleanup(wal_path.clone());
 
-    let kek: Arc<dyn a2a_protocol_server::store::encrypted::ContentCipher> =
+    let kek: Arc<dyn a2a_protocol_server::store::encrypted::AeadCipher> =
         Arc::new(Aes256GcmCipher::new("kek-1", [0x11; AES_256_KEY_LEN]).unwrap());
     let privacy384 =
         AuditPrivacy::new_sha384(Arc::clone(&kek), "h384-1", [0x22; HMAC_SHA384_KEY_LEN])
@@ -742,7 +742,7 @@ async fn audit_log_verify_with_policy_sha384_digest_matches_and_inbound_content_
 
     // 2. AuditPrivacy::digest_matches supports BOTH unkeyed `sha384:` and keyed `hmac-sha384:`
     //    computed over a `sha384:` digest!
-    let kek: Arc<dyn a2a_protocol_server::store::encrypted::ContentCipher> =
+    let kek: Arc<dyn a2a_protocol_server::store::encrypted::AeadCipher> =
         Arc::new(Aes256GcmCipher::new("kek-d", [0x55; AES_256_KEY_LEN]).unwrap());
     let privacy384 = AuditPrivacy::new_sha384(kek, "h384-d", [0x66; HMAC_SHA384_KEY_LEN]).unwrap();
     let priv_log = AuditLog::new(Arc::new(InMemoryAuditStore::new()))

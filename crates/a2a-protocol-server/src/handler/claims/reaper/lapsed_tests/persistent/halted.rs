@@ -88,11 +88,8 @@ async fn postgres_a_halted_parked_task_has_one_hook_across_two_replicas() {
 async fn sqlite_a_halt_reaches_a_parked_task_in_a_callers_partition() {
     let path = std::env::temp_dir().join(format!("a2a-halted-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite://{}?mode=rwc", path.display());
-    let tasks: Arc<dyn TaskStore> = Arc::new(
-        crate::store::TenantAwareSqliteTaskStore::new(&url)
-            .await
-            .unwrap(),
-    );
+    let tasks: Arc<dyn TaskStore> =
+        Arc::new(crate::store::SqliteTaskStore::new(&url).await.unwrap());
     let leases: Arc<dyn LeaseStore> =
         Arc::new(crate::store::SqliteLeaseStore::new(&url).await.unwrap());
     let mine = format!("acme{CALLER_SEPARATOR}alice");

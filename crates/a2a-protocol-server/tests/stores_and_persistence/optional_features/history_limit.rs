@@ -8,11 +8,12 @@
 //! `handler/messaging/decisions.rs`), so a request for more than that gets
 //! that many, the newest, even when the conversation holds more.
 
+use a2a_protocol_server::store::TaskRepository as _;
 use std::sync::Arc;
 
 use a2a_protocol_server::{
     EventEmitter, InMemoryTaskStore, RequestHandler, RequestHandlerBuilder, SendMessageResult,
-    TaskStore, agent_executor,
+    agent_executor,
 };
 use a2a_protocol_types::Message;
 use a2a_protocol_types::params::{MessageSendParams, SendMessageConfiguration, TaskQueryParams};

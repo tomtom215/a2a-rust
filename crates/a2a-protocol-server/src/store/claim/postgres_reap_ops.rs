@@ -15,7 +15,7 @@ use sqlx::{Postgres, Transaction};
 
 use super::super::super::{ClaimedAbandoned, ClaimedTasks};
 use super::super::{PostgresTurnClaims, failed, millis};
-use super::{TAKE_ABANDONED_PLAIN_SCOPED_SQL, TAKE_ABANDONED_TENANT_SCOPED_SQL};
+use super::TAKE_ABANDONED_TENANT_SCOPED_SQL;
 
 /// Maximum expired claim rows pulled into memory per sweep transaction.
 const SWEEP_BATCH_LIMIT: i64 = 1_000;
@@ -385,7 +385,6 @@ pub(in crate::store::claim::postgres) async fn take_abandoned_batch_scoped(
         return Ok(Vec::new());
     };
     let sql = match tasks {
-        ClaimedTasks::Plain => TAKE_ABANDONED_PLAIN_SCOPED_SQL,
         ClaimedTasks::Tenant => TAKE_ABANDONED_TENANT_SCOPED_SQL,
     };
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);

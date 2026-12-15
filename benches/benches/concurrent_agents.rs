@@ -32,7 +32,7 @@ use a2a_benchmarks::fixtures;
 use a2a_benchmarks::server;
 
 use a2a_protocol_client::ClientBuilder;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository};
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 

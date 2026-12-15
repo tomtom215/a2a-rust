@@ -190,6 +190,7 @@ impl RequestHandler {
     pub(crate) fn subscribe_reattach_hook(&self, task_id: TaskId) -> crate::streaming::ReattachFn {
         let queues = self.event_queue_manager.clone();
         let store = std::sync::Arc::clone(&self.task_store);
+        let event_bus = self.event_bus.clone();
         let interval = self.limits.subscribe_reattach_interval;
         // A maximum below the first wait is no back-off, not a shrinking wait.
         let longest = self.limits.subscribe_reattach_max_interval.max(interval);
@@ -203,7 +204,12 @@ impl RequestHandler {
             std::sync::Arc::default();
 
         std::sync::Arc::new(move |after| {
-            let (queues, store, task_id) = (queues.clone(), store.clone(), task_id.clone());
+            let (queues, store, event_bus, task_id) = (
+                queues.clone(),
+                store.clone(),
+                event_bus.clone(),
+                task_id.clone(),
+            );
             let (metrics, last_poll) = (metrics.clone(), last_poll.clone());
             Box::pin(partition.clone().scope(async move {
                 let logged = store.supports_event_log();
@@ -218,10 +224,18 @@ impl RequestHandler {
                 // Doubles while nothing changes (audit E-F25); a change returns
                 // from this loop, and the next call starts at `interval` again.
                 let mut wait = interval;
+                let watch_log = || {
+                    event_bus
+                        .as_deref()
+                        .and_then(|bus| {
+                            bus.watch(&crate::store::tenant::TenantContext::partition(), &task_id)
+                        })
+                        .or_else(|| store.watch_event_log(&task_id))
+                };
                 // A watch of the task's log, made before each read and waited
                 // on after it, so an append between the two wakes the wait
                 // (audit E-F25 (b)). `None` for a store that cannot push.
-                let mut watch = store.watch_event_log(&task_id);
+                let mut watch = watch_log();
                 loop {
                     if watch.is_some() {
                         pace(&last_poll, interval, deadline).await;
@@ -242,8 +256,8 @@ impl RequestHandler {
                     }
                     // A turn that ran from start to end since the last poll
                     // left no queue to find, only its events in the log.
-                    if logged
-                        && let Ok(through) = store.last_event_seq(&task_id).await
+                    if let Some(log) = store.event_log()
+                        && let Ok(through) = log.last_event_seq(&task_id).await
                         && through > after
                     {
                         return Reattached::Logged { through };
@@ -264,7 +278,7 @@ impl RequestHandler {
                     // not carry the stream beyond the deadline it was set to end at.
                     wait_for_change(watch.take(), nap_before(deadline, wait), &*metrics).await;
                     wait = next_wait(wait, longest);
-                    watch = store.watch_event_log(&task_id);
+                    watch = watch_log();
                 }
             })) as std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>>
         })
@@ -361,14 +375,14 @@ impl RequestHandler {
             // that cannot say keeps that order, the one that loses less.
             let mut task = stored;
             let mut after = 0;
-            if self.task_store.supports_event_log() {
+            if let Some(log) = self.task_store.event_log() {
                 if let Some((now, Some(through))) =
                     self.task_store.get_with_position(task_id).await?
                 {
                     task = now;
                     after = through;
                 } else {
-                    after = self.task_store.last_event_seq(task_id).await?;
+                    after = log.last_event_seq(task_id).await?;
                     if let Some(now) = self.task_store.get(task_id).await? {
                         task = now;
                     }
@@ -467,12 +481,14 @@ impl RequestHandler {
         // A store error keeps the pre-existing path — `true` means "no gap can
         // be proven", so a store that cannot answer behaves exactly as it did
         // before this check existed.
-        if !self
-            .task_store
-            .event_log_covers(task_id, after_seq)
-            .await
-            .unwrap_or(true)
-        {
+        let covered = match self.task_store.event_log() {
+            Some(log) => log
+                .event_log_covers(task_id, after_seq)
+                .await
+                .unwrap_or(true),
+            None => false,
+        };
+        if !covered {
             trace_warn!(
                 task_id = %task_id,
                 after_seq = after_seq,
@@ -562,13 +578,11 @@ impl RequestHandler {
             let (replay, task_id) = (replay.clone(), task_id.clone());
             Box::pin(partition.clone().scope(async move {
                 let replayed = replay.read(&task_id, after).await?;
-                if !contiguous(after, &replayed.events)
-                    || !replay
-                        .store
-                        .event_log_covers(&task_id, after)
-                        .await
-                        .unwrap_or(true)
-                {
+                let covered = match replay.store.event_log() {
+                    Some(log) => log.event_log_covers(&task_id, after).await.unwrap_or(true),
+                    None => false,
+                };
+                if !contiguous(after, &replayed.events) || !covered {
                     trace_warn!(
                         task_id = %task_id,
                         after_seq = after,
@@ -763,12 +777,12 @@ async fn finished(
     after: u64,
     catchup: Duration,
 ) -> Reattached {
-    let through = if store.supports_event_log() {
+    let through = if let Some(log) = store.event_log() {
         let deadline = crate::deadline::tokio_from_now(catchup);
-        let mut through = store.last_event_seq(&task.id).await.unwrap_or(after);
+        let mut through = log.last_event_seq(&task.id).await.unwrap_or(after);
         while position.is_some_and(|p| through < p) && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
-            through = store.last_event_seq(&task.id).await.unwrap_or(through);
+            through = log.last_event_seq(&task.id).await.unwrap_or(through);
         }
         through
     } else {
@@ -859,7 +873,8 @@ impl LogReplay {
         let mut backoff = FIRST_BACKOFF;
 
         loop {
-            let found = match self.store.read_events(task_id, after_seq, limit).await {
+            let log = self.store.event_log()?;
+            let found = match log.read_events(task_id, after_seq, limit).await {
                 Ok(found) => found,
                 Err(_e) => {
                     trace_warn!(
@@ -1094,7 +1109,7 @@ mod tests {
 
         let handler = RequestHandlerBuilder::new(DummyExecutor)
             .without_agent_card()
-            .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(crate::store::InMemoryTaskStore::new())
             .with_handler_limits(
                 crate::handler::HandlerLimits::default()
                     .with_subscribe_reattach_interval(std::time::Duration::from_millis(10))
@@ -1272,6 +1287,8 @@ mod tests {
             writer.write(event.clone()).await.unwrap();
             handler
                 .task_store
+                .event_log()
+                .expect("event log")
                 .append_event(&id, seq, &event)
                 .await
                 .unwrap();

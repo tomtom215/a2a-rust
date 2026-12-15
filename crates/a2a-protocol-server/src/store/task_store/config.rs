@@ -255,9 +255,9 @@ pub struct TaskStoreConfig {
     ///
     /// A reader that asks to resume from a position the log no longer holds
     /// must not be handed the surviving tail as though nothing were missing.
-    /// [`TaskStore::earliest_event_seq`](super::TaskStore::earliest_event_seq)
+    /// [`EventLog::earliest_event_seq`](crate::store::EventLog::earliest_event_seq)
     /// reports the oldest position still held, and
-    /// [`TaskStore::event_log_covers`](super::TaskStore::event_log_covers)
+    /// [`EventLog::event_log_covers`](crate::store::EventLog::event_log_covers)
     /// turns that into the question a resubscribe actually asks. Truncation
     /// never empties a log — at least one event is always kept — so the
     /// earliest position stays answerable.
@@ -440,5 +440,59 @@ impl TaskStoreConfig {
             }
             _ => None,
         }
+    }
+}
+
+/// Multi-tenant partition configuration for [`InMemoryTaskStore`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct TenantStoreConfig {
+    /// Store configuration for every tenant partition without an explicit
+    /// override set via [`InMemoryTaskStore::with_tenant_override`].
+    pub per_tenant: TaskStoreConfig,
+
+    /// Maximum number of tenant partitions allowed simultaneously. Default: 1000.
+    pub max_tenants: usize,
+
+    /// Optional global cap on total tasks held across all partitions.
+    ///
+    /// When set, a write that would add a new task at the cap first evicts its
+    /// own partition's oldest terminal/expired task; if none exists in that
+    /// partition, it returns a temporary `503`/`UNAVAILABLE` error without
+    /// evicting another tenant's tasks.
+    pub max_total_tasks: Option<usize>,
+}
+
+impl Default for TenantStoreConfig {
+    fn default() -> Self {
+        Self {
+            per_tenant: TaskStoreConfig::default(),
+            max_tenants: 1000,
+            max_total_tasks: None,
+        }
+    }
+}
+
+impl TenantStoreConfig {
+    /// Sets the store configuration applied to every partition without an
+    /// explicit override.
+    #[must_use]
+    pub const fn with_per_tenant(mut self, config: TaskStoreConfig) -> Self {
+        self.per_tenant = config;
+        self
+    }
+
+    /// Sets the maximum number of tenant partitions.
+    #[must_use]
+    pub const fn with_max_tenants(mut self, max: usize) -> Self {
+        self.max_tenants = max;
+        self
+    }
+
+    /// Caps the total number of tasks held across every partition combined.
+    #[must_use]
+    pub const fn with_max_total_tasks(mut self, max: usize) -> Self {
+        self.max_total_tasks = Some(max);
+        self
     }
 }

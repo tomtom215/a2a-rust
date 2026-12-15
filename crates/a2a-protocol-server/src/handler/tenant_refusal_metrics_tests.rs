@@ -199,7 +199,7 @@ async fn an_admitted_request_is_not_counted_twice() {
     let handler = RequestHandlerBuilder::new(Idle)
         .without_agent_card()
         .with_metrics(Arc::clone(&calls))
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_tenant_resolver(HeaderTenantResolver::default())
         .require_resolved_tenant()
         .build()

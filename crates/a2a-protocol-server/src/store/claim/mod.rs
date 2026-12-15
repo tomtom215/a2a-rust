@@ -59,7 +59,7 @@
 //!
 //! # Which stores provide one
 //!
-//! [`TaskStore::turn_claims`](super::TaskStore::turn_claims) answers `Some`
+//! [`TaskRepository::turn_claims`](super::TaskRepository::turn_claims) answers `Some`
 //! for the PostgreSQL and SQLite stores, plain and tenant-aware, with claims
 //! in the same database as the tasks, which is what makes the fence possible.
 //! The in-memory stores answer `None`: one process, one handler, nothing to
@@ -496,13 +496,10 @@ pub trait TurnClaimStore: Send + Sync + 'static {
 }
 
 /// Which task table a claim store's [`abandoned`](TurnClaimStore::abandoned)
-/// reads: the plain stores' `tasks`, or the tenant-aware stores'
-/// `tenant_tasks`, whose partition is the claim's scope.
+/// reads: unified `tenant_tasks`, whose partition is the claim's scope.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaimedTasks {
-    /// `tasks`, every claim scoped `''`.
-    Plain,
     /// `tenant_tasks`, scoped by `tenant_id`.
     Tenant,
 }

@@ -19,9 +19,7 @@ use std::time::Duration;
 
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{RequestHandler, SendMessageResult};
-use a2a_protocol_server::store::{
-    InMemoryTaskStore, TaskStoreConfig, TenantAwareInMemoryTaskStore, TenantStoreConfig,
-};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskStoreConfig, TenantStoreConfig};
 use a2a_protocol_server::streaming::{EventQueueReader, InMemoryQueueReader};
 use a2a_protocol_server::{EventEmitter, agent_executor};
 use a2a_protocol_types::events::StreamResponse;
@@ -192,7 +190,7 @@ async fn a_lag_past_the_ceiling_still_ends_with_stream_lagged() {
 /// leave this log trimmed to 10 and the stream ending with `streamLagged`.
 #[tokio::test]
 async fn a_lagged_stream_is_held_in_its_tenant() {
-    let handler = handler(TenantAwareInMemoryTaskStore::with_config(
+    let handler = handler(InMemoryTaskStore::with_tenant_config(
         TenantStoreConfig::default().with_per_tenant(config(Some(8))),
     ));
     let mut reader = lagged_send(&handler, Some("acme")).await;

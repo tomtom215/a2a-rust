@@ -49,7 +49,7 @@ impl MetricsHandle {
 
     /// Reports to `metrics` from now on, if this handle was left at its
     /// default and has adopted none yet; a handle made from metrics keeps
-    /// them. What [`TaskStore::adopt_metrics`](crate::store::TaskStore::adopt_metrics)
+    /// them. What [`TaskRepository::adopt_metrics`](crate::store::TaskRepository::adopt_metrics)
     /// does with the handler's.
     pub fn adopt(&self, metrics: &Self) {
         if let Some(slot) = &self.adoptable {

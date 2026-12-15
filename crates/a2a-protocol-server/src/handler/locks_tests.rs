@@ -231,7 +231,7 @@ impl crate::push::PushSender for PushTestAccepts {
 }
 
 struct BarrierPushStore {
-    inner: crate::push::TenantAwareInMemoryPushConfigStore,
+    inner: crate::push::InMemoryPushConfigStore,
     barrier: Arc<tokio::sync::Barrier>,
 }
 
@@ -312,9 +312,9 @@ async fn cross_tenant_identical_task_id_push_config_runs_concurrently() {
     let handler = Arc::new(
         crate::builder::RequestHandlerBuilder::new(PushTestIdle)
             .without_agent_card()
-            .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(crate::store::InMemoryTaskStore::new())
             .with_push_config_store(BarrierPushStore {
-                inner: crate::push::TenantAwareInMemoryPushConfigStore::new(),
+                inner: crate::push::InMemoryPushConfigStore::new(),
                 barrier,
             })
             .with_push_sender(PushTestAccepts)

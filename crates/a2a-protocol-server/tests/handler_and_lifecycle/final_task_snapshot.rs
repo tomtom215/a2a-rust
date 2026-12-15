@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::{HandlerLimits, RequestHandler, SendMessageResult};
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::streaming::{EventQueueReader, InMemoryQueueReader};
 use a2a_protocol_server::{EventEmitter, agent_executor};
 use a2a_protocol_types::Message;
@@ -197,7 +197,7 @@ struct NeverFinished(Arc<InMemoryTaskStore>);
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for NeverFinished {
+impl a2a_protocol_server::store::TaskRepository for NeverFinished {
     fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
         self.0.save(t)
     }
@@ -220,6 +220,8 @@ impl TaskStore for NeverFinished {
     }
 }
 
+impl a2a_protocol_server::store::TaskStore for NeverFinished {}
+
 #[tokio::test]
 async fn no_snapshot_is_sent_when_the_store_cannot_show_the_finished_task() {
     let handler = RequestHandlerBuilder::new(ThreeArtifacts)
@@ -240,7 +242,7 @@ async fn no_snapshot_is_sent_when_the_store_cannot_show_the_finished_task() {
 /// the terminal status while the store is still writing it.
 struct SlowTerminalWrite(Arc<InMemoryTaskStore>);
 
-impl TaskStore for SlowTerminalWrite {
+impl a2a_protocol_server::store::TaskRepository for SlowTerminalWrite {
     fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
         Box::pin(async move {
             if t.status.state.is_terminal() {
@@ -262,6 +264,8 @@ impl TaskStore for SlowTerminalWrite {
         self.0.delete(id)
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for SlowTerminalWrite {}
 
 /// The snapshot waits for a store that is behind, up to
 /// `subscribe_replay_catchup` (2 s by default) from when the stream ends,

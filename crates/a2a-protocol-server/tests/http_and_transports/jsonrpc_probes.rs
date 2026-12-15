@@ -31,7 +31,7 @@ struct Unhealthy(InMemoryTaskStore);
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for Unhealthy {
+impl a2a_protocol_server::store::TaskRepository for Unhealthy {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.0.save(task)
     }
@@ -51,6 +51,8 @@ impl TaskStore for Unhealthy {
         Box::pin(async { Err(A2aError::unavailable("connection refused to db.internal")) })
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for Unhealthy {}
 
 fn handler(store: impl TaskStore, load: bool) -> Arc<RequestHandler> {
     let builder = RequestHandlerBuilder::new(Exec)

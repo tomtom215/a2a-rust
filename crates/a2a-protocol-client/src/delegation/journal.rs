@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use a2a_protocol_extensions::delegation_journal::{
-    DelegationJournal, DelegationRecord, JournalCipher, JournalFence,
+    AeadCipher, DelegationJournal, DelegationRecord, JournalFence,
 };
 use a2a_protocol_types::MessageSendParams;
 use tokio::sync::watch;
@@ -44,7 +44,7 @@ pub(super) struct Journaled {
     /// Optional fencing lease state (`F-007`).
     fenced: Option<FencedState>,
     /// Optional cipher used to seal updated budget snapshots.
-    cipher: Option<Arc<dyn JournalCipher>>,
+    cipher: Option<Arc<dyn AeadCipher>>,
     /// Whether to persist updated `ChildBudget` snapshots on hand-off progress.
     persist_budget: bool,
 }
@@ -78,7 +78,7 @@ impl Journaled {
         id: String,
         fence: JournalFence,
         lease_ttl: Duration,
-        cipher: Option<Arc<dyn JournalCipher>>,
+        cipher: Option<Arc<dyn AeadCipher>>,
         persist_budget: bool,
     ) -> Self {
         let fenced = FencedState::new(Arc::clone(&journal), id.clone(), fence, lease_ttl);

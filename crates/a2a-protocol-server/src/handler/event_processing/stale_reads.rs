@@ -24,7 +24,7 @@ use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
-use crate::store::{ArtifactDelta, InMemoryTaskStore, TaskStore};
+use crate::store::{ArtifactDelta, InMemoryTaskStore};
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
@@ -53,7 +53,7 @@ impl StaleReads {
     }
 }
 
-impl TaskStore for StaleReads {
+impl crate::store::TaskRepository for StaleReads {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -110,3 +110,5 @@ impl TaskStore for StaleReads {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for StaleReads {}

@@ -19,7 +19,7 @@ async fn subscribe_same_tenant_cross_caller_colliding_task_id_does_not_hijack_li
 // ── 2. SubscribeToTask: subscriber cap isolation ──────────────────────────────
 
 async fn run_subscribe_cap_scenario(same_tenant_cross_caller: bool) {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, _, _) = ControllableExecutor::new();
     let mut builder = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -128,7 +128,7 @@ async fn subscribe_cap_same_tenant_cross_caller_colliding_task_id_is_isolated() 
 // ── 3. CancelTask: cancellation token + cancel-event isolation ────────────────
 
 async fn run_cancel_task_scenario(same_tenant_cross_caller: bool) {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, _) = ControllableExecutor::new();
     let mut builder = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -268,7 +268,7 @@ async fn cancel_task_same_tenant_cross_caller_colliding_task_id_does_not_cancel_
 // ── 4. Steer: steering message injection isolation ────────────────────────────
 
 async fn run_steer_scenario(same_tenant_cross_caller: bool) {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, _) = ControllableExecutor::new();
     let mut builder = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -394,7 +394,7 @@ async fn steer_same_tenant_cross_caller_colliding_task_id_does_not_inject_into_v
 // ── 5. SendMessage continuation / admission / queue / parked-turn / eviction ──
 
 async fn run_continuation_admission_scenario(same_tenant_cross_caller: bool) {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, attacker) = ControllableExecutor::new();
     let mut builder = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -516,7 +516,7 @@ async fn send_continuation_same_tenant_cross_caller_colliding_task_id_does_not_c
 
 #[tokio::test]
 async fn wait_for_parked_turn_same_tenant_cross_caller_does_not_wake_victims_parked_executor() {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, _attacker) = ControllableExecutor::new();
     let handler = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -588,7 +588,7 @@ async fn wait_for_parked_turn_same_tenant_cross_caller_does_not_wake_victims_par
 
 #[tokio::test]
 async fn eviction_aged_token_cross_tenant_preserves_victims_live_token() {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, _attacker) = ControllableExecutor::new();
     let handler = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -655,7 +655,7 @@ async fn eviction_aged_token_cross_tenant_preserves_victims_live_token() {
 // ── 6. Cross-replica cancel via HaltStore::publish_cancel ─────────────────────
 
 async fn run_cross_replica_cancel_scenario(same_tenant_cross_caller: bool) {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let halts = InMemoryHaltStore::new();
     let (exec_a, victim_a, _) = ControllableExecutor::new();
     let (exec_b, _, _) = ControllableExecutor::new();
@@ -778,7 +778,7 @@ async fn cross_replica_cancel_same_tenant_cross_caller_colliding_task_id_does_no
 
 #[tokio::test]
 async fn halt_caller_with_colliding_task_ids_stops_only_targeted_caller() {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, alice, bob) = ControllableExecutor::new();
     let handler = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -893,7 +893,7 @@ async fn halt_caller_with_colliding_task_ids_stops_only_targeted_caller() {
 
 #[tokio::test]
 async fn claim_wait_same_tenant_cross_caller_does_not_fail_fast_on_other_callers_local_turn() {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let claims = SharedClaims(Arc::new(InMemoryTurnClaims::new()));
     let (exec, alice, _bob) = ControllableExecutor::new();
     let handler = RequestHandlerBuilder::new(exec)
@@ -1010,10 +1010,10 @@ async fn reaper_lapsed_lease_and_halted_parked_and_abandoned_are_partition_isola
     use a2a_protocol_extensions::cancel_cause::{CancelCause, cause_of};
     use a2a_protocol_server::handler::MIN_TURN_CLAIM_TTL;
     use a2a_protocol_server::store::lease::now_unix_ms;
-    use a2a_protocol_server::store::{InMemoryLeaseStore, LeaseStore, TenantAwareSqliteTaskStore};
+    use a2a_protocol_server::store::{InMemoryLeaseStore, LeaseStore, SqliteTaskStore};
 
     let store = Arc::new(
-        TenantAwareSqliteTaskStore::new("sqlite::memory:")
+        SqliteTaskStore::new("sqlite::memory:")
             .await
             .expect("sqlite store"),
     );
@@ -1205,9 +1205,9 @@ async fn reaper_lapsed_lease_and_halted_parked_and_abandoned_are_partition_isola
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_take_abandoned_batch_scoped_does_not_starve_when_excluded_exceeds_limit() {
-    use a2a_protocol_server::store::TenantAwareSqliteTaskStore;
+    use a2a_protocol_server::store::{SqliteTaskStore, TaskRepository as _};
 
-    let store = TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let store = SqliteTaskStore::new("sqlite::memory:")
         .await
         .expect("sqlite store");
     let claims = store.turn_claims().expect("sqlite turn claims");
@@ -1309,7 +1309,7 @@ async fn sqlite_take_abandoned_batch_scoped_does_not_starve_when_excluded_exceed
 // ── 10. Two simultaneous live turns steering colliding TaskId ─────────────────
 
 async fn run_dual_live_steer_scenario(same_tenant_cross_caller: bool) {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, attacker) = ControllableExecutor::new();
     let mut builder = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -1467,7 +1467,7 @@ async fn steer_two_concurrent_live_turns_colliding_task_id_same_tenant_cross_cal
 
 #[tokio::test]
 async fn default_tenant_cross_caller_colliding_task_id_is_isolated() {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, attacker) = ControllableExecutor::new();
     let handler = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -1588,7 +1588,7 @@ async fn default_tenant_cross_caller_colliding_task_id_is_isolated() {
 #[tokio::test]
 async fn share_tasks_across_callers_allows_intra_tenant_collaboration_while_isolating_other_tenants_and_halting_caller()
  {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, attacker) = ControllableExecutor::new();
     let handler = RequestHandlerBuilder::new(exec)
         .without_agent_card()
@@ -1783,7 +1783,7 @@ async fn review_grant_operates_in_requesters_partition_without_affecting_other_c
         }
     }
 
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let alice_resumed = Arc::new(Notify::new());
     let alice_release = Arc::new(Notify::new());
     let alice_steered = Arc::new(Mutex::new(Vec::new()));

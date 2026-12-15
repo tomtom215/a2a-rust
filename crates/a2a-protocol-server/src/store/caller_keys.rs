@@ -30,10 +30,10 @@
 //! ```rust,no_run
 //! # #[cfg(feature = "sqlite")]
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+//! use a2a_protocol_server::store::SqliteTaskStore;
 //! use a2a_protocol_server::store::caller_keys;
-//! use a2a_protocol_server::store::tenant_sqlite_store::TenantAwareSqliteTaskStore;
 //!
-//! let store = TenantAwareSqliteTaskStore::new("sqlite:tasks.db").await?;
+//! let store = SqliteTaskStore::new("sqlite:tasks.db").await?;
 //! let moved = store
 //!     .migrate_caller_keys(caller_keys::jwt_subjects(Some("https://idp.example")))
 //!     .await?;

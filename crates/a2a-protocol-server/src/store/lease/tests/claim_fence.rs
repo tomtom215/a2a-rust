@@ -92,7 +92,7 @@ async fn sqlite_a_grant_under_a_claim_taken_over_is_refused() {
     let path = std::env::temp_dir().join(format!("a2a-claim-fence-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite:{}?mode=rwc", path.display());
     let tasks = crate::store::SqliteTaskStore::new(&url).await.unwrap();
-    let claims = crate::store::TaskStore::turn_claims(&tasks).expect("claims");
+    let claims = crate::store::TaskRepository::turn_claims(&tasks).expect("claims");
     let leases = crate::store::SqliteLeaseStore::new(&url).await.unwrap();
     contract(claims, &leases).await;
     for suffix in ["", "-wal", "-shm"] {
@@ -153,7 +153,7 @@ async fn sqlite_a_lease_store_beside_other_claims_refuses_every_grant() {
         .map(|p| format!("sqlite:{}?mode=rwc", p.display()))
         .collect();
     let tasks = crate::store::SqliteTaskStore::new(&urls[0]).await.unwrap();
-    let claims = crate::store::TaskStore::turn_claims(&tasks).expect("claims");
+    let claims = crate::store::TaskRepository::turn_claims(&tasks).expect("claims");
     let _other = crate::store::SqliteTaskStore::new(&urls[1]).await.unwrap();
     let leases = crate::store::SqliteLeaseStore::new(&urls[1]).await.unwrap();
     claims_elsewhere_refuse(claims, &leases).await;
@@ -178,7 +178,7 @@ mod postgres {
     ) {
         let (scoped, schema) = scratch_schema().await;
         let tasks = crate::store::PostgresTaskStore::new(&scoped).await.unwrap();
-        let claims = crate::store::TaskStore::turn_claims(&tasks).expect("claims");
+        let claims = crate::store::TaskRepository::turn_claims(&tasks).expect("claims");
         let pool = sqlx::PgPool::connect(&scoped).await.unwrap();
         let leases = crate::store::PostgresLeaseStore::from_pool(pool.clone())
             .await
@@ -243,7 +243,7 @@ mod postgres {
         let (task_url, tasks_schema) = scratch_schema().await;
         let (bare_url, bare_schema) = scratch_schema().await;
         let (apart_url, apart_schema) = scratch_schema().await;
-        crate::store::TenantAwarePostgresTaskStore::new(&apart_url)
+        crate::store::PostgresTaskStore::new(&apart_url)
             .await
             .unwrap();
         let builder = || async {
@@ -254,7 +254,7 @@ mod postgres {
                     "t", "alice",
                 )]))
                 .with_task_store(
-                    crate::store::TenantAwarePostgresTaskStore::new(&task_url)
+                    crate::store::PostgresTaskStore::new(&task_url)
                         .await
                         .unwrap(),
                 )

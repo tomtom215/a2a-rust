@@ -19,7 +19,7 @@ use crate::builder::RequestHandlerBuilder;
 use crate::conformance::{CheckResult, Report};
 use crate::error::ServerError;
 use crate::handler::HaltScope;
-use crate::store::{HaltStore, TenantAwareInMemoryTaskStore};
+use crate::store::{HaltStore, InMemoryTaskStore};
 use crate::{EventEmitter, RequestHandler, SendMessageResult, agent_executor};
 
 /// How often the harness's handlers read the store.
@@ -38,7 +38,7 @@ agent_executor!(Worker, |ctx, queue| async {
 fn replica(store: Arc<dyn HaltStore>) -> Result<RequestHandler, String> {
     RequestHandlerBuilder::new(Worker)
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
+        .with_task_store(InMemoryTaskStore::new())
         .with_halt_store(Shared(store))
         .with_halt_poll_interval(POLL)
         .build()

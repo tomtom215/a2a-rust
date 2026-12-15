@@ -37,7 +37,8 @@ impl RequestHandler {
     ) -> ServerResult<(InMemoryQueueReader, Option<u64>)> {
         let setup = self
             .task_store
-            .hold_events(task_id, resume_after.unwrap_or(0));
+            .event_log()
+            .and_then(|log| log.hold_events(task_id, resume_after.unwrap_or(0)));
         let (reader, gap) = self.snapshot_and_live(task_id, stored, shape).await?;
         let reader = self.holding_log(reader, task_id, resume_after.or(gap));
         drop(setup);
@@ -64,7 +65,10 @@ impl RequestHandler {
     ) -> InMemoryQueueReader {
         let start = reader.owed_after();
         let start = from.map_or(start, |from| from.min(start));
-        let hold = self.task_store.hold_events(task_id, start);
+        let hold = self
+            .task_store
+            .event_log()
+            .and_then(|log| log.hold_events(task_id, start));
         reader.with_hold(hold)
     }
 }

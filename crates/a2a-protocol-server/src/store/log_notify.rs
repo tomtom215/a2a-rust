@@ -260,12 +260,6 @@ pub fn channel_and_key(
     Some((channel_for_key(&key), key))
 }
 
-/// A watch on `task` in `partition` for a store that has opted in (`log` is
-/// `Some`); see [`LogNotify::watch`].
-pub fn watch(log: Option<&Arc<LogNotify>>, partition: &str, task: &str) -> Option<LogWatch> {
-    log?.watch(partition, task)
-}
-
 /// The append statement for a store that announces `key`, or the plain one.
 pub const fn append_sql(
     key: Option<&str>,

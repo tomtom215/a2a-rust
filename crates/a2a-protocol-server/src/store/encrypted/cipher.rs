@@ -8,46 +8,14 @@
 //! AES-256-GCM over a keyring, which is what most deployments need.
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::crypto::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use crate::crypto::rand::{SecureRandom, SystemRandom};
+pub use a2a_protocol_types::cipher::{AeadCipher, CipherFuture};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use zeroize::{Zeroize, Zeroizing};
-
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-use crate::push::PushConfigCipher;
-
-type Fut<'a> = Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>>;
-
-/// Seals and opens part content for [`EncryptedTaskStore`](super::EncryptedTaskStore).
-///
-/// The same shape as `PushConfigCipher` (with the `sqlite` or `postgres`
-/// feature), so one implementation can serve
-/// both; [`Aes256GcmCipher`] does. `context` names where the value is stored
-/// and must be authenticated with it, as an AEAD's associated data: opening
-/// under any other context must fail. An implementation must use an
-/// authenticated cipher, never reuse a nonce under one key, and fail rather
-/// than return unauthenticated plaintext.
-pub trait ContentCipher: Send + Sync + 'static {
-    /// Encrypts `plaintext`, authenticating `context` with it.
-    ///
-    /// # Errors
-    ///
-    /// An error fails the store's write, and nothing is stored.
-    fn seal<'a>(&'a self, plaintext: Vec<u8>, context: &'a [u8]) -> Fut<'a>;
-
-    /// Decrypts what [`seal`](Self::seal) returned for the same `context`.
-    ///
-    /// # Errors
-    ///
-    /// Must fail when `sealed` was altered or sealed under another context,
-    /// or its key is unknown. The store's read then fails.
-    fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> Fut<'a>;
-}
 
 /// AES-256-GCM (NIST SP 800-38D) over a keyring, backed by `aws-lc-rs` (or
 /// opt-in `ring`): one active key seals and every key in the keyring opens.
@@ -80,8 +48,9 @@ pub trait ContentCipher: Send + Sync + 'static {
 /// replicas, or one that restarts, should set the limit to its share of
 /// 2^32 and rotate the active key well before any process reaches it.
 ///
-/// With the `sqlite` or `postgres` feature, also a `PushConfigCipher`, so
-/// the SQL push-config stores' `with_cipher` can take the same ring.
+/// Implements [`AeadCipher`], so one keyring can seal encrypted task stores,
+/// push-config stores, push outboxes, delegation journals, audit WALs,
+/// steering payloads, step journals, and turn checkpoints.
 ///
 /// # Key material
 ///
@@ -287,33 +256,12 @@ fn expand(key_id: &str, key: &[u8; AES_256_KEY_LEN]) -> A2aResult<LessSafeKey> {
         .map_err(|_| A2aError::invalid_params("an AES-256 key is 32 bytes"))
 }
 
-impl ContentCipher for Aes256GcmCipher {
-    fn seal<'a>(&'a self, plaintext: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
+impl AeadCipher for Aes256GcmCipher {
+    fn seal<'a>(&'a self, plaintext: Vec<u8>, context: &'a [u8]) -> CipherFuture<'a> {
         Box::pin(async move { self.seal_now(plaintext, context) })
     }
 
-    fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
-        Box::pin(async move { self.open_now(sealed, context) })
-    }
-}
-
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-impl PushConfigCipher for Aes256GcmCipher {
-    fn seal<'a>(&'a self, plaintext: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
-        Box::pin(async move { self.seal_now(plaintext, context) })
-    }
-
-    fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
-        Box::pin(async move { self.open_now(sealed, context) })
-    }
-}
-
-impl a2a_protocol_extensions::delegation_journal::JournalCipher for Aes256GcmCipher {
-    fn seal<'a>(&'a self, plaintext: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
-        Box::pin(async move { self.seal_now(plaintext, context) })
-    }
-
-    fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> Fut<'a> {
+    fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> CipherFuture<'a> {
         Box::pin(async move { self.open_now(sealed, context) })
     }
 }

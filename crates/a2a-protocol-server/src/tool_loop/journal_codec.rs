@@ -6,7 +6,7 @@
 //! 2026-11-13).
 //!
 //! A sealed body is [`SEALED_CHECKPOINT_PREFIX`] then base64 of what the
-//! [`ContentCipher`](crate::store::encrypted::ContentCipher) returned, with
+//! [`AeadCipher`](crate::store::encrypted::AeadCipher) returned, with
 //! `["a2a-run-journal/v1", key, revision]` as its associated data: a body
 //! moved to another run, or rolled back to another revision of its own, does
 //! not open.
@@ -25,7 +25,7 @@ type Coded<'a, T> =
 pub(super) struct JournalHandle {
     pub(super) store: Option<Arc<dyn StepJournal>>,
     #[cfg(feature = "encryption")]
-    pub(super) cipher: Option<Arc<dyn crate::store::encrypted::ContentCipher>>,
+    pub(super) cipher: Option<Arc<dyn crate::store::encrypted::AeadCipher>>,
     pub(super) max_body: usize,
 }
 
@@ -157,7 +157,7 @@ pub async fn decode_checkpoint_body(
     key: &str,
     revision: u64,
     body: &str,
-    #[cfg(feature = "encryption")] cipher: Option<&Arc<dyn crate::store::encrypted::ContentCipher>>,
+    #[cfg(feature = "encryption")] cipher: Option<&Arc<dyn crate::store::encrypted::AeadCipher>>,
 ) -> Result<RunCheckpoint, JournalError> {
     let handle = JournalHandle {
         store: None,

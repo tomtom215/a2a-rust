@@ -61,7 +61,7 @@ fn handler(admission: Admission) -> (Arc<RequestHandler>, Arc<Semaphore>) {
     let go = Arc::new(Semaphore::new(0));
     let handler = RequestHandlerBuilder::new(Held(Arc::clone(&go)))
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_admission(admission)
         .build()
         .expect("build");

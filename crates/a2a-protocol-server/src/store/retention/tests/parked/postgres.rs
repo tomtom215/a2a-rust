@@ -10,7 +10,7 @@ use sqlx::postgres::PgPool;
 
 use super::*;
 use crate::store::tests::pg_scratch::Scratch;
-use crate::store::{PostgresTaskStore, TaskStore, TenantAwarePostgresTaskStore, TenantContext};
+use crate::store::{EventLog, PostgresTaskStore, TaskRepository, TenantContext};
 
 fn task(id: &str, state: TaskState) -> Task {
     Task::new(TaskId::new(id), ContextId::new("c"), TaskStatus::new(state))
@@ -33,7 +33,7 @@ struct Plain {
 struct Tenant {
     db: Scratch,
     pool: PgPool,
-    store: TenantAwarePostgresTaskStore,
+    store: PostgresTaskStore,
 }
 
 async fn plain() -> Plain {
@@ -46,9 +46,7 @@ async fn plain() -> Plain {
 async fn tenant() -> Tenant {
     let db = Scratch::new("parked").await;
     let pool = db.pool(4).await;
-    let store = TenantAwarePostgresTaskStore::from_pool(pool.clone())
-        .await
-        .unwrap();
+    let store = PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
     Tenant { db, pool, store }
 }
 
@@ -105,10 +103,10 @@ impl Harness for Plain {
         self.store.save(&task(id, state)).await.expect("save");
     }
     async fn age(&self, id: &str, seconds: i64) {
-        age(&self.pool, "tasks", id, seconds).await;
+        age(&self.pool, "tenant_tasks", id, seconds).await;
     }
     async fn ids(&self) -> Vec<String> {
-        ids(&self.pool, "tasks").await
+        ids(&self.pool, "tenant_tasks").await
     }
     async fn purge(&self, policy: &RetentionPolicy) -> PurgeReport {
         self.store.purge_expired(policy).await.expect("purge")
@@ -124,7 +122,7 @@ impl Harness for Plain {
             .expect("append");
     }
     async fn events(&self, id: &str) -> i64 {
-        count(&self.pool, "task_events", id).await
+        count(&self.pool, "tenant_task_events", id).await
     }
 }
 
@@ -233,16 +231,16 @@ async fn a_claim_is_scoped_to_its_tenant() {
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn the_bound_is_exact_with_now_held_still() {
     let p = plain().await;
-    let sql = crate::store::retention::postgres::parked_sql("tasks", "''");
+    let sql = crate::store::retention::postgres::parked_sql("tenant_tasks", "tenant_id");
     for (extra_age_us, deleted) in [(-1, false), (0, false), (1, true)] {
         let mut tx = p.pool.begin().await.unwrap();
-        sqlx::query("DELETE FROM tasks")
+        sqlx::query("DELETE FROM tenant_tasks")
             .execute(&mut *tx)
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO tasks (id, context_id, state, data, updated_at) \
-             VALUES ('t', 'c', 'TASK_STATE_INPUT_REQUIRED', '{}'::jsonb, \
+            "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at) \
+             VALUES ('', 't', 'c', 'TASK_STATE_INPUT_REQUIRED', '{}'::jsonb, \
                      now() - interval '3600 seconds' - make_interval(secs => $1))",
         )
         .bind(f64::from(extra_age_us) / 1e6)
@@ -280,10 +278,10 @@ async fn a_row_another_transaction_holds_is_skipped_not_waited_for() {
             .save(&task(id, TaskState::InputRequired))
             .await
             .unwrap();
-        age(&p.pool, "tasks", id, 2 * HOUR).await;
+        age(&p.pool, "tenant_tasks", id, 2 * HOUR).await;
     }
     let mut tx = p.pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM tasks WHERE id = 'held' FOR UPDATE")
+    sqlx::query("SELECT 1 FROM tenant_tasks WHERE tenant_id = '' AND id = 'held' FOR UPDATE")
         .fetch_all(&mut *tx)
         .await
         .unwrap();
@@ -295,7 +293,7 @@ async fn a_row_another_transaction_holds_is_skipped_not_waited_for() {
         .unwrap();
     assert_eq!(report.parked_tasks_deleted, 1);
     tx.rollback().await.unwrap();
-    assert_eq!(ids(&p.pool, "tasks").await, ["held"]);
+    assert_eq!(ids(&p.pool, "tenant_tasks").await, ["held"]);
     p.pool.close().await;
     p.db.drop_database().await;
 }
@@ -341,8 +339,8 @@ async fn the_key_sweep_follows_the_parked_sweep_on_the_plain_store() {
     keys_after_the_parked_sweep(
         &p.pool,
         async |policy| p.store.purge_expired(policy).await.unwrap(),
-        "INSERT INTO idempotency_keys (key, message_id, task_id, created_at) \
-         VALUES ($1, 'm', 't', now() - interval '@AGE@')",
+        "INSERT INTO tenant_idempotency_keys (tenant_id, key, message_id, task_id, created_at) \
+         VALUES ('', $1, 'm', 't', now() - interval '@AGE@')",
     )
     .await;
     p.pool.close().await;

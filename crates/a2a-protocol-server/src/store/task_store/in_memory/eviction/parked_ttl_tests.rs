@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::fixtures::{config, ids, task};
-use super::{EvictionPasses, InMemoryTaskStore, StoreData, TaskStoreConfig};
-use crate::store::TaskStore;
+use super::{EvictionPasses, PartitionStore as InMemoryTaskStore, StoreData, TaskStoreConfig};
+use crate::store::TaskRepository as _;
 use crate::store::task_store::TaskBudget;
 
 use TaskState::{AuthRequired, Completed, InputRequired, Working};

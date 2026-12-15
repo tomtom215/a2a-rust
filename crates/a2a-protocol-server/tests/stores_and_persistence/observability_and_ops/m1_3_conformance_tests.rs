@@ -404,7 +404,7 @@ async fn grpc_tls_pem_advertises_h2_and_http11_alpn_for_well_known_card() {
 #[tokio::test]
 async fn axum_echoes_extensions_and_routes_path_segment_tenant_resolver() {
     use a2a_protocol_server::dispatch::axum_adapter::A2aRouter;
-    use a2a_protocol_server::{PathSegmentTenantResolver, TenantAwareInMemoryTaskStore};
+    use a2a_protocol_server::{InMemoryTaskStore, PathSegmentTenantResolver};
 
     let handler = Arc::new(
         RequestHandlerBuilder::new(CompleteExecutor)
@@ -412,7 +412,7 @@ async fn axum_echoes_extensions_and_routes_path_segment_tenant_resolver() {
             .with_extended_agent_card(card_with_extensions("http://127.0.0.1:8080", "HTTP+JSON"))
             .allow_unauthenticated_extended_card()
             .with_tenant_resolver(PathSegmentTenantResolver::new(1))
-            .with_task_store(TenantAwareInMemoryTaskStore::new())
+            .with_task_store(InMemoryTaskStore::new())
             .build()
             .expect("handler"),
     );

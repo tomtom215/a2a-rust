@@ -10,7 +10,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use a2a_protocol_server::store::{InMemoryTaskStore, RecordedEvent, TaskStore};
+use a2a_protocol_server::store::{
+    EventLog as _, InMemoryTaskStore, RecordedEvent, TaskRepository as _, TaskStore,
+};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::Part;
@@ -59,12 +61,25 @@ impl WritesWhileSubscribing {
     }
 }
 
-impl TaskStore for WritesWhileSubscribing {
+impl a2a_protocol_server::store::TaskRepository for WritesWhileSubscribing {
     delegate_required!();
 
-    fn supports_event_log(&self) -> bool {
-        true
+    fn get_with_position<'a>(
+        &'a self,
+        id: &'a TaskId,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<(Task, Option<u64>)>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            if !self.2 {
+                return Ok(self.0.get(id).await?.map(|task| (task, None)));
+            }
+            self.write_other(id).await?;
+            self.0.get_with_position(id).await
+        })
     }
+}
+
+impl a2a_protocol_server::store::EventLog for WritesWhileSubscribing {
     fn append_event<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -84,19 +99,6 @@ impl TaskStore for WritesWhileSubscribing {
             self.0.last_event_seq(task_id).await
         })
     }
-    fn get_with_position<'a>(
-        &'a self,
-        id: &'a TaskId,
-    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<(Task, Option<u64>)>>> + Send + 'a>>
-    {
-        Box::pin(async move {
-            if !self.2 {
-                return Ok(self.0.get(id).await?.map(|task| (task, None)));
-            }
-            self.write_other(id).await?;
-            self.0.get_with_position(id).await
-        })
-    }
     fn read_events<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -104,6 +106,25 @@ impl TaskStore for WritesWhileSubscribing {
         limit: usize,
     ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Vec<RecordedEvent>>> + Send + 'a>> {
         self.0.read_events(task_id, after_seq, limit)
+    }
+    fn earliest_event_seq<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+        self.0.earliest_event_seq(task_id)
+    }
+    fn trim_event_log<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        below: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        self.0.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for WritesWhileSubscribing {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        Some(self)
     }
 }
 
@@ -154,7 +175,7 @@ impl StoresAfterTheRead {
     }
 }
 
-impl TaskStore for StoresAfterTheRead {
+impl a2a_protocol_server::store::TaskRepository for StoresAfterTheRead {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -207,9 +228,9 @@ impl TaskStore for StoresAfterTheRead {
     ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.0.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+}
+
+impl a2a_protocol_server::store::EventLog for StoresAfterTheRead {
     fn append_event<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -234,5 +255,24 @@ impl TaskStore for StoresAfterTheRead {
         limit: usize,
     ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Vec<RecordedEvent>>> + Send + 'a>> {
         self.0.read_events(task_id, after_seq, limit)
+    }
+    fn earliest_event_seq<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+        self.0.earliest_event_seq(task_id)
+    }
+    fn trim_event_log<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        below: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        self.0.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for StoresAfterTheRead {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        Some(self)
     }
 }

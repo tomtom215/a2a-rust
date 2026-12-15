@@ -31,7 +31,7 @@ use std::sync::Arc;
 use a2a_protocol_server::audit::record::AuditRecord;
 use a2a_protocol_server::audit::{AuditLog, AuditPrivacy, AuditStore, InMemoryAuditStore};
 use a2a_protocol_server::push::{PushConfigStore, SqlitePushConfigStore};
-use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher, EncryptedTaskStore};
+use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher, EncryptedTaskStore};
 use a2a_protocol_server::store::tenant::TenantContext;
 use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
 use a2a_protocol_types::push::TaskPushNotificationConfig;
@@ -59,15 +59,11 @@ async fn open_cipher_values(fx: &Value) {
     for e in fx["cipher"].as_array().expect("cipher") {
         let envelope = unhex(s(e, "envelope_hex"));
         let aad = s(e, "aad").as_bytes();
-        let opened = ContentCipher::open(&ring, envelope.clone(), aad)
+        let opened = AeadCipher::open(&ring, envelope.clone(), aad)
             .await
             .unwrap_or_else(|err| panic!("{}: {err}", s(e, "name")));
         assert_eq!(hex(&opened), s(e, "plaintext_hex"), "{}", s(e, "name"));
-        assert!(
-            ContentCipher::open(&ring, envelope, b"other")
-                .await
-                .is_err()
-        );
+        assert!(AeadCipher::open(&ring, envelope, b"other").await.is_err());
     }
 }
 
@@ -108,13 +104,15 @@ async fn open_push_configs(fx: &Value) {
             .await
             .expect("store")
             .with_cipher(ring_of(&fx["keys"]["store"]).into_arc());
-        sqlx::query("INSERT INTO push_configs (task_id, id, data) VALUES (?, ?, ?)")
-            .bind(s(e, "task_id"))
-            .bind(s(e, "id"))
-            .bind(s(e, "stored"))
-            .execute(&pool)
-            .await
-            .expect("insert");
+        sqlx::query(
+            "INSERT INTO tenant_push_configs (tenant_id, task_id, id, data) VALUES ('', ?, ?, ?)",
+        )
+        .bind(s(e, "task_id"))
+        .bind(s(e, "id"))
+        .bind(s(e, "stored"))
+        .execute(&pool)
+        .await
+        .expect("insert");
         let read = store
             .get(s(e, "task_id"), s(e, "id"))
             .await
@@ -204,10 +202,10 @@ async fn a_fresh_value_is_the_stated_layout() {
     let k = [0x42_u8; 32];
     let ring = Aes256GcmCipher::new("fx", k).expect("ring");
     let plaintext = b"fixed plaintext".to_vec();
-    let a = ContentCipher::seal(&ring, plaintext.clone(), b"ctx")
+    let a = AeadCipher::seal(&ring, plaintext.clone(), b"ctx")
         .await
         .expect("seal");
-    let b = ContentCipher::seal(&ring, plaintext.clone(), b"ctx")
+    let b = AeadCipher::seal(&ring, plaintext.clone(), b"ctx")
         .await
         .expect("seal");
     assert_eq!(a.len(), 1 + 2 + 12 + plaintext.len() + 16);

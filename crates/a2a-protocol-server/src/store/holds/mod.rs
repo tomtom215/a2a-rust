@@ -93,7 +93,7 @@ struct Registry {
 /// The holds attached streams have on one store's event logs, per task.
 ///
 /// A store that bounds its log keeps one of these, hands out holds from
-/// [`TaskStore::hold_events`](crate::store::TaskStore::hold_events) through
+/// [`EventLog::hold_events`](crate::store::EventLog::hold_events) through
 /// [`hold`](Self::hold), and asks [`floor`](Self::floor) before it drops an
 /// event. Cloning it shares the registry.
 #[derive(Debug, Clone, Default)]

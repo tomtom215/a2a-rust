@@ -14,7 +14,7 @@
 use super::tests::{Fixture, artifact, status};
 use a2a_protocol_types::task::{TaskId, TaskState};
 
-use crate::store::TaskStore;
+use crate::store::EventLog;
 
 /// The case the audit found: the store says `Canceled`, nothing here wrote it.
 /// The webhooks hear it once, and the log ends with it, after what is there.

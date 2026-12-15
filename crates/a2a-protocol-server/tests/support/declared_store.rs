@@ -13,7 +13,7 @@ use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::handler::{RequestHandler, SendMessageResult};
 use a2a_protocol_server::request_context::RequestContext;
-use a2a_protocol_server::store::{InMemoryTaskStore, StoreDatabase, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, StoreDatabase};
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
@@ -31,7 +31,7 @@ pub struct Declared {
     database: Option<StoreDatabase>,
 }
 
-impl TaskStore for Declared {
+impl a2a_protocol_server::store::TaskRepository for Declared {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -54,6 +54,8 @@ impl TaskStore for Declared {
         self.database.clone()
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for Declared {}
 
 pub struct Completes;
 

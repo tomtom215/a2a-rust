@@ -9,8 +9,8 @@
 //! `TaskStoreConfig::idempotency_key_ttl` existed nothing removed one at all
 //! and the index grew for the life of the process.
 
-use super::super::InMemoryTaskStore;
-use crate::store::{TaskStore, TaskStoreConfig};
+use super::super::PartitionStore as InMemoryTaskStore;
+use crate::store::{IdempotencyStore, TaskStoreConfig};
 use a2a_protocol_types::message::MessageId;
 use a2a_protocol_types::task::TaskId;
 use std::time::Duration;

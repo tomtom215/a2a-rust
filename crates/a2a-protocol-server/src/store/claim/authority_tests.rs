@@ -8,7 +8,7 @@
 #[cfg(feature = "sqlite")]
 mod sqlite {
     use super::super::{sqlite_establish, sqlite_read};
-    use crate::store::{LeaseStore as _, SqliteLeaseStore, SqliteTaskStore, TaskStore as _};
+    use crate::store::{LeaseStore as _, SqliteLeaseStore, SqliteTaskStore, TaskRepository as _};
 
     struct File(std::path::PathBuf);
 
@@ -110,7 +110,7 @@ mod sqlite {
 #[cfg(feature = "postgres")]
 mod postgres {
     use super::super::{pg_establish, pg_read};
-    use crate::store::{LeaseStore as _, PostgresLeaseStore, TaskStore as _};
+    use crate::store::{LeaseStore as _, PostgresLeaseStore, TaskRepository as _};
 
     /// A fresh schema and a pool whose `search_path` is it.
     async fn schema() -> (sqlx::PgPool, String) {

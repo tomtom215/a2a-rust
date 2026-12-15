@@ -47,7 +47,7 @@ pub struct TenantContext;
 impl TenantContext {
     /// Runs a future within a tenant scope.
     ///
-    /// All `TenantAwareInMemoryTaskStore` operations executed within `f`
+    /// All `InMemoryTaskStore` operations executed within `f`
     /// will be scoped to the given tenant. A caller scope set outside this
     /// one stays in force inside it.
     pub async fn scope<F, R>(tenant: impl Into<String>, f: F) -> R

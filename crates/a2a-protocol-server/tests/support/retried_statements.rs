@@ -34,6 +34,8 @@ async fn held(store: &dyn TaskStore, id: &str) -> (serde_json::Value, Vec<(u64, 
         .expect("get")
         .map(|t| serde_json::to_string(&t).expect("json").replace(id, "TWIN"));
     let log = store
+        .event_log()
+        .expect("event log")
         .read_events(&TaskId::new(id), 0, 100)
         .await
         .expect("read log")
@@ -97,11 +99,14 @@ pub async fn every_write_twice(s: &dyn TaskStore) {
         serde_json::json!(null)
     )));
     for seq in 1..=3 {
-        once_and_twice!(s, "append_event", |id| s.append_event(
-            &TaskId::new(id),
-            seq,
-            &status_event(id, TaskState::Working)
-        ));
+        once_and_twice!(s, "append_event", |id| s
+            .event_log()
+            .expect("event log")
+            .append_event(
+                &TaskId::new(id),
+                seq,
+                &status_event(id, TaskState::Working)
+            ));
     }
     let one_artifact = serde_json::json!([{ "artifactId": "a", "parts": [{ "text": "p0" }] }]);
     once_and_twice!(s, "save_artifact_delta (pushed)", |id| s

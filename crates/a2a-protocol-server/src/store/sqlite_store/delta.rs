@@ -6,18 +6,18 @@
 // and verify. Security hardening and best practices are non-negotiable. — Tom F.
 
 //! Incremental in-place status and artifact delta updates for
-//! [`TenantAwareSqliteTaskStore`].
+//! [`SqliteTaskStore`].
 //!
 //! Every statement filters by `tenant_id = ? AND id = ?` and enforces the
 //! terminal-state rule, turn-claim fence, and compare-and-append invariants so
-//! `EncryptedTaskStore<TenantAwareSqliteTaskStore>` seals only changed parts
+//! `EncryptedTaskStore<SqliteTaskStore>` seals only changed parts
 //! in O(1) per delta rather than re-sealing the entire task on every chunk.
 
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::task::Task;
 
-use super::{TenantAwareSqliteTaskStore, to_a2a_error};
+use super::{SqliteTaskStore, to_a2a_error};
 use crate::store::task_store::ArtifactDelta;
 use crate::store::tenant::TenantContext;
 
@@ -100,7 +100,7 @@ const TENANT_PUSH_ARTIFACT_SQL: &str = concat!(
     crate::store::claim::fence_sql!("?7", "?3")
 );
 
-impl TenantAwareSqliteTaskStore {
+impl SqliteTaskStore {
     pub(super) async fn try_status_delta(&self, task: &Task) -> A2aResult<bool> {
         let tenant = TenantContext::partition();
         let status = serde_json::to_string(&task.status)

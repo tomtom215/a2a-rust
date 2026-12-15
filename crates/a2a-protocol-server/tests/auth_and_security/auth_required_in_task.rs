@@ -24,6 +24,7 @@ use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::request_context::RequestContext;
+use a2a_protocol_server::store::TaskRepository as _;
 use a2a_protocol_server::streaming::{EventQueueReader, EventQueueWriter};
 use a2a_protocol_server::{AuthWaitOutcome, EventEmitter, agent_executor};
 use a2a_protocol_types::Message;
@@ -388,10 +389,10 @@ async fn wait_until_completed(stream: &mut dyn EventQueueReader) -> bool {
 /// `AUTH_REQUIRED` executor (`wait_for_parked_turn` must scope by tenant).
 #[tokio::test]
 async fn cross_tenant_continuation_does_not_wake_other_tenants_parked_turn() {
-    use a2a_protocol_server::{TaskStore, TenantAwareInMemoryTaskStore, TenantContext};
+    use a2a_protocol_server::{InMemoryTaskStore, TaskStore, TenantContext};
     use a2a_protocol_types::task::{ContextId, Task};
 
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let credential = Arc::new(Notify::new());
     let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let handler = RequestHandlerBuilder::new(YieldingAuthExecutor {

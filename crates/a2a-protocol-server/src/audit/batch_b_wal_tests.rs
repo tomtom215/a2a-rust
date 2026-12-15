@@ -257,9 +257,9 @@ async fn wal_enforces_0600_permissions_fail_on_corruption_and_bounded_recovery()
 #[test]
 fn privacy_refuses_unencrypted_wal_in_both_directions() {
     use crate::audit::AuditPrivacy;
-    use crate::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use crate::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("wal-k1", [42u8; 32]).expect("cipher"));
     let plain_path = temp_wal("plain-refused");
     let store: Arc<dyn AuditStore> = Arc::new(InMemoryAuditStore::new());
@@ -292,9 +292,9 @@ fn privacy_refuses_unencrypted_wal_in_both_directions() {
 #[cfg(feature = "encryption")]
 #[tokio::test]
 async fn encrypted_wal_hides_pii_and_recovers_on_restart() {
-    use crate::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use crate::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("wal-k1", [42u8; 32]).expect("cipher"));
     let enc_path = temp_wal("encrypted");
     let enc_spool = AuditWalSpool::open_encrypted(
@@ -355,9 +355,9 @@ async fn encrypted_wal_hides_pii_and_recovers_on_restart() {
 #[cfg(feature = "encryption")]
 #[tokio::test]
 async fn encrypted_wal_dead_letter_hides_pii_and_reason() {
-    use crate::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use crate::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("wal-dl", [99u8; 32]).expect("cipher"));
     let enc_path = temp_wal("encrypted-dlq");
     let enc_spool = AuditWalSpool::open_encrypted(

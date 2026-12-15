@@ -40,8 +40,8 @@ use a2a_protocol_sdk::server::push::{
 };
 use a2a_protocol_sdk::server::serve::Server;
 use a2a_protocol_sdk::server::{
-    AgentExecutor, BearerTokenAuthInterceptor, ClaimsTenantResolver, EventEmitter, RequestHandler,
-    RequestHandlerBuilder, TenantAwareInMemoryPushConfigStore, TenantAwareInMemoryTaskStore,
+    AgentExecutor, BearerTokenAuthInterceptor, ClaimsTenantResolver, EventEmitter,
+    InMemoryPushConfigStore, InMemoryTaskStore, RequestHandler, RequestHandlerBuilder,
 };
 use a2a_protocol_sdk::types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_sdk::types::message::{Message, MessageId, MessageRole, Part};
@@ -129,8 +129,8 @@ async fn pooled_client_concurrent_obo_call_options_and_bearer_override() {
     let handler = Arc::new(
         RequestHandlerBuilder::new(EchoPrincipalExecutor)
             .with_agent_card(bearer_card("http://127.0.0.1"))
-            .with_task_store(TenantAwareInMemoryTaskStore::new())
-            .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+            .with_task_store(InMemoryTaskStore::new())
+            .with_push_config_store(InMemoryPushConfigStore::new())
             .with_interceptor(auth)
             .with_tenant_resolver(ClaimsTenantResolver::new())
             .require_resolved_tenant()

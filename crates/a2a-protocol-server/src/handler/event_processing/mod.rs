@@ -218,22 +218,21 @@ pub async fn append_ending_after(
     retry: std::time::Duration,
     seen: u64,
 ) -> bool {
-    if !task_store.supports_event_log() {
+    let Some(log) = task_store.event_log() else {
         return true;
-    }
+    };
     let appended = persisting(
         retry,
         metrics,
         crate::metrics::persistence_operation::EVENT_APPEND,
         || async {
-            let end = task_store.last_event_seq(task_id).await?;
+            let end = log.last_event_seq(task_id).await?;
             let stored = task_store
                 .get_with_position(task_id)
                 .await?
                 .and_then(|(_, position)| position)
                 .unwrap_or(0);
-            task_store
-                .append_event(task_id, end.max(stored).max(seen).saturating_add(1), event)
+            log.append_event(task_id, end.max(stored).max(seen).saturating_add(1), event)
                 .await
         },
     )

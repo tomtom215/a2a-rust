@@ -41,9 +41,11 @@ pub async fn compact_task<S: TaskStore + ?Sized>(
     if task.status.state.is_terminal() {
         return Ok(0);
     }
-    let last = store.last_event_seq(task_id).await?;
-    store
-        .trim_event_log(task_id, trim_point(last, applied, keep))
+    let Some(log) = store.event_log() else {
+        return Ok(0);
+    };
+    let last = log.last_event_seq(task_id).await?;
+    log.trim_event_log(task_id, trim_point(last, applied, keep))
         .await
 }
 

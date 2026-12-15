@@ -6,16 +6,16 @@
 // and verify. Security hardening and best practices are non-negotiable. — Tom F.
 
 //! Emptying a partition, for
-//! [`TenantAwareInMemoryTaskStore::erase_caller`](crate::store::TenantAwareInMemoryTaskStore::erase_caller).
+//! [`InMemoryTaskStore::erase_caller`](crate::store::InMemoryTaskStore::erase_caller).
 
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use a2a_protocol_types::task::TaskId;
 
-use super::InMemoryTaskStore;
+use super::PartitionStore;
 
-impl InMemoryTaskStore {
+impl PartitionStore {
     /// Removes every task, with its logged events, and every idempotency
     /// key; returns how many tasks and keys went. Each task leaves through
     /// `remove_in_shard`, so a shared total budget gets its slot back.
@@ -63,7 +63,7 @@ mod tests {
     use a2a_protocol_types::task::{ContextId, Task, TaskState, TaskStatus};
 
     use super::*;
-    use crate::store::TaskStore;
+    use crate::store::{IdempotencyStore as _, TaskRepository as _};
 
     fn task(id: &str) -> Task {
         Task::new(
@@ -77,7 +77,7 @@ mod tests {
     /// finds nothing: the shared erasure test only bounds it from below.
     #[tokio::test]
     async fn erase_all_counts_each_task_and_key_it_removes() {
-        let store = InMemoryTaskStore::new();
+        let store = PartitionStore::new();
         store.save(&task("t1")).await.unwrap();
         store.save(&task("t2")).await.unwrap();
         store

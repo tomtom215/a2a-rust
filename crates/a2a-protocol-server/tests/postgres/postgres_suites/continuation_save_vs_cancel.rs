@@ -35,13 +35,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use a2a_protocol_server::store::{
-    ArtifactDelta, EventHold, HistoryLimit, IdempotencyClaim, IdempotencyHolder, PostgresTaskStore,
-    RecordedEvent, StoreDatabase, TaskStore, TurnClaimStore,
+    ArtifactDelta, HistoryLimit, PostgresTaskStore, StoreDatabase, TaskStore, TurnClaimStore,
 };
 use a2a_protocol_server::{EventEmitter, RequestHandler, RequestHandlerBuilder, SendMessageResult};
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::events::StreamResponse;
-use a2a_protocol_types::message::{Message, MessageId};
+use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::{CancelTaskParams, ListTasksParams, MessageSendParams};
 use a2a_protocol_types::responses::{SendMessageResponse, TaskListResponse};
 use a2a_protocol_types::task::{Task, TaskId, TaskState};
@@ -74,7 +72,7 @@ struct PausedSave {
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for PausedSave {
+impl a2a_protocol_server::store::TaskRepository for PausedSave {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         Box::pin(async move {
             if self.armed.swap(false, Ordering::SeqCst) {
@@ -121,23 +119,6 @@ impl TaskStore for PausedSave {
     fn isolates_tenants(&self) -> bool {
         self.inner.isolates_tenants()
     }
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key(key)
-    }
-    fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
-        self.inner.idempotency_holder(key)
-    }
     fn save_artifact_delta<'a>(&'a self, task: &'a Task, delta: ArtifactDelta) -> Fut<'a, ()> {
         self.inner.save_artifact_delta(task, delta)
     }
@@ -154,36 +135,17 @@ impl TaskStore for PausedSave {
     fn try_save_status_delta<'a>(&'a self, task: &'a Task) -> Fut<'a, bool> {
         self.inner.try_save_status_delta(task)
     }
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
+}
+
+impl TaskStore for PausedSave {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        self.inner.event_log()
     }
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> Fut<'a, ()> {
-        self.inner.append_event(task_id, seq, event)
+    fn idempotency_store(&self) -> Option<&dyn a2a_protocol_server::store::IdempotencyStore> {
+        self.inner.idempotency_store()
     }
-    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(task_id)
-    }
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> Fut<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(task_id, after_seq, limit)
-    }
-    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.inner.earliest_event_seq(task_id)
-    }
-    fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
-        self.inner.event_log_covers(task_id, after_seq)
-    }
-    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<EventHold> {
-        self.inner.hold_events(task_id, after)
+    fn event_bus(&self) -> Option<&dyn a2a_protocol_server::store::EventBus> {
+        self.inner.event_bus()
     }
 }
 

@@ -12,10 +12,10 @@ use super::*;
 #[tokio::test]
 async fn each_seal_takes_a_fresh_nonce() {
     let c = cipher("k1", 1);
-    let a = ContentCipher::seal(&c, b"same".to_vec(), b"aad")
+    let a = AeadCipher::seal(&c, b"same".to_vec(), b"aad")
         .await
         .unwrap();
-    let b = ContentCipher::seal(&c, b"same".to_vec(), b"aad")
+    let b = AeadCipher::seal(&c, b"same".to_vec(), b"aad")
         .await
         .unwrap();
     assert_eq!(a.len(), 1 + 2 + 12 + 4 + 16, "id, nonce, text, tag");
@@ -23,10 +23,10 @@ async fn each_seal_takes_a_fresh_nonce() {
     assert_ne!(a[3..15], b[3..15], "the nonces differ");
     assert_ne!(a[15..], b[15..]);
     assert_eq!(
-        ContentCipher::open(&c, a.clone(), b"aad").await.unwrap(),
+        AeadCipher::open(&c, a.clone(), b"aad").await.unwrap(),
         b"same"
     );
-    assert!(ContentCipher::open(&c, a, b"other").await.is_err());
+    assert!(AeadCipher::open(&c, a, b"other").await.is_err());
 }
 
 /// One message whatever refused the value, so an error does not say which
@@ -34,11 +34,9 @@ async fn each_seal_takes_a_fresh_nonce() {
 #[tokio::test]
 async fn every_refusal_reads_the_same() {
     let c = cipher("k1", 1);
-    let good = ContentCipher::seal(&c, b"x".to_vec(), b"aad")
-        .await
-        .unwrap();
+    let good = AeadCipher::seal(&c, b"x".to_vec(), b"aad").await.unwrap();
     let refused = async |sealed: Vec<u8>, aad: &[u8]| {
-        ContentCipher::open(&c, sealed, aad)
+        AeadCipher::open(&c, sealed, aad)
             .await
             .unwrap_err()
             .to_string()
@@ -57,7 +55,7 @@ async fn every_refusal_reads_the_same() {
     let one = cipher("k", 1);
     let mut short = vec![1, b'k'];
     short.extend_from_slice(&[0; 11]);
-    let err = ContentCipher::open(&one, short, b"aad").await.unwrap_err();
+    let err = AeadCipher::open(&one, short, b"aad").await.unwrap_err();
     assert_eq!(err.to_string(), wrong);
 }
 
@@ -66,16 +64,14 @@ async fn every_refusal_reads_the_same() {
 #[tokio::test]
 async fn an_empty_plaintext_is_the_shortest_value() {
     let c = cipher("k1", 1);
-    let empty = ContentCipher::seal(&c, Vec::new(), b"aad").await.unwrap();
+    let empty = AeadCipher::seal(&c, Vec::new(), b"aad").await.unwrap();
     assert_eq!(empty.len(), 1 + 2 + 12 + 16);
     assert_eq!(
-        ContentCipher::open(&c, empty.clone(), b"aad")
-            .await
-            .unwrap(),
+        AeadCipher::open(&c, empty.clone(), b"aad").await.unwrap(),
         b""
     );
     let short = empty[..empty.len() - 1].to_vec();
-    assert!(ContentCipher::open(&c, short, b"aad").await.is_err());
+    assert!(AeadCipher::open(&c, short, b"aad").await.is_err());
 }
 
 #[test]

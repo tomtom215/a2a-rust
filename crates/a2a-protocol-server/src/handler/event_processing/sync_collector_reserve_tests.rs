@@ -30,7 +30,7 @@ use crate::handler::{HandlerLimits, RequestHandler};
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
 use crate::push::{PushConfigStore, PushSender};
-use crate::store::TaskStore;
+use crate::store::{TaskRepository, TaskStore};
 use crate::streaming::EventQueueWriter;
 use crate::streaming::event_queue::{
     DEFAULT_MAX_EVENT_SIZE, DEFAULT_QUEUE_CAPACITY, DEFAULT_WRITE_TIMEOUT,

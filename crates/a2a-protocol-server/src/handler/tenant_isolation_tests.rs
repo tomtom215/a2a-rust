@@ -20,11 +20,114 @@ use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::error::ServerError;
 use crate::push::InMemoryPushConfigStore;
-use crate::store::TenantAwareInMemoryTaskStore;
+use crate::store::InMemoryTaskStore;
 use crate::tenant_resolver::HeaderTenantResolver;
 
 struct DummyExecutor;
 agent_executor!(DummyExecutor, |_ctx, _queue| async { Ok(()) });
+
+/// Custom store keeping default `isolates_tenants() == false` so fail-closed
+/// refusal tests exercise unisolated stores even though built-in stores now
+/// isolate tenants natively.
+struct UnisolatedTaskStore(InMemoryTaskStore);
+
+impl crate::store::TaskRepository for UnisolatedTaskStore {
+    fn save<'a>(
+        &'a self,
+        task: &'a a2a_protocol_types::task::Task,
+    ) -> crate::store::StoreFuture<'a, ()> {
+        self.0.save(task)
+    }
+    fn get<'a>(
+        &'a self,
+        id: &'a a2a_protocol_types::task::TaskId,
+    ) -> crate::store::StoreFuture<'a, Option<a2a_protocol_types::task::Task>> {
+        self.0.get(id)
+    }
+    fn list<'a>(
+        &'a self,
+        params: &'a a2a_protocol_types::params::ListTasksParams,
+    ) -> crate::store::StoreFuture<'a, a2a_protocol_types::responses::TaskListResponse> {
+        self.0.list(params)
+    }
+    fn insert_if_absent<'a>(
+        &'a self,
+        task: &'a a2a_protocol_types::task::Task,
+    ) -> crate::store::StoreFuture<'a, bool> {
+        self.0.insert_if_absent(task)
+    }
+    fn delete<'a>(
+        &'a self,
+        id: &'a a2a_protocol_types::task::TaskId,
+    ) -> crate::store::StoreFuture<'a, ()> {
+        self.0.delete(id)
+    }
+    fn count(&self) -> crate::store::StoreFuture<'_, u64> {
+        self.0.count()
+    }
+}
+
+impl crate::store::TaskStore for UnisolatedTaskStore {}
+
+struct UnisolatedPushConfigStore(InMemoryPushConfigStore);
+
+impl crate::push::PushConfigStore for UnisolatedPushConfigStore {
+    fn set<'a>(
+        &'a self,
+        config: a2a_protocol_types::push::TaskPushNotificationConfig,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        a2a_protocol_types::push::TaskPushNotificationConfig,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        self.0.set(config)
+    }
+    fn get<'a>(
+        &'a self,
+        task_id: &'a str,
+        id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        Option<a2a_protocol_types::push::TaskPushNotificationConfig>,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        self.0.get(task_id, id)
+    }
+    fn list<'a>(
+        &'a self,
+        task_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        Vec<a2a_protocol_types::push::TaskPushNotificationConfig>,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        self.0.list(task_id)
+    }
+    fn delete<'a>(
+        &'a self,
+        task_id: &'a str,
+        id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        self.0.delete(task_id, id)
+    }
+}
 
 fn is_refusal(result: &Result<String, ServerError>) -> bool {
     matches!(result, Err(ServerError::UnsupportedOperation(msg)) if msg.contains("cannot isolate tenants"))
@@ -32,8 +135,11 @@ fn is_refusal(result: &Result<String, ServerError>) -> bool {
 
 #[tokio::test]
 async fn the_default_store_refuses_a_client_named_tenant() {
+    // Built-in default stores now isolate tenants natively; an unisolated
+    // custom store still fails closed.
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
+        .with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()))
         .build()
         .unwrap();
     let result = handler.resolve_tenant("GetTask", None, Some("acme")).await;
@@ -61,12 +167,13 @@ async fn the_default_store_still_serves_requests_without_a_tenant() {
     );
 }
 
-/// A tenant from a resolver is no safer than one the client named: the
-/// store still shares every record.
+/// A tenant from a resolver is no safer than one the client named when the
+/// store does not isolate tenants.
 #[tokio::test]
 async fn the_default_store_refuses_a_resolved_tenant() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
+        .with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()))
         .with_tenant_resolver(HeaderTenantResolver::default())
         .build()
         .unwrap();
@@ -84,7 +191,7 @@ async fn the_default_store_refuses_a_resolved_tenant() {
 async fn a_tenant_aware_task_store_alone_serves_tenants() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
+        .with_task_store(InMemoryTaskStore::new())
         .build()
         .unwrap();
     assert!(handler.push_config_store.isolates_tenants());
@@ -103,8 +210,8 @@ async fn a_tenant_aware_task_store_alone_serves_tenants() {
 async fn an_explicit_shared_push_store_refuses_tenants() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
-        .with_push_config_store(InMemoryPushConfigStore::new())
+        .with_task_store(InMemoryTaskStore::new())
+        .with_push_config_store(UnisolatedPushConfigStore(InMemoryPushConfigStore::new()))
         .build()
         .unwrap();
     let result = handler.resolve_tenant("GetTask", None, Some("acme")).await;
@@ -115,6 +222,7 @@ async fn an_explicit_shared_push_store_refuses_tenants() {
 async fn the_opt_out_serves_tenants_from_shared_stores() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
+        .with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()))
         .accept_unisolated_tenants()
         .build()
         .unwrap();
@@ -133,6 +241,7 @@ async fn the_opt_out_serves_tenants_from_shared_stores() {
 async fn a_refused_send_creates_no_task() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
+        .with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()))
         .build()
         .unwrap();
     let mut params = MessageSendParams::new(Message::new(
@@ -152,38 +261,25 @@ async fn a_refused_send_creates_no_task() {
     assert_eq!(handler.task_store.count().await.unwrap(), 0);
 }
 
-/// Each store's own answer. The handler trusts it, so a tenant-aware store
-/// that forgot to override would refuse every tenant, and a shared store
-/// that claimed isolation would reopen the leak. The Postgres pair is
-/// checked in `tests/postgres_store_tests.rs`, which needs a live database.
+/// Each unified built-in store isolates tenants natively; custom stores default
+/// to `false` unless they opt in. The Postgres pair is checked in
+/// `tests/postgres_store_tests.rs`, which needs a live database.
 #[tokio::test]
 async fn each_store_reports_whether_it_isolates() {
-    use crate::push::{PushConfigStore, TenantAwareInMemoryPushConfigStore};
-    use crate::store::{InMemoryTaskStore, TaskStore};
-    assert!(TenantAwareInMemoryTaskStore::new().isolates_tenants());
-    assert!(TenantAwareInMemoryPushConfigStore::new().isolates_tenants());
-    assert!(!InMemoryTaskStore::new().isolates_tenants());
-    assert!(!InMemoryPushConfigStore::new().isolates_tenants());
+    use crate::push::{InMemoryPushConfigStore, PushConfigStore};
+    use crate::store::{InMemoryTaskStore, TaskRepository};
+    assert!(InMemoryTaskStore::new().isolates_tenants());
+    assert!(InMemoryPushConfigStore::new().isolates_tenants());
+    assert!(!UnisolatedTaskStore(InMemoryTaskStore::new()).isolates_tenants());
+    assert!(!UnisolatedPushConfigStore(InMemoryPushConfigStore::new()).isolates_tenants());
     #[cfg(feature = "sqlite")]
     {
-        use crate::push::{SqlitePushConfigStore, TenantAwareSqlitePushConfigStore};
-        use crate::store::{SqliteTaskStore, TenantAwareSqliteTaskStore};
+        use crate::push::SqlitePushConfigStore;
+        use crate::store::SqliteTaskStore;
         let url = "sqlite::memory:";
+        assert!(SqliteTaskStore::new(url).await.unwrap().isolates_tenants());
         assert!(
-            TenantAwareSqliteTaskStore::new(url)
-                .await
-                .unwrap()
-                .isolates_tenants()
-        );
-        assert!(
-            TenantAwareSqlitePushConfigStore::new(url)
-                .await
-                .unwrap()
-                .isolates_tenants()
-        );
-        assert!(!SqliteTaskStore::new(url).await.unwrap().isolates_tenants());
-        assert!(
-            !SqlitePushConfigStore::new(url)
+            SqlitePushConfigStore::new(url)
                 .await
                 .unwrap()
                 .isolates_tenants()

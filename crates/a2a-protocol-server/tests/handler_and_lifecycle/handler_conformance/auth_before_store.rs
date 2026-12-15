@@ -24,7 +24,7 @@ use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
 use a2a_protocol_server::serve::Server;
 use a2a_protocol_server::{
     EventEmitter, HttpPushSender, InMemoryPushConfigStore, InMemoryTaskStore, PushConfigStore,
-    RequestHandler, RequestHandlerBuilder, ServerInterceptor, TaskStore, agent_executor,
+    RequestHandler, RequestHandlerBuilder, ServerInterceptor, agent_executor,
 };
 use a2a_protocol_types::TaskState;
 use a2a_protocol_types::error::{A2aError, A2aResult, ErrorCode};
@@ -54,7 +54,7 @@ impl Touches {
 
 struct CountingTasks(InMemoryTaskStore, Touches);
 
-impl TaskStore for CountingTasks {
+impl a2a_protocol_server::store::TaskRepository for CountingTasks {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.1.hit();
         self.0.save(task)
@@ -76,6 +76,8 @@ impl TaskStore for CountingTasks {
         self.0.delete(id)
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for CountingTasks {}
 
 struct CountingConfigs(InMemoryPushConfigStore, Touches);
 

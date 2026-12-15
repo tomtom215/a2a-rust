@@ -10,9 +10,7 @@ use std::sync::Arc;
 #[tokio::test]
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn the_postgres_stores_hold_only_sealed_parts() {
-    use a2a_protocol_server::store::{
-        PostgresTaskStore, TenantAwarePostgresTaskStore, TenantContext,
-    };
+    use a2a_protocol_server::store::{PostgresTaskStore, TenantContext};
 
     let admin_url = std::env::var("A2A_TEST_POSTGRES_URL")
         .expect("A2A_TEST_POSTGRES_URL must point at a live PostgreSQL server");
@@ -34,7 +32,7 @@ async fn the_postgres_stores_hold_only_sealed_parts() {
     let url = format!("{base}/{name}");
     let store = PostgresTaskStore::new(&url).await.unwrap();
     seals_at_rest(Arc::new(store)).await;
-    let tenants = TenantAwarePostgresTaskStore::new(&url).await.unwrap();
+    let tenants = PostgresTaskStore::new(&url).await.unwrap();
     TenantContext::scope("acme", seals_at_rest(Arc::new(tenants))).await;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"

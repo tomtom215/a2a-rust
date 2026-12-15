@@ -25,7 +25,7 @@ use crate::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
 use crate::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
-use crate::store::TaskStore;
+use crate::store::{EventLog, TaskRepository, TaskStore};
 
 use super::super::reserve_testing::{Flaky, Outcomes, Seen, Sender, Stop, Stopping};
 

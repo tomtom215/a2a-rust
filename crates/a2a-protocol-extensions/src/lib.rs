@@ -58,6 +58,7 @@ pub mod provenance;
 pub mod steering;
 mod whole_number;
 
+pub use a2a_protocol_types::cipher::AeadCipher;
 pub use failure::{FailureClass, TaskFailureExt};
 
 /// Convenience re-exports for extension traits (such as [`TaskFailureExt`]).

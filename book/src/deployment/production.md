@@ -74,7 +74,7 @@ the report when the service starts (the store here needs the `sqlite` feature):
 
 ```rust,no_run
 use a2a_protocol_server::profile::Profile;
-use a2a_protocol_server::store::TenantAwareSqliteTaskStore;
+use a2a_protocol_server::store::SqliteTaskStore;
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 
 struct Agent;
@@ -85,7 +85,7 @@ async fn build() -> Result<(), Box<dyn std::error::Error>> {
         .without_agent_card()
         .with_profile(Profile::DurableProduction)
         .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([("token", "caller")]))
-        .with_task_store(TenantAwareSqliteTaskStore::new("sqlite:///var/lib/agent/tasks.db").await?)
+        .with_task_store(SqliteTaskStore::new("sqlite:///var/lib/agent/tasks.db").await?)
         .build()?; // refuses, naming what is missing
     println!("{}", handler.profile_report());
     Ok(())

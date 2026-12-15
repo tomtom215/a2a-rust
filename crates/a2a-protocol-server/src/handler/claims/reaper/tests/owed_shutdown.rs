@@ -26,8 +26,8 @@ use super::{remove_sqlite, task};
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::handler::claims::TurnAttempt;
-use crate::store::TaskStore;
 use crate::store::tenant::TenantContext;
+use crate::store::{EventLog, TaskRepository, TaskStore};
 
 struct Idle;
 agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });

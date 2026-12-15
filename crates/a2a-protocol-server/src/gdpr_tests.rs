@@ -21,12 +21,10 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::CallerDataController;
 use crate::push::outbox::NewDelivery;
-use crate::push::{
-    InMemoryPushOutbox, PushConfigStore, PushOutbox, TenantAwareInMemoryPushConfigStore,
-};
+use crate::push::{InMemoryPushConfigStore, InMemoryPushOutbox, PushConfigStore, PushOutbox};
 use crate::store::tenant::{CALLER_SEPARATOR, TenantContext};
 use crate::store::{
-    InMemoryLeaseStore, InMemoryTurnClaims, LeaseStore, TaskStore, TenantAwareInMemoryTaskStore,
+    InMemoryLeaseStore, InMemoryTaskStore, InMemoryTurnClaims, LeaseStore, TaskStore,
     TurnClaimStore,
 };
 
@@ -137,8 +135,8 @@ async fn seed_in_memory_stores(
     alice: &str,
     bob: &str,
 ) -> (CallerDataController, Arc<InMemoryTurnClaims>) {
-    let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
-    let configs = Arc::new(TenantAwareInMemoryPushConfigStore::new());
+    let tasks = Arc::new(InMemoryTaskStore::new());
+    let configs = Arc::new(InMemoryPushConfigStore::new());
     let outbox = Arc::new(InMemoryPushOutbox::new());
     let (p_alice, p_bob) = (
         caller_partition("acme", alice),
@@ -216,11 +214,13 @@ async fn controller_exports_and_erases_all_in_memory_stores() {
 
 #[cfg(feature = "sqlite")]
 async fn seed_sqlite_controller(url: &str, alice: &str, secret: &str) -> CallerDataController {
-    use crate::push::{SqlitePushOutbox, TenantAwareSqlitePushConfigStore};
-    use crate::store::{SqliteDelegationJournal, SqliteLeaseStore, TenantAwareSqliteTaskStore};
+    use crate::push::{SqlitePushConfigStore, SqlitePushOutbox};
+    use crate::store::{
+        SqliteDelegationJournal, SqliteLeaseStore, SqliteTaskStore, TaskRepository,
+    };
 
-    let tasks = Arc::new(TenantAwareSqliteTaskStore::new(url).await.unwrap());
-    let configs = Arc::new(TenantAwareSqlitePushConfigStore::new(url).await.unwrap());
+    let tasks = Arc::new(SqliteTaskStore::new(url).await.unwrap());
+    let configs = Arc::new(SqlitePushConfigStore::new(url).await.unwrap());
     let outbox = Arc::new(SqlitePushOutbox::new(url).await.unwrap());
     let delegations = Arc::new(SqliteDelegationJournal::new(url).await.unwrap());
     let leases = Arc::new(SqliteLeaseStore::new(url).await.unwrap());

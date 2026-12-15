@@ -22,8 +22,9 @@ mod sqlite {
     use std::sync::Arc;
 
     use a2a_protocol_server::store::tenant::TenantContext;
-    use a2a_protocol_server::store::tenant_sqlite_store::TenantAwareSqliteTaskStore;
-    use a2a_protocol_server::store::{IdempotencyClaim, SqliteTaskStore, TaskStore};
+    use a2a_protocol_server::store::{
+        IdempotencyClaim, IdempotencyStore, SqliteTaskStore, TaskStore,
+    };
     use a2a_protocol_types::task::TaskId;
 
     struct SqliteFile(std::path::PathBuf);
@@ -54,8 +55,7 @@ mod sqlite {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn tenant_sqlite_keys_are_bound_to_the_request() {
         let file = SqliteFile::new();
-        let store: Arc<dyn TaskStore> =
-            Arc::new(TenantAwareSqliteTaskStore::new(&file.url()).await.unwrap());
+        let store: Arc<dyn TaskStore> = Arc::new(SqliteTaskStore::new(&file.url()).await.unwrap());
         TenantContext::scope("acme", contract(Arc::clone(&store))).await;
         // Another tenant's key space: the same key is free there.
         TenantContext::scope("other", async {
@@ -107,8 +107,8 @@ mod sqlite {
         let file = SqliteFile::new();
         let url = file.url();
         drop(SqliteTaskStore::new(&url).await.unwrap());
-        drop_fingerprint_sqlite(&url, "idempotency_keys").await;
-        earlier_release_sqlite(&url, "idempotency_keys", None).await;
+        drop_fingerprint_sqlite(&url, "tenant_idempotency_keys").await;
+        earlier_release_sqlite(&url, "tenant_idempotency_keys", Some("")).await;
 
         let store = SqliteTaskStore::new(&url).await.expect("adds the column");
         assert_eq!(
@@ -123,13 +123,11 @@ mod sqlite {
     async fn tenant_sqlite_keys_of_an_earlier_release_answer_by_message_identity() {
         let file = SqliteFile::new();
         let url = file.url();
-        drop(TenantAwareSqliteTaskStore::new(&url).await.unwrap());
+        drop(SqliteTaskStore::new(&url).await.unwrap());
         drop_fingerprint_sqlite(&url, "tenant_idempotency_keys").await;
         earlier_release_sqlite(&url, "tenant_idempotency_keys", Some("acme")).await;
 
-        let store = TenantAwareSqliteTaskStore::new(&url)
-            .await
-            .expect("adds the column");
+        let store = SqliteTaskStore::new(&url).await.expect("adds the column");
         TenantContext::scope("acme", async {
             assert_eq!(
                 claim(&store, "m1", "t2", &B).await,

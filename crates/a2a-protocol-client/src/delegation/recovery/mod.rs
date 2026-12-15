@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_extensions::delegation_journal::{
-    DelegationJournal, DelegationRecord, JournalCipher, TenantFilter,
+    AeadCipher, DelegationJournal, DelegationRecord, TenantFilter,
 };
 use a2a_protocol_types::MessageSendParams;
 
@@ -121,7 +121,7 @@ pub struct SupervisorRecoveryConfig {
     /// Optional hand-off continuation policy applied to recovered delegations.
     pub hand_off_policy: Option<HandOffPolicy>,
     /// Optional AEAD cipher used to open `params_blob` and `budget_blob`.
-    pub cipher: Option<Arc<dyn JournalCipher>>,
+    pub cipher: Option<Arc<dyn AeadCipher>>,
     /// Optional fallback provider for `MessageSendParams` when `params_blob`
     /// is absent.
     pub params_provider: Option<ParamsProvider>,
@@ -237,10 +237,10 @@ impl SupervisorRecoveryConfig {
         self
     }
 
-    /// Sets the [`JournalCipher`] used to decrypt `params_blob` and
+    /// Sets the [`AeadCipher`] used to decrypt `params_blob` and
     /// `budget_blob`.
     #[must_use]
-    pub fn with_cipher(mut self, cipher: Arc<dyn JournalCipher>) -> Self {
+    pub fn with_cipher(mut self, cipher: Arc<dyn AeadCipher>) -> Self {
         self.cipher = Some(cipher);
         self
     }

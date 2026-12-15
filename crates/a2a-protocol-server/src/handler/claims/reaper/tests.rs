@@ -337,6 +337,8 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
     // tasks left alone have no entry.
     TenantContext::scope(scope.to_owned(), async {
         let logged = store
+            .event_log()
+            .expect("event log")
             .read_events(&TaskId::new(&*orphan), 0, 10)
             .await
             .unwrap();
@@ -348,6 +350,8 @@ async fn the_reaper_ends_only_what_nobody_runs(store: Arc<dyn TaskStore>, scope:
         ));
         for other in [&running, &fresh, &parked] {
             let none = store
+                .event_log()
+                .expect("event log")
                 .read_events(&TaskId::new(&**other), 0, 10)
                 .await
                 .unwrap();
@@ -431,7 +435,7 @@ async fn sqlite_the_reaper_ends_only_what_nobody_runs() {
     let (url, path) = sqlite_url();
     let store = Arc::new(crate::store::SqliteTaskStore::new(&url).await.unwrap());
     let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
-    the_reaper_ends_only_what_nobody_runs(store, "", sqlite_age(pool, "tasks")).await;
+    the_reaper_ends_only_what_nobody_runs(store, "", sqlite_age(pool, "tenant_tasks")).await;
     remove_sqlite(&path);
 }
 
@@ -439,11 +443,7 @@ async fn sqlite_the_reaper_ends_only_what_nobody_runs() {
 #[tokio::test]
 async fn tenant_aware_sqlite_the_reaper_ends_only_what_nobody_runs() {
     let (url, path) = sqlite_url();
-    let store = Arc::new(
-        crate::store::TenantAwareSqliteTaskStore::new(&url)
-            .await
-            .unwrap(),
-    );
+    let store = Arc::new(crate::store::SqliteTaskStore::new(&url).await.unwrap());
     let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
     the_reaper_ends_only_what_nobody_runs(store, "acme", sqlite_age(pool, "tenant_tasks")).await;
     remove_sqlite(&path);
@@ -477,7 +477,7 @@ async fn postgres_the_reaper_ends_only_what_nobody_runs() {
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     let store = Arc::new(crate::store::PostgresTaskStore::new(&url).await.unwrap());
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    the_reaper_ends_only_what_nobody_runs(store, "", pg_age(pool, "tasks")).await;
+    the_reaper_ends_only_what_nobody_runs(store, "", pg_age(pool, "tenant_tasks")).await;
 }
 
 #[cfg(feature = "postgres")]
@@ -485,11 +485,7 @@ async fn postgres_the_reaper_ends_only_what_nobody_runs() {
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn tenant_aware_postgres_the_reaper_ends_only_what_nobody_runs() {
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
-    let store = Arc::new(
-        crate::store::TenantAwarePostgresTaskStore::new(&url)
-            .await
-            .unwrap(),
-    );
+    let store = Arc::new(crate::store::PostgresTaskStore::new(&url).await.unwrap());
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
     the_reaper_ends_only_what_nobody_runs(store, "acme", pg_age(pool, "tenant_tasks")).await;
 }

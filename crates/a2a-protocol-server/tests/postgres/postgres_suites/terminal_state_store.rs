@@ -8,7 +8,7 @@ mod shared;
 
 use std::sync::Arc;
 
-use a2a_protocol_server::store::{PostgresTaskStore, TaskStore, TenantAwarePostgresTaskStore};
+use a2a_protocol_server::store::{PostgresTaskStore, TaskRepository};
 use shared::{interrupted_is_not_sticky, racing_terminal_writers_agree, terminal_is_sticky};
 
 const URL_ENV: &str = "A2A_TEST_POSTGRES_URL";
@@ -82,9 +82,7 @@ async fn postgres_racing_terminal_writers_agree() {
 #[ignore = "needs a live PostgreSQL (see the module docs)"]
 async fn tenant_postgres_terminal_is_sticky() {
     let db = TestDb::create("tenant_sticky").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url())
-        .await
-        .expect("store");
+    let store = PostgresTaskStore::new(&db.url()).await.expect("store");
     terminal_is_sticky(&store).await;
     interrupted_is_not_sticky(&store).await;
     db.drop_db().await;
@@ -108,9 +106,7 @@ async fn postgres_health_fails_once_the_database_is_gone() {
 #[ignore = "needs a live PostgreSQL (see the module docs)"]
 async fn tenant_postgres_health_fails_once_the_database_is_gone() {
     let db = TestDb::create("tenant_health").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url())
-        .await
-        .expect("store");
+    let store = PostgresTaskStore::new(&db.url()).await.expect("store");
     assert!(store.health().await.is_ok());
     db.drop_db().await;
     assert!(store.health().await.is_err());

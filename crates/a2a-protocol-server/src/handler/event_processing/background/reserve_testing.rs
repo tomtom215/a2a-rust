@@ -199,7 +199,7 @@ impl Stopping {
     }
 }
 
-impl TaskStore for Stopping {
+impl crate::store::TaskRepository for Stopping {
     fn save<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
         Box::pin(self.faulting(t, self.inner.save(t)))
     }
@@ -256,9 +256,9 @@ impl TaskStore for Stopping {
     fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        !self.without_log.load(std::sync::atomic::Ordering::SeqCst)
-    }
+}
+
+impl crate::store::EventLog for Stopping {
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         if self
             .park_append
@@ -282,6 +282,19 @@ impl TaskStore for Stopping {
         limit: usize,
     ) -> F<'a, Vec<RecordedEvent>> {
         self.inner.read_events(id, after, limit)
+    }
+    fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> F<'a, Option<u64>> {
+        self.inner.earliest_event_seq(id)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> F<'a, u64> {
+        self.inner.trim_event_log(id, below)
+    }
+}
+
+impl TaskStore for Stopping {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        (!self.without_log.load(std::sync::atomic::Ordering::SeqCst))
+            .then_some(self as &dyn crate::store::EventLog)
     }
 }
 

@@ -118,11 +118,7 @@ async fn sqlite_leaves_a_handed_off_task_to_its_caller() {
     let url = format!("sqlite:{}?mode=rwc", path.display());
     let store = Arc::new(crate::store::SqliteTaskStore::new(&url).await.unwrap());
     the_window_holds_a_handed_off_task_back(store).await;
-    let tenants = Arc::new(
-        crate::store::TenantAwareSqliteTaskStore::new(&url)
-            .await
-            .unwrap(),
-    );
+    let tenants = Arc::new(crate::store::SqliteTaskStore::new(&url).await.unwrap());
     the_window_holds_a_handed_off_task_back(tenants).await;
     for suffix in ["", "-wal", "-shm"] {
         let mut name = path.as_os_str().to_owned();
@@ -138,10 +134,6 @@ async fn postgres_leaves_a_handed_off_task_to_its_caller() {
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     let store = Arc::new(crate::store::PostgresTaskStore::new(&url).await.unwrap());
     the_window_holds_a_handed_off_task_back(store).await;
-    let tenants = Arc::new(
-        crate::store::TenantAwarePostgresTaskStore::new(&url)
-            .await
-            .unwrap(),
-    );
+    let tenants = Arc::new(crate::store::PostgresTaskStore::new(&url).await.unwrap());
     the_window_holds_a_handed_off_task_back(tenants).await;
 }

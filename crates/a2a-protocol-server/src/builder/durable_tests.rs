@@ -6,6 +6,7 @@
 
 use crate::profile::Profile;
 use crate::store::InMemoryTaskStore;
+use crate::store::TaskRepository as _;
 #[cfg(any(feature = "sqlite", feature = "signing"))]
 use crate::store::{InMemoryHaltStore, InMemoryLeaseStore};
 use crate::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
@@ -158,6 +159,7 @@ fn without_a_profile_nothing_changes_and_nothing_is_claimed() {
 #[test]
 fn a_wrapped_in_memory_store_is_still_refused() {
     use crate::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore};
+
     use std::sync::Arc;
     let cipher = Arc::new(Aes256GcmCipher::new("k", [1; AES_256_KEY_LEN]).unwrap());
     let why = refusal(
@@ -173,9 +175,9 @@ fn a_wrapped_in_memory_store_is_still_refused() {
 #[test]
 fn the_in_memory_stores_say_they_are_process_local() {
     use crate::push::PushOutbox;
-    use crate::store::TaskStore;
+
     assert!(InMemoryTaskStore::new().is_process_local());
-    assert!(crate::store::TenantAwareInMemoryTaskStore::new().is_process_local());
+    assert!(crate::store::InMemoryTaskStore::new().is_process_local());
     assert!(crate::push::InMemoryPushOutbox::new().is_process_local());
 }
 
@@ -279,7 +281,7 @@ async fn durable_production_keeps_the_deliveries_the_outbox_refuses() {
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn durable_production_refuses_postgres_claims_opened_without_a_task_store() {
-    use crate::store::{Durability, TaskStore as _, TurnClaimStore as _};
+    use crate::store::{Durability, TaskRepository as _, TurnClaimStore as _};
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     let alone = crate::store::claim::PostgresTurnClaims::from_pool(
         sqlx::PgPool::connect(&url).await.unwrap(),
@@ -288,9 +290,7 @@ async fn durable_production_refuses_postgres_claims_opened_without_a_task_store(
     .unwrap();
     assert_eq!(alone.durability(), Durability::Persistent);
     assert!(!alone.serves_the_reaper());
-    let store = crate::store::TenantAwarePostgresTaskStore::new(&url)
-        .await
-        .unwrap();
+    let store = crate::store::PostgresTaskStore::new(&url).await.unwrap();
     let own = store.turn_claims().expect("the task store's claims");
     assert_eq!(own.durability(), Durability::Persistent);
     assert!(own.serves_the_reaper());

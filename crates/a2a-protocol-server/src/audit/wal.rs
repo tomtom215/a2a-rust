@@ -30,7 +30,7 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 
 use super::outcomes::DeadLetterOutcome;
 #[cfg(feature = "encryption")]
-use crate::store::encrypted::ContentCipher;
+use crate::store::encrypted::AeadCipher;
 
 /// Default maximum number of records retained in the disk WAL spool.
 pub const DEFAULT_WAL_MAX_RECORDS: usize = 10_000;
@@ -128,7 +128,7 @@ pub struct AuditWalSpool {
     dead_letter_path: PathBuf,
     config: AuditWalConfig,
     #[cfg(feature = "encryption")]
-    cipher: Option<Arc<dyn ContentCipher>>,
+    cipher: Option<Arc<dyn AeadCipher>>,
     io: tokio::sync::Mutex<WalState>,
     /// Serializes appends and reads on `dead_letter_path` so concurrent
     /// `read_dead_letters` calls never observe half-written lines.
@@ -225,7 +225,7 @@ impl AuditWalSpool {
     pub async fn open_encrypted(
         path: impl Into<PathBuf>,
         config: AuditWalConfig,
-        cipher: Arc<dyn ContentCipher>,
+        cipher: Arc<dyn AeadCipher>,
     ) -> A2aResult<Self> {
         validate_config(&config)?;
         let path = path.into();
@@ -269,7 +269,7 @@ impl AuditWalSpool {
         })
     }
 
-    /// Whether WAL frames on disk are encrypted at rest with a `ContentCipher`.
+    /// Whether WAL frames on disk are encrypted at rest with a `AeadCipher`.
     #[must_use]
     pub const fn is_encrypted(&self) -> bool {
         #[cfg(feature = "encryption")]

@@ -65,7 +65,7 @@ fn assert_secret_absent_on_disk(db_path: &std::path::Path, secret: &str) {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_erase_caller_purges_orphaned_steering_and_zeroes_disk() {
-    use crate::store::{TaskStore, TenantAwareSqliteTaskStore};
+    use crate::store::{SqliteTaskStore, TaskRepository};
 
     let (alice, secret) = ("bearer:alice-orphan-steer", "ORPHAN-STEERING-PII-7c4b2a19");
     let p_alice = format!("acme{CALLER_SEPARATOR}{alice}");
@@ -74,7 +74,7 @@ async fn sqlite_erase_caller_purges_orphaned_steering_and_zeroes_disk() {
     let db_path = dir.join("orphan.db");
     let url = format!("sqlite://{}?mode=rwc", db_path.display());
 
-    let tasks = TenantAwareSqliteTaskStore::new(&url).await.unwrap();
+    let tasks = SqliteTaskStore::new(&url).await.unwrap();
     let claims = tasks.turn_claims().expect("sqlite claims");
     assert!(
         claims

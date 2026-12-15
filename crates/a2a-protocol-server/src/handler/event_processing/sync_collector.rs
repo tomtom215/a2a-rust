@@ -137,6 +137,11 @@ pub const EXECUTOR_DRAIN_TIMEOUT: &str = "executor_drain_timeout";
 /// The fields keep the handler's names so the methods below read as they did.
 pub struct SyncCollector {
     task_store: Arc<dyn crate::store::TaskStore>,
+    event_bus: Option<Arc<dyn crate::store::EventBus>>,
+    artifact_blob_store: Option<(
+        Arc<dyn crate::store::ArtifactBlobStore>,
+        crate::store::ArtifactOffloadPolicy,
+    )>,
     push_config_store: Arc<dyn crate::push::PushConfigStore>,
     push_sender: Option<Arc<dyn crate::push::PushSender>>,
     push_lanes: super::PushLanes,
@@ -160,6 +165,8 @@ impl RequestHandler {
     pub(crate) fn sync_collector(&self) -> SyncCollector {
         SyncCollector {
             task_store: Arc::clone(&self.task_store),
+            event_bus: self.event_bus.clone(),
+            artifact_blob_store: self.artifact_blob_store.clone(),
             push_config_store: Arc::clone(&self.push_config_store),
             push_sender: self.push_sender.clone(),
             push_lanes: self.push_lanes.clone(),
@@ -527,10 +534,16 @@ impl SyncCollector {
     /// as [`unless_superseded`](Self::unless_superseded) describes.
     async fn fold(
         &self,
-        event: a2a_protocol_types::error::A2aResult<crate::streaming::StreamEvent>,
+        mut event: a2a_protocol_types::error::A2aResult<crate::streaming::StreamEvent>,
         task_id: &TaskId,
         state: &mut CollectState,
     ) -> ServerResult<()> {
+        super::background::offload_queued_event(
+            &mut event,
+            task_id,
+            self.artifact_blob_store.as_ref(),
+        )
+        .await;
         // Its push notifications go out after the collection, so the event
         // is stored once this returns.
         // Whether the event ends the task: a store failure on it leaves the
@@ -823,17 +836,20 @@ impl SyncCollector {
         match at {
             Some(seq) => {
                 let positioned = crate::streaming::StreamEvent::at(seq, ending.clone());
-                super::background::record_event(
+                if super::background::record_event(
                     &*self.task_store,
                     task_id,
                     &Ok(positioned),
                     &*self.metrics,
                     self.limits.store_write_retry,
                 )
-                .await;
+                .await
+                {
+                    self.publish_bus_wakeup(task_id, Some(seq)).await;
+                }
             }
             None => {
-                super::append_ending_after(
+                if super::append_ending_after(
                     &*self.task_store,
                     task_id,
                     ending,
@@ -841,7 +857,10 @@ impl SyncCollector {
                     self.limits.store_write_retry,
                     state.seen,
                 )
-                .await;
+                .await
+                {
+                    self.publish_bus_wakeup(task_id, None).await;
+                }
             }
         }
         // Not durably queued (no outbox, its configs unread, or it refused
@@ -976,35 +995,52 @@ impl SyncCollector {
             }
             _ => None,
         };
-        if terminal.is_none() {
-            super::background::record_event(
+        if terminal.is_none()
+            && super::background::record_event(
                 &*self.task_store,
                 task_id,
                 &event,
                 &*self.metrics,
                 self.limits.store_write_retry,
             )
-            .await;
+            .await
+            && let Ok(queued) = &event
+            && queued.seq.is_some()
+        {
+            self.publish_bus_wakeup(task_id, queued.seq).await;
         }
         state.pending_terminal = terminal.as_ref().and_then(|queued| queued.seq);
         let folded = self.fold_event(event, task_id, state).await;
         if folded.is_ok()
             && let Some(queued) = terminal
         {
-            super::background::record_event(
+            let seq = queued.seq;
+            if super::background::record_event(
                 &*self.task_store,
                 task_id,
                 &Ok(queued),
                 &*self.metrics,
                 self.limits.store_write_retry,
             )
-            .await;
+            .await
+            {
+                self.publish_bus_wakeup(task_id, seq).await;
+            }
         }
         // Kept on a refusal: `unless_superseded` logs the verdict there.
         if folded.is_ok() {
             state.pending_terminal = None;
         }
         folded
+    }
+
+    /// Publishes an event-log wakeup hint on an explicit [`EventBus`] if
+    /// configured on the handler.
+    async fn publish_bus_wakeup(&self, task_id: &TaskId, seq: Option<u64>) {
+        if let Some(bus) = &self.event_bus {
+            let partition = crate::store::tenant::TenantContext::partition();
+            let _ = bus.publish(&partition, task_id, seq).await;
+        }
     }
 
     /// Folds one event into the collected task and stores it using the shared
@@ -1280,7 +1316,7 @@ mod tests {
     use crate::agent_executor;
     use crate::builder::RequestHandlerBuilder;
     use crate::metrics::{Metrics, push_outcome};
-    use crate::store::{InMemoryTaskStore, TaskStore};
+    use crate::store::{InMemoryTaskStore, TaskRepository};
     use crate::streaming::EventQueueWriter;
     use crate::streaming::event_queue::{
         DEFAULT_MAX_EVENT_SIZE, DEFAULT_QUEUE_CAPACITY, DEFAULT_WRITE_TIMEOUT,

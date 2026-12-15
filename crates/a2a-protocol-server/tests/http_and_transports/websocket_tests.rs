@@ -402,7 +402,7 @@ async fn ws_close_frame_terminates_cleanly() {
 /// headers reach every call on the connection, and it did.
 #[tokio::test]
 async fn ws_upgrade_last_event_id_does_not_replay_the_log() {
-    use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+    use a2a_protocol_server::store::{EventLog, InMemoryTaskStore, TaskRepository};
     use a2a_protocol_types::task::{Task, TaskId};
 
     let store = InMemoryTaskStore::new();

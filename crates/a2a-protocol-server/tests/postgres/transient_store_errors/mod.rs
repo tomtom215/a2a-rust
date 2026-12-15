@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_server::RequestHandlerBuilder;
-use a2a_protocol_server::store::{PostgresTaskStore, TaskStore};
+use a2a_protocol_server::store::{IdempotencyStore, PostgresTaskStore, TaskRepository, TaskStore};
 use a2a_protocol_types::params::TaskQueryParams;
 use a2a_protocol_types::task::TaskId;
 
@@ -82,7 +82,7 @@ async fn writes_that_time_out_behind_a_lock_are_made_again() {
         .execute(&mut *tx)
         .await
         .expect("no timeout here");
-    sqlx::query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT 1 FROM tenant_tasks WHERE tenant_id = '' AND id = $1 FOR UPDATE")
         .bind(&task.id.0)
         .execute(&mut *tx)
         .await

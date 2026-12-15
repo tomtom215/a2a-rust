@@ -8,10 +8,14 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use tokio::sync::RwLock;
+
+use crate::store::tenant::TenantContext;
 
 /// Trait for storing push notification configurations.
 ///
@@ -87,7 +91,7 @@ pub trait PushConfigStore: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>>;
 
     /// Whether this store partitions configs by tenant. Same contract as
-    /// [`TaskStore::isolates_tenants`](crate::store::TaskStore::isolates_tenants):
+    /// [`TaskRepository::isolates_tenants`](crate::store::TaskRepository::isolates_tenants):
     /// defaults to `false`, and the handler refuses a request that names a
     /// tenant unless both stores answer `true`.
     fn isolates_tenants(&self) -> bool {
@@ -185,29 +189,145 @@ const DEFAULT_MAX_PUSH_CONFIGS_PER_TASK: usize = 100;
 /// Prevents unbounded memory growth when many tasks register configs.
 const DEFAULT_MAX_TOTAL_PUSH_CONFIGS: usize = 100_000;
 
-/// In-memory [`PushConfigStore`] backed by a `HashMap`.
+/// Default maximum number of tenant partitions allowed in an in-memory push
+/// config store.
+const DEFAULT_MAX_TENANTS: usize = 1000;
+
+/// Single partition backing [`InMemoryPushConfigStore`].
+#[derive(Debug)]
+struct PushPartition {
+    configs: RwLock<HashMap<(String, String), TaskPushNotificationConfig>>,
+    task_counts: RwLock<HashMap<String, usize>>,
+    max_configs_per_task: usize,
+    max_total_configs: usize,
+}
+
+impl PushPartition {
+    fn new(max_configs_per_task: usize, max_total_configs: usize) -> Self {
+        Self {
+            configs: RwLock::new(HashMap::new()),
+            task_counts: RwLock::new(HashMap::new()),
+            max_configs_per_task,
+            max_total_configs,
+        }
+    }
+
+    async fn set(
+        &self,
+        mut config: TaskPushNotificationConfig,
+    ) -> A2aResult<TaskPushNotificationConfig> {
+        let Some(task_id) = config.task_id.clone() else {
+            return Err(a2a_protocol_types::error::A2aError::invalid_params(
+                "taskId is required to store a push notification config",
+            ));
+        };
+        let id = config
+            .id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        config.id = Some(id.clone());
+
+        let key = (task_id.clone(), id);
+        let mut store = self.configs.write().await;
+        let mut counts = self.task_counts.write().await;
+
+        let is_new = !store.contains_key(&key);
+        if is_new {
+            let total = store.len();
+            if total >= self.max_total_configs {
+                drop(counts);
+                drop(store);
+                return Err(a2a_protocol_types::error::A2aError::invalid_params(
+                    format!(
+                        "global push config limit exceeded: {total} configs (max {})",
+                        self.max_total_configs,
+                    ),
+                ));
+            }
+            let count = counts.get(&task_id).copied().unwrap_or(0);
+            let max = self.max_configs_per_task;
+            if count >= max {
+                drop(counts);
+                drop(store);
+                return Err(a2a_protocol_types::error::A2aError::invalid_params(
+                    format!(
+                        "push config limit exceeded: task {task_id} already has {count} configs (max {max})"
+                    ),
+                ));
+            }
+        }
+
+        store.insert(key, config.clone());
+        if is_new {
+            *counts.entry(task_id).or_insert(0) += 1;
+        }
+        drop(counts);
+        drop(store);
+        Ok(config)
+    }
+
+    async fn get(&self, task_id: &str, id: &str) -> Option<TaskPushNotificationConfig> {
+        let store = self.configs.read().await;
+        store.get(&(task_id.to_owned(), id.to_owned())).cloned()
+    }
+
+    async fn list(&self, task_id: &str) -> Vec<TaskPushNotificationConfig> {
+        let store = self.configs.read().await;
+        let mut configs: Vec<_> = store
+            .iter()
+            .filter(|((tid, _), _)| tid == task_id)
+            .map(|(_, v)| v.clone())
+            .collect();
+        drop(store);
+        configs.sort_by(|a, b| a.task_id.cmp(&b.task_id).then_with(|| a.id.cmp(&b.id)));
+        configs
+    }
+
+    async fn delete(&self, task_id: &str, id: &str) {
+        let mut store = self.configs.write().await;
+        let mut counts = self.task_counts.write().await;
+        let key = (task_id.to_owned(), id.to_owned());
+        if store.remove(&key).is_some()
+            && let Some(count) = counts.get_mut(task_id)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                counts.remove(task_id);
+            }
+        }
+    }
+
+    async fn count(&self) -> usize {
+        self.configs.read().await.len()
+    }
+
+    async fn all_configs(&self) -> Vec<TaskPushNotificationConfig> {
+        let store = self.configs.read().await;
+        let mut configs: Vec<_> = store.values().cloned().collect();
+        drop(store);
+        configs.sort_by(|a, b| a.task_id.cmp(&b.task_id).then_with(|| a.id.cmp(&b.id)));
+        configs
+    }
+}
+
+/// Partition-isolated in-memory [`PushConfigStore`].
 ///
-/// Uses a secondary index (`task_counts`) to track the number of configs per
-/// task, avoiding an O(n) scan of all keys when enforcing per-task limits.
+/// Partitions configs by [`TenantContext::partition`], using the default `""`
+/// partition on a lock-free fast path for single-tenant deployments while
+/// isolating multi-tenant and caller-scoped records natively.
 #[derive(Debug)]
 pub struct InMemoryPushConfigStore {
-    configs: RwLock<HashMap<(String, String), TaskPushNotificationConfig>>,
-    /// Secondary index: per-task config count for O(1) limit checks.
-    task_counts: RwLock<HashMap<String, usize>>,
-    /// Maximum number of push configs allowed per task.
+    default_partition: Arc<PushPartition>,
+    default_active: AtomicBool,
+    partitions: RwLock<HashMap<String, Arc<PushPartition>>>,
+    max_tenants: usize,
     max_configs_per_task: usize,
-    /// Global maximum number of push configs across all tasks.
     max_total_configs: usize,
 }
 
 impl Default for InMemoryPushConfigStore {
     fn default() -> Self {
-        Self {
-            configs: RwLock::new(HashMap::new()),
-            task_counts: RwLock::new(HashMap::new()),
-            max_configs_per_task: DEFAULT_MAX_PUSH_CONFIGS_PER_TASK,
-            max_total_configs: DEFAULT_MAX_TOTAL_PUSH_CONFIGS,
-        }
+        Self::with_limits(DEFAULT_MAX_TENANTS, DEFAULT_MAX_PUSH_CONFIGS_PER_TASK)
     }
 }
 
@@ -221,32 +341,142 @@ impl InMemoryPushConfigStore {
     /// Creates a new push config store with a custom per-task config limit.
     #[must_use]
     pub fn with_max_configs_per_task(max: usize) -> Self {
+        Self::with_limits(DEFAULT_MAX_TENANTS, max)
+    }
+
+    /// Creates a push config store with custom tenant-partition and per-task
+    /// limits.
+    #[must_use]
+    pub fn with_limits(max_tenants: usize, max_configs_per_task: usize) -> Self {
         Self {
-            configs: RwLock::new(HashMap::new()),
-            task_counts: RwLock::new(HashMap::new()),
-            max_configs_per_task: max,
+            default_partition: Arc::new(PushPartition::new(
+                max_configs_per_task,
+                DEFAULT_MAX_TOTAL_PUSH_CONFIGS,
+            )),
+            default_active: AtomicBool::new(false),
+            partitions: RwLock::new(HashMap::new()),
+            max_tenants,
+            max_configs_per_task,
             max_total_configs: DEFAULT_MAX_TOTAL_PUSH_CONFIGS,
         }
     }
 
-    /// Sets the global maximum number of push configs across all tasks.
+    /// Sets the per-partition maximum number of push configs across all tasks.
     ///
     /// Prevents unbounded memory growth when many tasks register configs.
     /// Default: 100,000.
     #[must_use]
-    pub const fn with_max_total_configs(mut self, max: usize) -> Self {
+    pub fn with_max_total_configs(mut self, max: usize) -> Self {
         self.max_total_configs = max;
+        self.default_partition = Arc::new(PushPartition::new(self.max_configs_per_task, max));
         self
     }
 
-    /// Returns a deterministic clone of every config in this store (for GDPR
-    /// Art. 15 / 20 data-subject export; `AUD-P0-06`).
-    pub(crate) async fn all_configs(&self) -> Vec<TaskPushNotificationConfig> {
-        let store = self.configs.read().await;
-        let mut configs: Vec<_> = store.values().cloned().collect();
-        drop(store);
-        configs.sort_by(|a, b| a.task_id.cmp(&b.task_id).then_with(|| a.id.cmp(&b.id)));
-        configs
+    /// Returns the number of active tenant partitions.
+    pub async fn tenant_count(&self) -> usize {
+        self.partitions.read().await.len()
+            + usize::from(self.default_active.load(Ordering::Acquire))
+    }
+
+    async fn get_or_create_partition(&self) -> A2aResult<Arc<PushPartition>> {
+        let tenant = TenantContext::partition();
+        if tenant.is_empty() {
+            if !self.default_active.load(Ordering::Acquire) {
+                let active_non_default = self.partitions.read().await.len();
+                if active_non_default >= self.max_tenants {
+                    return Err(a2a_protocol_types::error::A2aError::internal(format!(
+                        "tenant limit exceeded: max {} tenants",
+                        self.max_tenants
+                    )));
+                }
+                self.default_active.store(true, Ordering::Release);
+            }
+            return Ok(Arc::clone(&self.default_partition));
+        }
+
+        {
+            let stores = self.partitions.read().await;
+            if let Some(store) = stores.get(&tenant) {
+                return Ok(Arc::clone(store));
+            }
+        }
+
+        let mut stores = self.partitions.write().await;
+        if let Some(store) = stores.get(&tenant) {
+            return Ok(Arc::clone(store));
+        }
+        let active = stores.len() + usize::from(self.default_active.load(Ordering::Acquire));
+        if active >= self.max_tenants {
+            return Err(a2a_protocol_types::error::A2aError::internal(format!(
+                "tenant limit exceeded: max {} tenants",
+                self.max_tenants
+            )));
+        }
+
+        let store = Arc::new(PushPartition::new(
+            self.max_configs_per_task,
+            self.max_total_configs,
+        ));
+        stores.insert(tenant, Arc::clone(&store));
+        drop(stores);
+        Ok(store)
+    }
+
+    async fn get_existing_partition(&self) -> Option<Arc<PushPartition>> {
+        let tenant = TenantContext::partition();
+        if tenant.is_empty() {
+            return Some(Arc::clone(&self.default_partition));
+        }
+        self.partitions.read().await.get(&tenant).map(Arc::clone)
+    }
+
+    /// Removes every config of `caller`, in every tenant; see
+    /// [`CallerErasure`](crate::store::caller_keys::CallerErasure).
+    pub async fn erase_caller(&self, caller: &str) -> crate::store::caller_keys::CallerErasure {
+        let mut stores = self.partitions.write().await;
+        let theirs: Vec<String> = stores
+            .keys()
+            .filter(|p| crate::store::caller_keys::is_callers_partition(p, caller))
+            .cloned()
+            .collect();
+        let mut done = crate::store::caller_keys::CallerErasure::default();
+        for partition in theirs {
+            if let Some(store) = stores.remove(&partition) {
+                let configs = store.count().await;
+                done.rows += u64::try_from(configs).unwrap_or(u64::MAX);
+                done.partitions += 1;
+            }
+        }
+        done
+    }
+
+    /// Exports every push config in `caller`'s isolated partitions across all
+    /// tenants (GDPR Art. 15 / 20).
+    pub async fn export_caller(
+        &self,
+        caller: &str,
+    ) -> Vec<crate::store::caller_keys::ExportedPushConfig> {
+        let mut matched: Vec<(String, Arc<PushPartition>)> = {
+            let stores = self.partitions.read().await;
+            stores
+                .iter()
+                .filter_map(|(p, s)| {
+                    crate::store::caller_keys::partition_tenant(p, caller)
+                        .map(|t| (t.to_owned(), Arc::clone(s)))
+                })
+                .collect()
+        };
+        matched.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = Vec::new();
+        for (tenant, store) in matched {
+            for config in store.all_configs().await {
+                out.push(crate::store::caller_keys::ExportedPushConfig::new(
+                    tenant.clone(),
+                    config,
+                ));
+            }
+        }
+        out
     }
 }
 
@@ -256,66 +486,17 @@ impl PushConfigStore for InMemoryPushConfigStore {
         true
     }
 
+    fn isolates_tenants(&self) -> bool {
+        true
+    }
+
     fn set<'a>(
         &'a self,
-        mut config: TaskPushNotificationConfig,
+        config: TaskPushNotificationConfig,
     ) -> Pin<Box<dyn Future<Output = A2aResult<TaskPushNotificationConfig>> + Send + 'a>> {
         Box::pin(async move {
-            // A config cannot be stored without its routing key. The handler
-            // rejects this earlier; guard here too for direct store users.
-            let Some(task_id) = config.task_id.clone() else {
-                return Err(a2a_protocol_types::error::A2aError::invalid_params(
-                    "taskId is required to store a push notification config",
-                ));
-            };
-            // Assign an ID if not present.
-            let id = config
-                .id
-                .clone()
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            config.id = Some(id.clone());
-
-            let key = (task_id.clone(), id);
-            let mut store = self.configs.write().await;
-            let mut counts = self.task_counts.write().await;
-
-            // Reject if this is a new config and limits are reached.
-            let is_new = !store.contains_key(&key);
-            if is_new {
-                // Global limit: prevent unbounded memory growth.
-                let total = store.len();
-                if total >= self.max_total_configs {
-                    drop(counts);
-                    drop(store);
-                    return Err(a2a_protocol_types::error::A2aError::invalid_params(
-                        format!(
-                            "global push config limit exceeded: {total} configs (max {})",
-                            self.max_total_configs,
-                        ),
-                    ));
-                }
-                // FIX(M11): Use secondary index for O(1) per-task count lookup
-                // instead of scanning all keys.
-                let count = counts.get(&task_id).copied().unwrap_or(0);
-                let max = self.max_configs_per_task;
-                if count >= max {
-                    drop(counts);
-                    drop(store);
-                    return Err(a2a_protocol_types::error::A2aError::invalid_params(
-                        format!(
-                            "push config limit exceeded: task {task_id} already has {count} configs (max {max})"
-                        ),
-                    ));
-                }
-            }
-
-            store.insert(key, config.clone());
-            if is_new {
-                *counts.entry(task_id).or_insert(0) += 1;
-            }
-            drop(counts);
-            drop(store);
-            Ok(config)
+            let partition = self.get_or_create_partition().await?;
+            partition.set(config).await
         })
     }
 
@@ -326,11 +507,10 @@ impl PushConfigStore for InMemoryPushConfigStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<TaskPushNotificationConfig>>> + Send + 'a>>
     {
         Box::pin(async move {
-            let store = self.configs.read().await;
-            let key = (task_id.to_owned(), id.to_owned());
-            let result = store.get(&key).cloned();
-            drop(store);
-            Ok(result)
+            match self.get_existing_partition().await {
+                Some(partition) => Ok(partition.get(task_id, id).await),
+                None => Ok(None),
+            }
         })
     }
 
@@ -339,16 +519,10 @@ impl PushConfigStore for InMemoryPushConfigStore {
         task_id: &'a str,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<TaskPushNotificationConfig>>> + Send + 'a>> {
         Box::pin(async move {
-            let store = self.configs.read().await;
-            let mut configs: Vec<_> = store
-                .iter()
-                .filter(|((tid, _), _)| tid == task_id)
-                .map(|(_, v)| v.clone())
-                .collect();
-            drop(store);
-            // Sort by (task_id, config_id) for deterministic ordering.
-            configs.sort_by(|a, b| a.task_id.cmp(&b.task_id).then_with(|| a.id.cmp(&b.id)));
-            Ok(configs)
+            match self.get_existing_partition().await {
+                Some(partition) => Ok(partition.list(task_id).await),
+                None => Ok(Vec::new()),
+            }
         })
     }
 
@@ -358,26 +532,42 @@ impl PushConfigStore for InMemoryPushConfigStore {
         id: &'a str,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            let mut store = self.configs.write().await;
-            let mut counts = self.task_counts.write().await;
-            let key = (task_id.to_owned(), id.to_owned());
-            if store.remove(&key).is_some() {
-                // FIX(M11): Decrement the secondary index when a config is removed.
-                if let Some(count) = counts.get_mut(task_id) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        counts.remove(task_id);
-                    }
-                }
+            if let Some(partition) = self.get_existing_partition().await {
+                partition.delete(task_id, id).await;
             }
-            drop(counts);
-            drop(store);
             Ok(())
         })
     }
 
     fn count(&self) -> Pin<Box<dyn Future<Output = A2aResult<Option<usize>>> + Send + '_>> {
-        Box::pin(async move { Ok(Some(self.configs.read().await.len())) })
+        Box::pin(async move {
+            match self.get_existing_partition().await {
+                Some(partition) => Ok(Some(partition.count().await)),
+                None => Ok(Some(0)),
+            }
+        })
+    }
+
+    fn erase_caller_partitions<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<dyn Future<Output = A2aResult<crate::store::caller_keys::CallerErasure>> + Send + 'a>,
+    > {
+        Box::pin(async move { Ok(Self::erase_caller(self, caller).await) })
+    }
+
+    fn export_caller<'a>(
+        &'a self,
+        caller: &'a str,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = A2aResult<Vec<crate::store::caller_keys::ExportedPushConfig>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move { Ok(Self::export_caller(self, caller).await) })
     }
 }
 
@@ -757,5 +947,79 @@ mod tests {
              refused; acceptance means the delete wiped the count entry and \
              the per-task limit stopped being enforced"
         );
+    }
+
+    #[tokio::test]
+    async fn tenant_isolation_and_per_tenant_counts_and_limits() {
+        let store = InMemoryPushConfigStore::new();
+        assert!(store.isolates_tenants());
+        assert_eq!(store.tenant_count().await, 0);
+
+        TenantContext::scope("tenant-a", async {
+            store
+                .set(make_config("task-1", Some("c1"), "https://a.example/1"))
+                .await
+                .unwrap();
+            store
+                .set(make_config("task-2", Some("c1"), "https://a.example/2"))
+                .await
+                .unwrap();
+        })
+        .await;
+        TenantContext::scope("tenant-b", async {
+            assert!(store.get("task-1", "c1").await.unwrap().is_none());
+            store
+                .set(make_config("task-1", Some("c1"), "https://b.example/1"))
+                .await
+                .unwrap();
+        })
+        .await;
+
+        assert_eq!(
+            TenantContext::scope("tenant-a", store.count())
+                .await
+                .unwrap(),
+            Some(2)
+        );
+        assert_eq!(
+            TenantContext::scope("tenant-b", store.count())
+                .await
+                .unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            TenantContext::scope("unseen", store.count()).await.unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            store.tenant_count().await,
+            2,
+            "reads must not allocate partitions"
+        );
+
+        TenantContext::scope("tenant-a", store.delete("task-1", "c1"))
+            .await
+            .unwrap();
+        assert!(
+            TenantContext::scope("tenant-b", store.get("task-1", "c1"))
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let limited = InMemoryPushConfigStore::with_limits(1, 10);
+        TenantContext::scope(
+            "t1",
+            limited.set(make_config("k", None, "https://a.example")),
+        )
+        .await
+        .unwrap();
+        let err = TenantContext::scope(
+            "t2",
+            limited.set(make_config("k", None, "https://b.example")),
+        )
+        .await
+        .expect_err("second tenant exceeds max_tenants");
+        assert!(err.to_string().contains("tenant limit exceeded"), "{err}");
     }
 }

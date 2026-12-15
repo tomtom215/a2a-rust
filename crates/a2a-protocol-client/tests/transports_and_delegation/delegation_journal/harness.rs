@@ -17,7 +17,7 @@ use a2a_protocol_extensions::delegation_journal::{
 use a2a_protocol_extensions::idempotency;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::{Dispatcher, EventEmitter, agent_executor};
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::{Message, MessageSendParams, Part, TaskState};
@@ -103,7 +103,7 @@ pub async fn serve_built(
         configure(
             RequestHandlerBuilder::new(Worker)
                 .without_agent_card()
-                .with_task_store(TenantAwareInMemoryTaskStore::new()),
+                .with_task_store(InMemoryTaskStore::new()),
         )
         .build()
         .expect("handler"),

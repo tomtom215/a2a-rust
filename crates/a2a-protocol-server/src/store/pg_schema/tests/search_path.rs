@@ -48,19 +48,21 @@ async fn columns(db: &mut sqlx::PgConnection, schema: &str, table: &str) -> Vec<
 /// Every A2A relation is in `a2a`; `public` has only what was there, as it was.
 async fn assert_everything_is_in_its_own_schema(db: &mut sqlx::PgConnection) {
     for relation in [
-        "tasks",
-        "task_events",
-        "idempotency_keys",
+        "tenant_tasks",
+        "tenant_task_events",
+        "tenant_idempotency_keys",
         "a2a_task_claims",
-        "push_configs",
-        "idx_tasks_context_id",
-        "idx_tasks_state",
-        "idx_tasks_context_id_state",
-        "idx_tasks_updated_at",
+        "tenant_push_configs",
+        "idx_tenant_tasks_ctx",
+        "idx_tenant_tasks_state",
+        "idx_tenant_tasks_ctx_state",
+        "idx_tenant_tasks_updated_at",
     ] {
         let found = schemas_of(db, relation).await;
-        let expected: &[&str] = if matches!(relation, "tasks" | "push_configs" | "idx_tasks_state")
-        {
+        let expected: &[&str] = if matches!(
+            relation,
+            "tenant_tasks" | "tenant_push_configs" | "idx_tenant_tasks_state"
+        ) {
             &["a2a", "public"]
         } else {
             &["a2a"]
@@ -68,25 +70,25 @@ async fn assert_everything_is_in_its_own_schema(db: &mut sqlx::PgConnection) {
         assert_eq!(found, expected, "{relation}");
     }
     assert_eq!(
-        columns(db, "public", "tasks").await,
+        columns(db, "public", "tenant_tasks").await,
         ["id", "title"],
         "the other application's table is untouched"
     );
     assert!(
-        columns(db, "a2a", "tasks")
+        columns(db, "a2a", "tenant_tasks")
             .await
             .contains(&"applied_seq".to_owned()),
         "the column went to the store's own table"
     );
     let referenced: String = sqlx::query_scalar(
         "SELECT confrelid::regclass::text FROM pg_constraint \
-         WHERE conrelid = 'a2a.task_events'::regclass AND contype = 'f'",
+         WHERE conrelid = 'a2a.tenant_task_events'::regclass AND contype = 'f'",
     )
     .fetch_one(&mut *db)
     .await
     .expect("the foreign key");
-    assert_eq!(referenced, "a2a.tasks");
-    let theirs: Vec<String> = sqlx::query_scalar("SELECT title FROM public.tasks")
+    assert_eq!(referenced, "a2a.tenant_tasks");
+    let theirs: Vec<String> = sqlx::query_scalar("SELECT title FROM public.tenant_tasks")
         .fetch_all(&mut *db)
         .await
         .expect("their rows");
@@ -97,20 +99,21 @@ async fn assert_everything_is_in_its_own_schema(db: &mut sqlx::PgConnection) {
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn a_store_in_its_own_schema_does_not_adopt_another_applications_table() {
     use crate::push::{PostgresPushConfigStore, PushConfigStore};
-    use crate::store::{PostgresTaskStore, TaskStore};
+    use crate::store::{PostgresTaskStore, TaskRepository};
     use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
     use sqlx::Connection as _;
 
     let (mut admin, url, name) = scratch("nal2").await;
     let mut db = sqlx::PgConnection::connect(&url).await.expect("db");
     for sql in [
-        // Another application's tables, in `public`, with the names the A2A
-        // stores use.
-        "CREATE TABLE public.tasks (id SERIAL PRIMARY KEY, title TEXT)",
+        // Another application's tables, in `public`, with both current unified
+        // and legacy names that the A2A stores use.
+        "CREATE TABLE public.tenant_tasks (id SERIAL PRIMARY KEY, title TEXT)",
+        "CREATE TABLE public.tenant_push_configs (id SERIAL PRIMARY KEY)",
         "CREATE TABLE public.push_configs (id SERIAL PRIMARY KEY)",
-        "INSERT INTO public.tasks (title) VALUES ('theirs')",
+        "INSERT INTO public.tenant_tasks (title) VALUES ('theirs')",
         // And an index of theirs with the name of one of the store's.
-        "CREATE INDEX idx_tasks_state ON public.tasks (title)",
+        "CREATE INDEX idx_tenant_tasks_state ON public.tenant_tasks (title)",
         "CREATE SCHEMA a2a",
     ] {
         sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -182,7 +185,7 @@ async fn a_search_path_of_one_schema_puts_nothing_in_public() {
     .await
     .expect("count");
     assert_eq!(in_public, 0, "nothing in public");
-    assert_eq!(schemas_of(&mut db, "tasks").await, ["a2a"]);
+    assert_eq!(schemas_of(&mut db, "tenant_tasks").await, ["a2a"]);
     drop(db);
 
     sqlx::query(sqlx::AssertSqlSafe(format!(

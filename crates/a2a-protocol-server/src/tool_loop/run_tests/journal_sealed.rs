@@ -11,7 +11,7 @@
 
 use super::journal::{KEY, journal, model_fails};
 use super::*;
-use crate::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher};
+use crate::store::encrypted::{AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher};
 use crate::tool_loop::journal::{SEALED_CHECKPOINT_PREFIX, StepJournal};
 use crate::tool_loop::steering::Side;
 
@@ -19,7 +19,7 @@ const CANARY_PROMPT: &str = "patient 4471 has condition X";
 const CANARY_ARGUMENT: &str = "iban-DE89370400440532013000";
 const CANARY_RESULT: &str = "balance 9182.11";
 
-fn cipher() -> Arc<dyn ContentCipher> {
+fn cipher() -> Arc<dyn AeadCipher> {
     Arc::new(Aes256GcmCipher::new("journal-1", [3; AES_256_KEY_LEN]).unwrap())
 }
 

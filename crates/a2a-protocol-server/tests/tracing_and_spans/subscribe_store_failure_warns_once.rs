@@ -21,7 +21,7 @@ use std::time::Duration;
 use a2a_protocol_server::agent_executor;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::HandlerLimits;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository as _, TaskStore};
 use a2a_protocol_server::streaming::EventQueueReader;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
@@ -62,7 +62,7 @@ struct Flaky {
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for Flaky {
+impl a2a_protocol_server::store::TaskRepository for Flaky {
     fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
         self.inner.save(t)
     }
@@ -82,6 +82,8 @@ impl TaskStore for Flaky {
         self.inner.delete(id)
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for Flaky {}
 
 struct Idle;
 agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });

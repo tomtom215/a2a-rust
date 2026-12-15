@@ -34,6 +34,7 @@
 //! | 12 | Add `a2a_task_messages` — normalized per-task history table for O(1) continuation appends (F-014) |
 //! | 13 | Add retention, idempotency expiration, and turn-claim expiry indexes on `tasks`, `idempotency_keys`, and `a2a_task_claims` |
 //! | 14 | Add caller expression index on `a2a_task_claims` for caller-scoped turn-claim lookups |
+//! | 15 | Unify partitioned task tables (`tenant_tasks`, `tenant_idempotency_keys`, `tenant_task_events`, `a2a_tenant_task_messages`) and backfill default-partition rows |
 //!
 //! This table listed 1 to 3 while seven existed — the failure mode of a list
 //! maintained by hand beside one maintained by the compiler. The test below
@@ -128,7 +129,14 @@ CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state);",
         // first version of the journal shipped: created in `from_pool`, absent
         // from the migrations, so the constructor documented as *recommended
         // for production* was the one that did not work.
-        sql: super::sqlite_store::journal::CREATE_TABLE_SQL,
+        sql: "CREATE TABLE IF NOT EXISTS task_artifact_appends (
+    task_id  TEXT NOT NULL,
+    artifact INTEGER NOT NULL,
+    seq      INTEGER NOT NULL,
+    part     TEXT NOT NULL,
+    PRIMARY KEY (task_id, artifact, seq),
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+) WITHOUT ROWID;",
     },
     Migration {
         version: 6,
@@ -137,7 +145,12 @@ CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state);",
         // reason migration 5 above records: two ways to build the schema means
         // a store can be created without the table, and every keyed send then
         // fails with "no such table".
-        sql: super::sqlite_store::idempotency::CREATE_TABLE_SQL,
+        sql: "CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key        TEXT PRIMARY KEY,
+    message_id TEXT NOT NULL,
+    task_id    TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+) WITHOUT ROWID;",
     },
     Migration {
         version: 7,
@@ -148,7 +161,14 @@ CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state);",
         // is a property of the type, not of the schema — and then fails every
         // append, so the failure would be a silently empty history rather
         // than a loud error at startup.
-        sql: super::sqlite_store::event_log::CREATE_TABLE_SQL,
+        sql: "CREATE TABLE IF NOT EXISTS task_events (
+    task_id    TEXT    NOT NULL,
+    seq        INTEGER NOT NULL CONSTRAINT task_events_seq_positive CHECK (seq > 0),
+    payload    TEXT    NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (task_id, seq),
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+) WITHOUT ROWID;",
     },
     Migration {
         version: 8,
@@ -201,6 +221,74 @@ CREATE INDEX IF NOT EXISTS idx_a2a_task_claims_expires ON a2a_task_claims(expire
         version: 14,
         description: "Add caller expression index on a2a_task_claims",
         sql: super::claim::sqlite::CREATE_CALLER_INDEX_SQL,
+    },
+    Migration {
+        version: 15,
+        description: "Unify partitioned task tables and backfill legacy default-partition rows",
+        sql: "\
+CREATE TABLE IF NOT EXISTS tenant_tasks (
+    tenant_id   TEXT NOT NULL DEFAULT '',
+    id          TEXT NOT NULL,
+    context_id  TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    data        TEXT NOT NULL,
+    updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    applied_seq INTEGER,
+    PRIMARY KEY (tenant_id, id)
+);
+CREATE TABLE IF NOT EXISTS tenant_idempotency_keys (
+    tenant_id     TEXT NOT NULL DEFAULT '',
+    key           TEXT NOT NULL,
+    message_id    TEXT NOT NULL,
+    task_id       TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    fingerprint   BLOB,
+    pending_until INTEGER,
+    PRIMARY KEY (tenant_id, key)
+);
+CREATE TABLE IF NOT EXISTS tenant_task_events (
+    tenant_id  TEXT    NOT NULL DEFAULT '',
+    task_id    TEXT    NOT NULL,
+    seq        INTEGER NOT NULL CONSTRAINT tenant_task_events_seq_positive CHECK (seq > 0),
+    payload    TEXT    NOT NULL,
+    created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (tenant_id, task_id, seq),
+    FOREIGN KEY (tenant_id, task_id) REFERENCES tenant_tasks(tenant_id, id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS a2a_tenant_task_messages (
+    tenant_id    TEXT    NOT NULL DEFAULT '',
+    task_id      TEXT    NOT NULL,
+    seq          INTEGER NOT NULL CONSTRAINT a2a_tenant_task_messages_seq_positive CHECK (seq > 0),
+    byte_len     INTEGER NOT NULL,
+    cum_bytes    INTEGER NOT NULL,
+    message_json TEXT    NOT NULL,
+    PRIMARY KEY (tenant_id, task_id, seq),
+    FOREIGN KEY (tenant_id, task_id) REFERENCES tenant_tasks(tenant_id, id) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS a2a_caller_partitions (
+    partition TEXT PRIMARY KEY
+);
+CREATE INDEX IF NOT EXISTS idx_a2a_caller_partitions_caller
+    ON a2a_caller_partitions (substr(partition, instr(partition, char(31)) + 1), partition)
+    WHERE instr(partition, char(31)) > 0;
+CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx ON tenant_tasks(tenant_id, context_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_tasks_state ON tenant_tasks(tenant_id, state);
+CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx_state ON tenant_tasks(tenant_id, context_id, state);
+CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_tenant_tasks_retention ON tenant_tasks(state, updated_at) WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED');
+CREATE INDEX IF NOT EXISTS idx_tenant_idempotency_keys_created_at ON tenant_idempotency_keys(created_at);
+ALTER TABLE tenant_tasks ADD COLUMN applied_seq INTEGER;
+ALTER TABLE tenant_idempotency_keys ADD COLUMN fingerprint BLOB;
+ALTER TABLE tenant_idempotency_keys ADD COLUMN pending_until INTEGER;
+INSERT OR IGNORE INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, created_at, applied_seq)
+    SELECT '', id, context_id, state, data, updated_at, created_at, applied_seq FROM tasks;
+INSERT OR IGNORE INTO tenant_idempotency_keys (tenant_id, key, message_id, task_id, created_at, fingerprint, pending_until)
+    SELECT '', key, message_id, task_id, created_at, fingerprint, pending_until FROM idempotency_keys;
+INSERT OR IGNORE INTO tenant_task_events (tenant_id, task_id, seq, payload, created_at)
+    SELECT '', task_id, seq, payload, created_at FROM task_events;
+INSERT OR IGNORE INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json)
+    SELECT '', task_id, seq, byte_len, cum_bytes, message_json FROM a2a_task_messages;",
     },
 ];
 

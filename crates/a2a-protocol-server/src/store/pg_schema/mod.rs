@@ -77,18 +77,11 @@ const BOUND_DDL_LOCK_WAITS: &str = "SELECT set_config('lock_timeout', \
     CASE WHEN current_setting('lock_timeout') IN ('0', '0ms', '0s') \
     THEN '10s' ELSE current_setting('lock_timeout') END, true)";
 
-/// Adds `applied_seq` to `tasks` when it is missing. Not `ADD COLUMN IF NOT
+/// Adds `applied_seq` to `tenant_tasks` when it is missing. Not `ADD COLUMN IF NOT
 /// EXISTS`, which takes an `ACCESS EXCLUSIVE` lock on the table even when the
 /// column exists, held until this transaction commits, so every replica's
 /// start would block reads and queue behind long transactions. The check
 /// takes no lock on the table (measured on PostgreSQL 16 in `pg_locks`).
-pub const ADD_APPLIED_SEQ_TO_TASKS: &str = "DO $$ BEGIN \
-    IF NOT EXISTS (SELECT 1 FROM information_schema.columns \
-        WHERE table_schema = current_schema() AND table_name = 'tasks' \
-        AND column_name = 'applied_seq') \
-    THEN ALTER TABLE tasks ADD COLUMN applied_seq BIGINT; END IF; END $$";
-
-/// [`ADD_APPLIED_SEQ_TO_TASKS`] for the tenant-aware store's `tenant_tasks`.
 pub const ADD_APPLIED_SEQ_TO_TENANT_TASKS: &str = "DO $$ BEGIN \
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns \
         WHERE table_schema = current_schema() AND table_name = 'tenant_tasks' \

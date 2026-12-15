@@ -80,7 +80,7 @@ async fn sqlite_stores_append_and_trim() {
         .await
         .unwrap();
     appends_and_trims(&plain, "plain").await;
-    let tenants = crate::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let tenants = crate::store::SqliteTaskStore::new("sqlite::memory:")
         .await
         .unwrap();
     appends_and_trims(&tenants, "tenant").await;
@@ -94,8 +94,6 @@ async fn postgres_stores_append_and_trim() {
     let tag = format!("t{}", uuid::Uuid::new_v4().simple());
     let plain = crate::store::PostgresTaskStore::new(&url).await.unwrap();
     appends_and_trims(&plain, &tag).await;
-    let tenants = crate::store::TenantAwarePostgresTaskStore::new(&url)
-        .await
-        .unwrap();
+    let tenants = crate::store::PostgresTaskStore::new(&url).await.unwrap();
     appends_and_trims(&tenants, &tag).await;
 }

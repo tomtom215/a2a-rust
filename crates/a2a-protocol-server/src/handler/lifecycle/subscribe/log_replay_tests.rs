@@ -90,6 +90,8 @@ async fn log(handler: &RequestHandler, id: &TaskId, task: &Task, positions: &[u6
         let event = StreamResponse::Task(task.clone());
         handler
             .task_store
+            .event_log()
+            .expect("event log")
             .append_event(id, seq, &event)
             .await
             .unwrap();

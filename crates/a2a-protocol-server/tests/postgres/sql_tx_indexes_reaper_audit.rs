@@ -14,8 +14,7 @@ mod postgres_suite {
     use a2a_protocol_server::push::PostgresPushOutbox;
     use a2a_protocol_server::store::pg_migration::{BUILTIN_PG_MIGRATIONS, PgMigrationRunner};
     use a2a_protocol_server::store::{
-        PostgresDelegationJournal, PostgresTaskStore, TaskStore, TenantAwarePostgresTaskStore,
-        TenantContext,
+        EventLog, PostgresDelegationJournal, PostgresTaskStore, TaskRepository, TenantContext,
     };
 
     fn sample_task(id: &str) -> Task {
@@ -89,7 +88,7 @@ mod postgres_suite {
         sqlx::raw_sql(
             "CREATE FUNCTION abort_pg_delete() RETURNS trigger LANGUAGE plpgsql AS $$
              BEGIN RAISE EXCEPTION 'simulated mid-delete failure'; END $$;
-             CREATE TRIGGER trg_abort_tasks BEFORE DELETE ON tasks
+             CREATE TRIGGER trg_abort_tenant_tasks BEFORE DELETE ON tenant_tasks
                  FOR EACH ROW EXECUTE FUNCTION abort_pg_delete();",
         )
         .execute(&pool)
@@ -98,27 +97,29 @@ mod postgres_suite {
 
         assert!(store.delete(&id).await.is_err());
 
-        let events: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM task_events WHERE task_id = 't-pg-atomic'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let msgs: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM a2a_task_messages WHERE task_id = 't-pg-atomic'",
+        let events: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM tenant_task_events WHERE tenant_id = '' AND task_id = 't-pg-atomic'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(events, 1, "PG task_events must roll back on delete failure");
+        let msgs: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM a2a_tenant_task_messages WHERE tenant_id = '' AND task_id = 't-pg-atomic'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            events, 1,
+            "PG tenant_task_events (default partition) must roll back on delete failure"
+        );
         assert_eq!(
             msgs, 1,
-            "PG a2a_task_messages must roll back on delete failure"
+            "PG a2a_tenant_task_messages (default partition) must roll back on delete failure"
         );
 
-        // TenantAwarePostgresTaskStore
-        let tstore = TenantAwarePostgresTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap();
+        // Named tenant partition on unified PostgresTaskStore
+        let tstore = PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
         let tid = TaskId::new("t-pg-tenant-atomic");
         TenantContext::scope("acme", async {
             tstore
@@ -139,14 +140,6 @@ mod postgres_suite {
                 .unwrap();
         })
         .await;
-
-        sqlx::raw_sql(
-            "CREATE TRIGGER trg_abort_tenant_tasks BEFORE DELETE ON tenant_tasks
-                 FOR EACH ROW EXECUTE FUNCTION abort_pg_delete();",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
 
         assert!(
             TenantContext::scope("acme", tstore.delete(&tid))
@@ -182,9 +175,7 @@ mod postgres_suite {
     #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
     async fn postgres_reaper_scoped_batch_and_bounded_sweep_1000() {
         let (admin, pool, schema) = fresh_schema("reap_bound").await;
-        let store = TenantAwarePostgresTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap();
+        let store = PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
         let claims = store.turn_claims().expect("claims");
 
         // 1. Scoped exclusion via take_abandoned_batch.
@@ -255,9 +246,7 @@ mod postgres_suite {
     async fn postgres_all_required_indexes_exist_on_fresh_and_upgraded_schemas() {
         let (admin, pool, schema) = fresh_schema("a2a_idx").await;
         PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
-        TenantAwarePostgresTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap();
+        PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
         PostgresPushOutbox::from_pool(pool.clone()).await.unwrap();
         PostgresDelegationJournal::from_pool(pool.clone())
             .await
@@ -266,9 +255,7 @@ mod postgres_suite {
         let idx = pg_indexes(&pool, &schema).await;
         for expected in [
             "idx_tenant_tasks_ctx_state",
-            "idx_tasks_retention",
             "idx_tenant_tasks_retention",
-            "idx_idempotency_keys_created_at",
             "idx_tenant_idempotency_keys_created_at",
             "a2a_push_outbox_due",
             "a2a_push_outbox_owner",
@@ -282,10 +269,10 @@ mod postgres_suite {
             );
         }
 
-        // Verify EXPLAIN on terminal retention purge uses `idx_tasks_retention` (not Seq Scan).
+        // Verify EXPLAIN on terminal retention purge uses `idx_tenant_tasks_retention` (not Seq Scan).
         sqlx::query(
-            "INSERT INTO tasks (id, context_id, state, data, updated_at)
-             SELECT 'ret-' || g, 'ctx',
+            "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
+             SELECT '', 'ret-' || g, 'ctx',
                     CASE WHEN g <= 10 THEN 'TASK_STATE_COMPLETED' ELSE 'TASK_STATE_WORKING' END,
                     '{}'::jsonb,
                     CASE WHEN g <= 10 THEN now() - interval '10 days' ELSE now() END
@@ -295,10 +282,13 @@ mod postgres_suite {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("ANALYZE tasks").execute(&pool).await.unwrap();
+        sqlx::query("ANALYZE tenant_tasks")
+            .execute(&pool)
+            .await
+            .unwrap();
         let (plan,): (serde_json::Value,) = sqlx::query_as(
             "EXPLAIN (FORMAT JSON)
-             SELECT ctid FROM tasks
+             SELECT ctid FROM tenant_tasks
               WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')
                 AND updated_at < now() - $1::interval
               LIMIT $2
@@ -311,11 +301,11 @@ mod postgres_suite {
         .unwrap();
         let plan_str = plan.to_string();
         assert!(
-            plan_str.contains("idx_tasks_retention"),
-            "expected terminal retention query to use idx_tasks_retention:\n{plan:#}"
+            plan_str.contains("idx_tenant_tasks_retention"),
+            "expected terminal retention query to use idx_tenant_tasks_retention:\n{plan:#}"
         );
 
-        // Verify PgMigrationRunner upgrades from v13 -> latest and creates plain-store indexes.
+        // Verify PgMigrationRunner upgrades from v13 -> latest (v15) and creates both legacy & unified indexes.
         let (admin2, up_pool, up_schema) = fresh_schema("a2a_idx_up").await;
         let through_v13 =
             PgMigrationRunner::with_migrations(up_pool.clone(), &BUILTIN_PG_MIGRATIONS[..13]);
@@ -333,6 +323,8 @@ mod postgres_suite {
         let after = pg_indexes(&up_pool, &up_schema).await;
         assert!(after.contains("idx_tasks_retention"));
         assert!(after.contains("idx_idempotency_keys_created_at"));
+        assert!(after.contains("idx_tenant_tasks_retention"));
+        assert!(after.contains("idx_tenant_idempotency_keys_created_at"));
 
         drop(pool);
         drop(up_pool);
@@ -611,9 +603,7 @@ mod postgres_suite {
         use std::pin::Pin;
         use std::sync::{Arc, Mutex};
 
-        use a2a_protocol_server::store::encrypted::{
-            AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher,
-        };
+        use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher};
         use a2a_protocol_server::{
             AgentExecutor, EventEmitter, EventQueueWriter, RequestContext, RequestHandlerBuilder,
             SteeringConfig,

@@ -289,7 +289,7 @@ mod tests {
     async fn a_whole_continuation_holds_what_the_append_would_have_stored() {
         use a2a_protocol_types::message::{Message, MessageId, MessageRole};
 
-        use crate::store::{InMemoryTaskStore, TaskStore};
+        use crate::store::{InMemoryTaskStore, TaskRepository};
 
         let message = |text: &str| {
             Message::new(

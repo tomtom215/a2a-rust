@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_server::store::tenant::TenantContext;
-use a2a_protocol_server::store::{TaskStore, TenantAwarePostgresTaskStore};
+use a2a_protocol_server::store::{PostgresTaskStore, TaskRepository};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
@@ -75,7 +75,7 @@ impl ScratchDb {
 async fn postgres_erase_caller_vs_concurrent_insert_never_orphans_partition() {
     let db = ScratchDb::create("catalog_prune").await;
     let store = Arc::new(
-        TenantAwarePostgresTaskStore::new(&db.url)
+        PostgresTaskStore::new(&db.url)
             .await
             .expect("pg task store"),
     );
@@ -173,7 +173,7 @@ async fn postgres_erase_caller_vs_concurrent_insert_never_orphans_partition() {
 #[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
 async fn postgres_erase_caller_purges_orphaned_steering_rows() {
     let db = ScratchDb::create("orphan_steer").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("pg task store");
     let claims = store.turn_claims().expect("pg claims");

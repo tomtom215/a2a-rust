@@ -350,15 +350,14 @@ impl Reaper {
     /// Whether the task's log ends with a status update to `state`; `None`
     /// when the log cannot be read.
     async fn log_ends_with(&self, id: &TaskId, state: TaskState) -> Option<bool> {
-        let last = self.task_store.last_event_seq(id).await.ok()?;
+        let Some(log) = self.task_store.event_log() else {
+            return Some(false);
+        };
+        let last = log.last_event_seq(id).await.ok()?;
         if last == 0 {
             return Some(false);
         }
-        let tail = self
-            .task_store
-            .read_events(id, last.saturating_sub(1), 1)
-            .await
-            .ok()?;
+        let tail = log.read_events(id, last.saturating_sub(1), 1).await.ok()?;
         Some(matches!(
             tail.last().map(|recorded| &recorded.event),
             Some(StreamResponse::StatusUpdate(update)) if update.status.state == state

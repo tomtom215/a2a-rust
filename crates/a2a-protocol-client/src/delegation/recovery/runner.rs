@@ -35,7 +35,7 @@ struct RecoveryShared {
     child_lease_ttl: Option<std::time::Duration>,
     resume_policy: Option<crate::delegation::ResumePolicy>,
     hand_off_policy: Option<crate::delegation::HandOffPolicy>,
-    cipher: Option<Arc<dyn a2a_protocol_extensions::delegation_journal::JournalCipher>>,
+    cipher: Option<Arc<dyn a2a_protocol_extensions::delegation_journal::AeadCipher>>,
     params_provider: Option<super::ParamsProvider>,
     renewal_wheel: Option<Arc<crate::delegation::wheel::RenewalWheel>>,
     drain: crate::delegation::drain::CancellationDrain,

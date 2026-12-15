@@ -13,7 +13,7 @@ use sqlx::sqlite::SqlitePool;
 use super::body::{Body, context};
 use super::{ClaimedDelivery, DeadLetterEntry, Held, NewDelivery, OutboxFuture, PushOutbox};
 use crate::metrics::{Metrics, NoopMetrics};
-use crate::push::PushConfigCipher;
+use crate::push::AeadCipher;
 
 /// Now, in milliseconds since the Unix epoch, by the database's clock: a
 /// macro, so each statement is one `&'static str` (`concat!`), never text
@@ -122,10 +122,10 @@ impl SqlitePushOutbox {
     }
 
     /// Seals every event body with `cipher`, as the push-config stores seal
-    /// configs (`PushConfigCipher`): an event can carry what the task store
+    /// configs (`AeadCipher`): an event can carry what the task store
     /// encrypts. A store that seals refuses a body it did not seal.
     #[must_use]
-    pub fn with_cipher(mut self, cipher: Arc<dyn PushConfigCipher>) -> Self {
+    pub fn with_cipher(mut self, cipher: Arc<dyn AeadCipher>) -> Self {
         self.body = Body::with_cipher(cipher);
         self
     }

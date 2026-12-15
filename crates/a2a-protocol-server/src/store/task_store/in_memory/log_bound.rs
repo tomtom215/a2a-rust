@@ -18,11 +18,11 @@ use std::collections::VecDeque;
 
 use a2a_protocol_types::task::TaskId;
 
-use super::{InMemoryTaskStore, RecordedEvent};
+use super::{PartitionStore, RecordedEvent};
 use crate::metrics;
 use crate::store::holds::trim_log;
 
-impl InMemoryTaskStore {
+impl PartitionStore {
     /// Trims `log`, which an append has just grown by one, to the store's
     /// bound, sparing what the task's holds still owe up to the ceiling.
     /// Returns how many owed events the ceiling forced out; the caller

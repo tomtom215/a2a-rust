@@ -14,7 +14,7 @@
 use super::header;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::metrics::{Metrics, event_log_catchup_error, persistence_operation};
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::{MessageSendParams, TaskIdParams};
 use std::sync::{Arc, Mutex};

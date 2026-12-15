@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use a2a_protocol_extensions::budget::ChildGrant;
 use a2a_protocol_extensions::delegation_journal::{
-    BudgetSnapshot, DelegationJournal, DelegationRecord, JournalCipher, JournalFence,
+    AeadCipher, BudgetSnapshot, DelegationJournal, DelegationRecord, JournalFence,
 };
 use a2a_protocol_extensions::idempotency;
 use a2a_protocol_types::MessageSendParams;
@@ -28,7 +28,7 @@ pub(super) struct JournalAttach {
     pub(super) journal: Arc<dyn DelegationJournal>,
     pub(super) id: String,
     pub(super) fence: Option<(JournalFence, Duration)>,
-    pub(super) cipher: Option<Arc<dyn JournalCipher>>,
+    pub(super) cipher: Option<Arc<dyn AeadCipher>>,
     pub(super) persist_budget: bool,
 }
 
@@ -36,7 +36,7 @@ pub(super) struct SnapshotOpts {
     pub(super) group_id: Option<String>,
     pub(super) persist_params: bool,
     pub(super) persist_budget: bool,
-    pub(super) cipher: Option<Arc<dyn JournalCipher>>,
+    pub(super) cipher: Option<Arc<dyn AeadCipher>>,
 }
 
 pub(super) type NewSpec = (
@@ -108,7 +108,7 @@ pub(super) fn split_start_journal(
 
 pub(super) fn split_reattach_journal(
     journal: Option<JournalChoice>,
-    cipher: Option<Arc<dyn JournalCipher>>,
+    cipher: Option<Arc<dyn AeadCipher>>,
     persist_budget: bool,
 ) -> ClientResult<Option<JournalAttach>> {
     match journal {

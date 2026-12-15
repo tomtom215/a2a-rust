@@ -175,7 +175,13 @@ async fn a_lost_update_fails_the_task_on(inner: std::sync::Arc<dyn TaskStore>) {
         note.text()
     );
     assert!(stored.artifacts.is_none_or(|a| a.is_empty()));
-    let logged = store.inner.read_events(&id, 0, 100).await.expect("log");
+    let logged = store
+        .inner
+        .event_log()
+        .expect("event log")
+        .read_events(&id, 0, 100)
+        .await
+        .expect("log");
     assert!(
         logged.iter().all(|e| e.seq > 2),
         "neither the lost update nor the ending after it is logged, and the \

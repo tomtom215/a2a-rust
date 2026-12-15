@@ -9,7 +9,7 @@ use shared::*;
 #[tokio::test]
 #[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
 async fn postgres_take_abandoned_batch_scoped_and_publish_cancel_partition_isolation() {
-    use a2a_protocol_server::store::{PostgresHaltStore, TenantAwarePostgresTaskStore};
+    use a2a_protocol_server::store::{PostgresHaltStore, PostgresTaskStore, TaskRepository};
     use std::str::FromStr as _;
 
     let admin_url = std::env::var("A2A_TEST_POSTGRES_URL")
@@ -36,7 +36,7 @@ async fn postgres_take_abandoned_batch_scoped_and_publish_cancel_partition_isola
         .expect("connect schema pool");
 
     let store = Arc::new(
-        TenantAwarePostgresTaskStore::from_pool(pool.clone())
+        PostgresTaskStore::from_pool(pool.clone())
             .await
             .expect("init pg task store"),
     );

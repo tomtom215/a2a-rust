@@ -26,7 +26,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_server::builder::RequestHandlerBuilder;
-use a2a_protocol_server::store::{InMemoryTaskStore, RecordedEvent, TaskStore};
+use a2a_protocol_server::store::{
+    EventLog as _, InMemoryTaskStore, RecordedEvent, TaskRepository as _, TaskStore,
+};
 use a2a_protocol_server::streaming::EventQueueReader as _;
 use a2a_protocol_server::{EventEmitter, RequestHandler, agent_executor};
 use a2a_protocol_types::error::A2aResult;
@@ -97,54 +99,25 @@ macro_rules! delegate_required {
 #[derive(Debug)]
 struct Shared(Arc<InMemoryTaskStore>);
 
-impl TaskStore for Shared {
+impl a2a_protocol_server::store::TaskRepository for Shared {
     delegate_required!();
+}
 
-    fn supports_event_log(&self) -> bool {
-        self.0.supports_event_log()
-    }
-    /// Delegated, not left at the trait default.
-    ///
-    /// The default answers `None` — "cannot say" — which makes every log look
-    /// complete, so a wrapper that forgot this would hide a truncated log
-    /// from `event_log_covers` and from any test written against it.
-    fn earliest_event_seq<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
-        self.0.earliest_event_seq(task_id)
-    }
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.0.append_event(task_id, seq, event)
-    }
-    fn last_event_seq<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
-        self.0.last_event_seq(task_id)
-    }
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Vec<RecordedEvent>>> + Send + 'a>> {
-        self.0.read_events(task_id, after_seq, limit)
+impl TaskStore for Shared {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        self.0.event_log()
     }
 }
 
-/// The same store with the log methods left at their trait defaults.
+/// The same store with no event log.
 #[derive(Debug)]
 struct NoLog(Arc<InMemoryTaskStore>);
 
-impl TaskStore for NoLog {
+impl a2a_protocol_server::store::TaskRepository for NoLog {
     delegate_required!();
 }
+
+impl TaskStore for NoLog {}
 
 /// The same store with every append delayed, so the log demonstrably lags
 /// behind what the writer has already broadcast — which is the ordinary state
@@ -153,12 +126,11 @@ impl TaskStore for NoLog {
 #[derive(Debug)]
 pub(crate) struct SlowLog(pub(crate) Arc<InMemoryTaskStore>, pub(crate) Duration);
 
-impl TaskStore for SlowLog {
+impl a2a_protocol_server::store::TaskRepository for SlowLog {
     delegate_required!();
+}
 
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+impl a2a_protocol_server::store::EventLog for SlowLog {
     fn append_event<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -184,6 +156,25 @@ impl TaskStore for SlowLog {
     ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Vec<RecordedEvent>>> + Send + 'a>> {
         self.0.read_events(task_id, after_seq, limit)
     }
+    fn earliest_event_seq<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+        self.0.earliest_event_seq(task_id)
+    }
+    fn trim_event_log<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        below: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        self.0.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for SlowLog {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        Some(self)
+    }
 }
 
 /// The same store with a log that is written but cannot be read back, so a
@@ -191,12 +182,11 @@ impl TaskStore for SlowLog {
 #[derive(Debug)]
 struct Unreadable(Arc<InMemoryTaskStore>);
 
-impl TaskStore for Unreadable {
+impl a2a_protocol_server::store::TaskRepository for Unreadable {
     delegate_required!();
+}
 
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+impl a2a_protocol_server::store::EventLog for Unreadable {
     fn append_event<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -223,6 +213,25 @@ impl TaskStore for Unreadable {
             ))
         })
     }
+    fn earliest_event_seq<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+        self.0.earliest_event_seq(task_id)
+    }
+    fn trim_event_log<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        below: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        self.0.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for Unreadable {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        Some(self)
+    }
 }
 
 mod replicas;
@@ -234,12 +243,11 @@ use replicas::{StoresAfterTheRead, WritesWhileSubscribing};
 #[derive(Debug)]
 struct HoleAt(Arc<InMemoryTaskStore>, u64);
 
-impl TaskStore for HoleAt {
+impl a2a_protocol_server::store::TaskRepository for HoleAt {
     delegate_required!();
+}
 
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+impl a2a_protocol_server::store::EventLog for HoleAt {
     fn append_event<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -268,6 +276,25 @@ impl TaskStore for HoleAt {
         limit: usize,
     ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Vec<RecordedEvent>>> + Send + 'a>> {
         self.0.read_events(task_id, after_seq, limit)
+    }
+    fn earliest_event_seq<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+        self.0.earliest_event_seq(task_id)
+    }
+    fn trim_event_log<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        below: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        self.0.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for HoleAt {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        Some(self)
     }
 }
 

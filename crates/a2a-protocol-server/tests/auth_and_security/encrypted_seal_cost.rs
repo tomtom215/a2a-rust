@@ -14,9 +14,11 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use a2a_protocol_server::store::encrypted::{
-    AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher, EncryptedTaskStore,
+    AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher, EncryptedTaskStore,
 };
-use a2a_protocol_server::store::{ArtifactDelta, InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{
+    ArtifactDelta, InMemoryTaskStore, TaskRepository as _, TaskStore,
+};
 #[cfg(feature = "sqlite")]
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::A2aResult;
@@ -42,7 +44,7 @@ async fn in_memory_appends_cost_one_seal_each() {
 #[tokio::test]
 async fn tenant_aware_appends_cost_one_seal_each() {
     appends_cost_one_seal_each(Arc::new(
-        a2a_protocol_server::store::TenantAwareInMemoryTaskStore::new(),
+        a2a_protocol_server::store::InMemoryTaskStore::new(),
     ))
     .await;
 }
@@ -70,7 +72,7 @@ async fn in_memory_status_writes_seal_only_their_message() {
 #[tokio::test]
 async fn tenant_aware_status_writes_seal_only_their_message() {
     a_status_write_seals_only_its_message(Arc::new(
-        a2a_protocol_server::store::TenantAwareInMemoryTaskStore::new(),
+        a2a_protocol_server::store::InMemoryTaskStore::new(),
     ))
     .await;
 }
@@ -102,7 +104,7 @@ async fn sqlite_pushes_seal_only_the_pushed_artifact() {
 /// The store's required methods only: no in-place path at all.
 struct WholeWrites(InMemoryTaskStore);
 
-impl TaskStore for WholeWrites {
+impl a2a_protocol_server::store::TaskRepository for WholeWrites {
     fn save<'a>(&'a self, t: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.0.save(t)
     }
@@ -132,6 +134,8 @@ impl TaskStore for WholeWrites {
     }
 }
 
+impl a2a_protocol_server::store::TaskStore for WholeWrites {}
+
 /// A store without the in-place methods still gets a correct record: the
 /// wrapper seals the whole task and writes it.
 #[tokio::test]
@@ -139,7 +143,7 @@ async fn a_store_without_in_place_writes_is_written_whole() {
     let cipher = cipher();
     let store = EncryptedTaskStore::new(
         WholeWrites(InMemoryTaskStore::new()),
-        Arc::clone(&cipher) as Arc<dyn ContentCipher>,
+        Arc::clone(&cipher) as Arc<dyn AeadCipher>,
     );
     stream(&store, &cipher).await;
     assert_every_chunk_reads_back(&store).await;
@@ -151,7 +155,7 @@ async fn a_store_without_in_place_writes_is_written_whole() {
 async fn a_status_write_to_a_store_without_in_place_writes_is_written_whole() {
     let store = EncryptedTaskStore::new(
         WholeWrites(InMemoryTaskStore::new()),
-        cipher() as Arc<dyn ContentCipher>,
+        cipher() as Arc<dyn AeadCipher>,
     );
     store.save(&task(1)).await.expect("first write");
     let mut next = task(1);
@@ -170,7 +174,7 @@ async fn a_status_write_to_a_store_without_in_place_writes_is_written_whole() {
 /// never a part from another place.
 struct WritesTheWholeTask(InMemoryTaskStore);
 
-impl TaskStore for WritesTheWholeTask {
+impl a2a_protocol_server::store::TaskRepository for WritesTheWholeTask {
     fn save<'a>(&'a self, t: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.0.save(t)
     }
@@ -207,13 +211,15 @@ impl TaskStore for WritesTheWholeTask {
     }
 }
 
+impl a2a_protocol_server::store::TaskStore for WritesTheWholeTask {}
+
 #[tokio::test]
 async fn a_store_that_writes_the_partial_task_whole_fails_closed() {
     for accept_unsealed in [false, true] {
         let cipher = cipher();
         let mut store = EncryptedTaskStore::new(
             WritesTheWholeTask(InMemoryTaskStore::new()),
-            Arc::clone(&cipher) as Arc<dyn ContentCipher>,
+            Arc::clone(&cipher) as Arc<dyn AeadCipher>,
         );
         if accept_unsealed {
             store = store.accept_unsealed_parts();
@@ -255,7 +261,7 @@ async fn the_seal_limit_is_enforced() {
     assert!(refused.message.contains("rotate"), "{refused:?}");
     assert_eq!(cipher.seal_count(), 3);
 
-    let store = EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher as Arc<dyn ContentCipher>);
+    let store = EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher as Arc<dyn AeadCipher>);
     assert!(
         store.save(&task(1)).await.is_err(),
         "a write past the limit"
@@ -270,12 +276,9 @@ async fn tenant_sqlite_appends_cost_one_seal_each() {
     let path = std::env::temp_dir().join(format!("a2a-tenant-seal-cost-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let store = Arc::new(
-        a2a_protocol_server::store::TenantAwareSqliteTaskStore::new(&format!(
-            "sqlite://{}",
-            path.display()
-        ))
-        .await
-        .expect("tenant sqlite store"),
+        a2a_protocol_server::store::SqliteTaskStore::new(&format!("sqlite://{}", path.display()))
+            .await
+            .expect("tenant sqlite store"),
     );
 
     TenantContext::scope("acme", async {
@@ -313,7 +316,7 @@ async fn tenant_sqlite_delta_edge_cases_multipart_null_literal_and_isolation() {
     let _ = std::fs::remove_file(&path);
     let url = format!("sqlite://{}", path.display());
     let store = Arc::new(
-        a2a_protocol_server::store::TenantAwareSqliteTaskStore::new(&url)
+        a2a_protocol_server::store::SqliteTaskStore::new(&url)
             .await
             .expect("tenant sqlite"),
     );

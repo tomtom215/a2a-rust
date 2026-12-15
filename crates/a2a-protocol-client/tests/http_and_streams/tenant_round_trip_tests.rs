@@ -32,9 +32,9 @@ use a2a_protocol_server::Server;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
 use a2a_protocol_server::executor::AgentExecutor;
-use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
+use a2a_protocol_server::push::InMemoryPushConfigStore;
 use a2a_protocol_server::request_context::RequestContext;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_types::agent_card::{AgentCapabilities, AgentCard, AgentInterface, AgentSkill};
 use a2a_protocol_types::error::{A2aResult, ErrorCode};
@@ -142,8 +142,8 @@ async fn start_server() -> (AgentCard, SocketAddr, SocketAddr) {
     let handler = Arc::new(
         RequestHandlerBuilder::new(CompletingExecutor)
             .with_agent_card(card.clone())
-            .with_task_store(TenantAwareInMemoryTaskStore::new())
-            .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+            .with_task_store(InMemoryTaskStore::new())
+            .with_push_config_store(InMemoryPushConfigStore::new())
             .with_push_sender(NoopPushSender)
             .build()
             .expect("build handler"),

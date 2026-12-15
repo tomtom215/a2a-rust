@@ -1999,14 +1999,12 @@ mod readiness_tests {
     use a2a_protocol_types::task::{Task, TaskId};
     use axum::http::StatusCode;
 
-    use crate::store::TaskStore;
-
     use super::*;
 
     /// A store that cannot be reached — a database that has gone away.
     struct UnreachableStore;
 
-    impl TaskStore for UnreachableStore {
+    impl crate::store::TaskRepository for UnreachableStore {
         fn save<'a>(
             &'a self,
             _task: &'a Task,
@@ -2041,6 +2039,8 @@ mod readiness_tests {
             Box::pin(async { Err(A2aError::internal("connection refused")) })
         }
     }
+
+    impl crate::store::TaskStore for UnreachableStore {}
 
     fn state_with(store: Option<UnreachableStore>) -> A2aState {
         struct Noop;

@@ -146,7 +146,7 @@ async fn list_tasks_with_tenant() {
     // Covers line 32: tenant scoping with non-default tenant.
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .build()
         .unwrap();
     let params = ListTasksParams::new().with_tenant("test-tenant".to_string());
@@ -389,13 +389,14 @@ async fn list_tasks_cursor_before_status_timestamp_after_returns_empty_without_p
 
 #[tokio::test]
 async fn tenant_list_tasks_cursor_before_status_timestamp_after_returns_empty_without_panic() {
-    use crate::store::TaskStore as _;
-    use crate::store::tenant::{TenantAwareInMemoryTaskStore, TenantContext};
+    use crate::store::InMemoryTaskStore;
+    use crate::store::TaskRepository as _;
+    use crate::store::tenant::TenantContext;
 
     let mut recent = make_task_with_history("t-recent-2026", 1);
     recent.status.timestamp = Some("2026-06-01T00:00:00Z".to_owned());
 
-    let tenant_store = std::sync::Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tenant_store = std::sync::Arc::new(InMemoryTaskStore::new());
     let tenant_handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
         .with_task_store_arc(

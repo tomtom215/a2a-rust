@@ -8,12 +8,12 @@
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::task::TaskId;
 
-use super::{TenantAwarePostgresTaskStore, to_a2a_error};
+use super::{PostgresTaskStore, to_a2a_error};
 use crate::store::event_log_sql::{seq_from_i64, seq_to_i64};
 use crate::store::tenant::TenantContext;
 use crate::store::tenant_event_log as evlog;
 
-impl TenantAwarePostgresTaskStore {
+impl PostgresTaskStore {
     /// The lowest position the current partition's log of `task_id` holds.
     pub(super) async fn earliest_seq(&self, task_id: &TaskId) -> A2aResult<Option<u64>> {
         let tenant = TenantContext::partition();

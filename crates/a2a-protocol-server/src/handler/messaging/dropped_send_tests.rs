@@ -149,7 +149,7 @@ impl WritesThenStalls {
 type Fut<'a, T> =
     Pin<Box<dyn Future<Output = a2a_protocol_types::error::A2aResult<T>> + Send + 'a>>;
 
-impl crate::store::TaskStore for WritesThenStalls {
+impl crate::store::TaskRepository for WritesThenStalls {
     fn save<'a>(&'a self, task: &'a a2a_protocol_types::task::Task) -> Fut<'a, ()> {
         Box::pin(async move {
             self.inner.save(task).await?;
@@ -190,6 +190,8 @@ impl crate::store::TaskStore for WritesThenStalls {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for WritesThenStalls {}
 
 /// A send dropped after its new task's row is written and before the save
 /// returns leaves no row.

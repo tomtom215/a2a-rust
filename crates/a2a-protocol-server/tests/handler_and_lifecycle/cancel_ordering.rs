@@ -19,7 +19,7 @@ use std::time::Duration;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::error::ServerError;
 use a2a_protocol_server::handler::SendMessageResult;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository as _, TaskStore};
 use a2a_protocol_server::streaming::{EventQueueReader, EventQueueWriter};
 use a2a_protocol_server::{AgentExecutor, EventEmitter, RequestContext};
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -93,7 +93,7 @@ impl RaceStore {
     }
 }
 
-impl TaskStore for RaceStore {
+impl a2a_protocol_server::store::TaskRepository for RaceStore {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -134,6 +134,8 @@ impl TaskStore for RaceStore {
         self.inner.delete(id)
     }
 }
+
+impl TaskStore for RaceStore {}
 
 fn event_state(ev: &StreamResponse) -> Option<TaskState> {
     match ev {
@@ -352,7 +354,7 @@ impl FaultCancelStore {
     }
 }
 
-impl TaskStore for FaultCancelStore {
+impl a2a_protocol_server::store::TaskRepository for FaultCancelStore {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -406,31 +408,11 @@ impl TaskStore for FaultCancelStore {
     fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
         self.inner.delete(id)
     }
+}
 
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
-    }
-
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> Fut<'a, ()> {
-        self.inner.append_event(task_id, seq, event)
-    }
-
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> Fut<'a, Vec<a2a_protocol_server::store::RecordedEvent>> {
-        self.inner.read_events(task_id, after_seq, limit)
-    }
-
-    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(task_id)
+impl TaskStore for FaultCancelStore {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        self.inner.event_log()
     }
 }
 
@@ -535,8 +517,7 @@ async fn local_cancel_unsettled_vs_not_stored_vs_lost_ack() {
 async fn local_cancel_preserves_cross_tenant_isolation() {
     use std::collections::HashMap;
 
-    let store: Arc<dyn TaskStore> =
-        Arc::new(a2a_protocol_server::store::TenantAwareInMemoryTaskStore::new());
+    let store: Arc<dyn TaskStore> = Arc::new(a2a_protocol_server::store::InMemoryTaskStore::new());
     let saw_token = Arc::new(AtomicBool::new(false));
     let cancel_hook_called = Arc::new(AtomicBool::new(false));
     let release = Arc::new(Notify::new());

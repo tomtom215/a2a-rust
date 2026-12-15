@@ -27,7 +27,7 @@ use crate::builder::RequestHandlerBuilder;
 use crate::error::ServerError;
 use crate::executor::AgentExecutor;
 use crate::request_context::RequestContext;
-use crate::store::{InMemoryHaltStore, TenantAwareInMemoryTaskStore};
+use crate::store::{InMemoryHaltStore, InMemoryTaskStore};
 use crate::streaming::EventQueueWriter;
 use crate::{EventEmitter, RequestHandler, SendMessageResult};
 
@@ -64,7 +64,7 @@ fn replica(store: Option<InMemoryHaltStore>) -> (Arc<RequestHandler>, UnboundedR
     let (tx, rx) = unbounded_channel();
     let mut b = RequestHandlerBuilder::new(Tracked(tx))
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new());
+        .with_task_store(InMemoryTaskStore::new());
     if let Some(store) = store {
         b = b
             .with_halt_store(store)

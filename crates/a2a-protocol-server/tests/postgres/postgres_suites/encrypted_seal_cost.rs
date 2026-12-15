@@ -68,7 +68,7 @@ async fn tenant_postgres_appends_cost_one_seal_each() {
         .expect("create");
     let db = format!("{}/{name}", url.rsplit_once('/').expect("path").0);
     let store = Arc::new(
-        a2a_protocol_server::store::TenantAwarePostgresTaskStore::new(&db)
+        a2a_protocol_server::store::PostgresTaskStore::new(&db)
             .await
             .expect("tenant postgres store"),
     );
@@ -120,7 +120,7 @@ async fn tenant_postgres_delta_edge_cases_multipart_and_isolation() {
         .expect("create");
     let db = format!("{}/{name}", url.rsplit_once('/').expect("path").0);
     let store = Arc::new(
-        a2a_protocol_server::store::TenantAwarePostgresTaskStore::new(&db)
+        a2a_protocol_server::store::PostgresTaskStore::new(&db)
             .await
             .expect("tenant postgres"),
     );

@@ -14,7 +14,7 @@ use std::time::Duration;
 use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::tests::{Idle, remove_sqlite, sqlite_age, sqlite_url, task};
-use crate::store::TaskStore;
+use crate::store::{TaskRepository, TaskStore};
 
 /// A SQLite store holding a task a dead replica left running: `working`, aged
 /// past the reaper's grace, and claimed by an owner that never renews. Returns
@@ -32,7 +32,7 @@ async fn orphaned() -> (
         .save(&task(&orphan, TaskState::Working))
         .await
         .unwrap();
-    sqlite_age(pool, "tasks")(orphan.clone()).await;
+    sqlite_age(pool, "tenant_tasks")(orphan.clone()).await;
     assert!(
         store
             .turn_claims()

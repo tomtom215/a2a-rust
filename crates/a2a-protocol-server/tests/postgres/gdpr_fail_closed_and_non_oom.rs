@@ -34,9 +34,9 @@ fn status_event(task_id: &str) -> StreamResponse {
 
 mod pg18 {
     use super::*;
-    use a2a_protocol_server::push::{PostgresPushOutbox, TenantAwarePostgresPushConfigStore};
+    use a2a_protocol_server::push::{PostgresPushConfigStore, PostgresPushOutbox};
     use a2a_protocol_server::store::{
-        PostgresDelegationJournal, PostgresLeaseStore, TenantAwarePostgresTaskStore,
+        PostgresDelegationJournal, PostgresLeaseStore, PostgresTaskStore, TaskRepository,
     };
 
     struct ScratchDb {
@@ -174,7 +174,7 @@ mod pg18 {
             .await
             .unwrap();
 
-        let seed_tasks = TenantAwarePostgresTaskStore::from_pool(seed_pool.clone())
+        let seed_tasks = PostgresTaskStore::from_pool(seed_pool.clone())
             .await
             .unwrap();
         let seed_outbox = PostgresPushOutbox::from_pool(seed_pool.clone())
@@ -186,7 +186,7 @@ mod pg18 {
         let seed_leases = PostgresLeaseStore::from_pool(seed_pool.clone())
             .await
             .unwrap();
-        let seed_push_configs = TenantAwarePostgresPushConfigStore::from_pool(seed_pool.clone())
+        let seed_push_configs = PostgresPushConfigStore::from_pool(seed_pool.clone())
             .await
             .unwrap();
         let seed_claims = seed_tasks.turn_claims().expect("pg claims");
@@ -402,15 +402,13 @@ mod pg18 {
             .connect(&db.url)
             .await
             .unwrap();
-        let tasks = TenantAwarePostgresTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap();
+        let tasks = PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
         let outbox = PostgresPushOutbox::from_pool(pool.clone()).await.unwrap();
         let delegations = PostgresDelegationJournal::from_pool(pool.clone())
             .await
             .unwrap();
         let leases = PostgresLeaseStore::from_pool(pool.clone()).await.unwrap();
-        let push_configs = TenantAwarePostgresPushConfigStore::from_pool(pool.clone())
+        let push_configs = PostgresPushConfigStore::from_pool(pool.clone())
             .await
             .unwrap();
         let claims = tasks.turn_claims().expect("pg claims");
@@ -653,10 +651,8 @@ mod pg18 {
 
         // Open new stores TWICE to verify clean idempotent migration on legacy PG18 DB!
         for _ in 0..2 {
-            let _tasks = TenantAwarePostgresTaskStore::from_pool(pool.clone())
-                .await
-                .unwrap();
-            let _cfgs = TenantAwarePostgresPushConfigStore::from_pool(pool.clone())
+            let _tasks = PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
+            let _cfgs = PostgresPushConfigStore::from_pool(pool.clone())
                 .await
                 .unwrap();
             let _outbox = PostgresPushOutbox::from_pool(pool.clone()).await.unwrap();
@@ -666,9 +662,7 @@ mod pg18 {
             let _leases = PostgresLeaseStore::from_pool(pool.clone()).await.unwrap();
         }
 
-        let tasks = TenantAwarePostgresTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap();
+        let tasks = PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
         let claims = tasks.turn_claims().expect("pg claims");
 
         let exported = claims.export_caller(alice).await.unwrap();
@@ -735,7 +729,7 @@ mod pg18 {
     #[ignore = "requires live PostgreSQL via A2A_TEST_POSTGRES_URL"]
     async fn pg18_erase_caller_preserves_other_callers_orphaned_steering() {
         let db = ScratchDb::create("steer_iso").await;
-        let store = TenantAwarePostgresTaskStore::new(&db.url).await.unwrap();
+        let store = PostgresTaskStore::new(&db.url).await.unwrap();
         let claims = store.turn_claims().expect("pg claims");
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(2)
@@ -840,9 +834,7 @@ mod pg18 {
         };
         use a2a_protocol_server::push::PostgresPushConfigStore;
         use a2a_protocol_server::store::PostgresTaskStore;
-        use a2a_protocol_server::store::encrypted::{
-            AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher,
-        };
+        use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher};
         use a2a_protocol_server::tool_loop::{
             CHECKPOINT_VERSION, ChatMessage, PostgresStepJournal, StepJournal,
         };
@@ -860,44 +852,29 @@ mod pg18 {
         let p_target_utf8 = caller_partition("ténant-日本語", target);
         let p_target_empty = caller_partition("", target);
 
-        // 1. Non-tenant PG stores fail closed.
+        // 1. Unified PG stores natively isolate tenants/callers and return
+        //    empty results for an absent caller (non-isolating custom stores
+        //    still fail closed via the trait defaults).
         let plain_tasks = PostgresTaskStore::from_pool(pool.clone()).await.unwrap();
         let plain_cfgs = PostgresPushConfigStore::from_pool(pool.clone())
             .await
             .unwrap();
+        assert!(plain_tasks.isolates_tenants() && plain_cfgs.isolates_tenants());
         assert_eq!(
-            plain_tasks
-                .erase_caller_partitions(target)
-                .await
-                .unwrap_err()
-                .code,
-            ErrorCode::UnsupportedOperation
+            plain_tasks.erase_caller_partitions(target).await.unwrap(),
+            a2a_protocol_server::store::CallerErasure::default()
         );
+        assert!(plain_tasks.export_caller(target).await.unwrap().is_empty());
         assert_eq!(
-            plain_tasks.export_caller(target).await.unwrap_err().code,
-            ErrorCode::UnsupportedOperation
+            plain_cfgs.erase_caller_partitions(target).await.unwrap(),
+            a2a_protocol_server::store::CallerErasure::default()
         );
-        assert_eq!(
-            plain_cfgs
-                .erase_caller_partitions(target)
-                .await
-                .unwrap_err()
-                .code,
-            ErrorCode::UnsupportedOperation
-        );
-        assert_eq!(
-            plain_cfgs.export_caller(target).await.unwrap_err().code,
-            ErrorCode::UnsupportedOperation
-        );
+        assert!(plain_cfgs.export_caller(target).await.unwrap().is_empty());
 
         // 2. Multi-page (> 500 rows) across ALL tenant/caller PG stores + ties!
-        let tasks = Arc::new(
-            TenantAwarePostgresTaskStore::from_pool(pool.clone())
-                .await
-                .unwrap(),
-        );
+        let tasks = Arc::new(PostgresTaskStore::from_pool(pool.clone()).await.unwrap());
         let configs = Arc::new(
-            TenantAwarePostgresPushConfigStore::from_pool(pool.clone())
+            PostgresPushConfigStore::from_pool(pool.clone())
                 .await
                 .unwrap(),
         );
@@ -1281,7 +1258,7 @@ mod pg18 {
 
         // 5. Sharded PostgresAuditStore + AuditPrivacy export & logical-base legal hold!
         let audit_store = Arc::new(PostgresAuditStore::from_pool(pool.clone()).await.unwrap());
-        let cipher: Arc<dyn ContentCipher> =
+        let cipher: Arc<dyn AeadCipher> =
             Arc::new(Aes256GcmCipher::new("pg-sh-k1", [0x66; AES_256_KEY_LEN]).unwrap());
         let make_privacy =
             || AuditPrivacy::new(Arc::clone(&cipher), "pg-hmac", [0x99; HMAC_KEY_LEN]).unwrap();

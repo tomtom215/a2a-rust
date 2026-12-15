@@ -10,8 +10,8 @@ use a2a_protocol_types::params::TaskQueryParams;
 
 use crate::error::ServerError;
 use crate::profile::Profile;
-use crate::push::{InMemoryPushConfigStore, TenantAwareInMemoryPushConfigStore};
-use crate::store::{InMemoryTaskStore, TenantAwareInMemoryTaskStore};
+use crate::push::InMemoryPushConfigStore;
+use crate::store::InMemoryTaskStore;
 use crate::tenant_config::{PerTenantConfig, TenantLimits};
 use crate::tenant_resolver::HeaderTenantResolver;
 use crate::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
@@ -169,17 +169,115 @@ fn every_tenant_needs_a_concurrency_limit() {
         .expect("an override with its own limit is finite");
 }
 
+struct UnisolatedTaskStore(InMemoryTaskStore);
+
+impl crate::store::TaskRepository for UnisolatedTaskStore {
+    fn save<'a>(
+        &'a self,
+        task: &'a a2a_protocol_types::task::Task,
+    ) -> crate::store::StoreFuture<'a, ()> {
+        self.0.save(task)
+    }
+    fn get<'a>(
+        &'a self,
+        id: &'a a2a_protocol_types::task::TaskId,
+    ) -> crate::store::StoreFuture<'a, Option<a2a_protocol_types::task::Task>> {
+        self.0.get(id)
+    }
+    fn list<'a>(
+        &'a self,
+        params: &'a a2a_protocol_types::params::ListTasksParams,
+    ) -> crate::store::StoreFuture<'a, a2a_protocol_types::responses::TaskListResponse> {
+        self.0.list(params)
+    }
+    fn insert_if_absent<'a>(
+        &'a self,
+        task: &'a a2a_protocol_types::task::Task,
+    ) -> crate::store::StoreFuture<'a, bool> {
+        self.0.insert_if_absent(task)
+    }
+    fn delete<'a>(
+        &'a self,
+        id: &'a a2a_protocol_types::task::TaskId,
+    ) -> crate::store::StoreFuture<'a, ()> {
+        self.0.delete(id)
+    }
+}
+
+impl crate::store::TaskStore for UnisolatedTaskStore {}
+
+struct UnisolatedPushStore(InMemoryPushConfigStore);
+
+impl crate::push::PushConfigStore for UnisolatedPushStore {
+    fn set<'a>(
+        &'a self,
+        config: a2a_protocol_types::push::TaskPushNotificationConfig,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        a2a_protocol_types::push::TaskPushNotificationConfig,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        self.0.set(config)
+    }
+    fn get<'a>(
+        &'a self,
+        task_id: &'a str,
+        id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        Option<a2a_protocol_types::push::TaskPushNotificationConfig>,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        self.0.get(task_id, id)
+    }
+    fn list<'a>(
+        &'a self,
+        task_id: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = a2a_protocol_types::error::A2aResult<
+                        Vec<a2a_protocol_types::push::TaskPushNotificationConfig>,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        self.0.list(task_id)
+    }
+    fn delete<'a>(
+        &'a self,
+        task_id: &'a str,
+        id: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = a2a_protocol_types::error::A2aResult<()>> + Send + 'a>,
+    > {
+        self.0.delete(task_id, id)
+    }
+}
+
 #[test]
 fn stores_that_share_records_across_tenants_are_refused() {
     // Either store alone is enough to share records across tenants, and it is
     // the profile that refuses, before the isolation check every handler has.
     let profile = "the multi-tenant profile needs a task store and a push-config store";
-    let shared_task = complete().with_task_store(InMemoryTaskStore::new());
-    let shared_push = complete().with_push_config_store(InMemoryPushConfigStore::new());
-    let shared_task_only = complete()
-        .with_task_store(InMemoryTaskStore::new())
-        .with_push_config_store(TenantAwareInMemoryPushConfigStore::new());
-    for b in [shared_task, shared_push, shared_task_only] {
+    let shared_task = complete().with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()));
+    let shared_push =
+        complete().with_push_config_store(UnisolatedPushStore(InMemoryPushConfigStore::new()));
+    let shared_both = complete()
+        .with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()))
+        .with_push_config_store(UnisolatedPushStore(InMemoryPushConfigStore::new()));
+    for b in [shared_task, shared_push, shared_both] {
         let why = refusal(b);
         assert!(why.starts_with(profile), "{why}");
     }
@@ -195,8 +293,8 @@ fn stores_that_share_records_across_tenants_are_refused() {
 #[test]
 fn stores_that_keep_tenants_apart_report_no_hatch() {
     let handler = complete()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
-        .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+        .with_task_store(InMemoryTaskStore::new())
+        .with_push_config_store(InMemoryPushConfigStore::new())
         .build()
         .expect("everything the profile asks for");
     let report = handler.profile_report();
@@ -204,16 +302,18 @@ fn stores_that_keep_tenants_apart_report_no_hatch() {
 }
 
 /// Sharing tasks between callers is allowed when it is chosen and the store
-/// keeps tenants apart; the profile does not override the choice.
+/// keeps tenants apart; an unisolated store is still refused.
 #[test]
 fn sharing_across_callers_is_an_explicit_choice_that_needs_a_tenant_aware_store() {
-    let without_store = complete().share_tasks_across_callers();
-    let why = refusal(without_store);
+    let unisolated = complete()
+        .share_tasks_across_callers()
+        .with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()));
+    let why = refusal(unisolated);
     assert!(why.contains("share tasks across callers"), "{why}");
 
     complete()
         .share_tasks_across_callers()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
+        .with_task_store(InMemoryTaskStore::new())
         .build()
         .expect("chosen, with a store that partitions by tenant");
 }
@@ -225,12 +325,13 @@ fn a_choice_to_share_made_before_the_profile_is_kept() {
         .without_agent_card()
         .share_tasks_across_callers()
         .with_profile(Profile::MultiTenant)
+        .with_task_store(UnisolatedTaskStore(InMemoryTaskStore::new()))
         .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([(
             "t-alice", "alice",
         )]))
         .with_authorized_tenant_resolver(HeaderTenantResolver::default())
         .with_tenant_config(limits());
-    // Kept as a choice to share: the default store would then share records
+    // Kept as a choice to share: an unisolated store would then share records
     // across tenants, which the profile names.
     let why = refusal(b);
     assert!(why.contains("share tasks across callers"), "{why}");

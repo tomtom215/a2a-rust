@@ -21,7 +21,7 @@ async fn concurrent_save_to_same_task_id() {
                 ContextId::new(format!("ctx-{i}")),
                 TaskStatus::new(TaskState::Working),
             );
-            a2a_protocol_server::TaskStore::save(store.as_ref(), &task)
+            a2a_protocol_server::TaskRepository::save(store.as_ref(), &task)
                 .await
                 .unwrap();
         }));
@@ -32,9 +32,10 @@ async fn concurrent_save_to_same_task_id() {
     }
 
     // Should have exactly one task (last write wins)
-    let result = a2a_protocol_server::TaskStore::get(store.as_ref(), &TaskId::new("shared-task"))
-        .await
-        .unwrap();
+    let result =
+        a2a_protocol_server::TaskRepository::get(store.as_ref(), &TaskId::new("shared-task"))
+            .await
+            .unwrap();
     assert!(result.is_some(), "task must exist after concurrent saves");
 }
 
@@ -111,7 +112,7 @@ async fn insert_if_absent_atomicity() {
                 ContextId::new("ctx"),
                 TaskStatus::new(TaskState::Submitted),
             );
-            a2a_protocol_server::TaskStore::insert_if_absent(store.as_ref(), &task)
+            a2a_protocol_server::TaskRepository::insert_if_absent(store.as_ref(), &task)
                 .await
                 .unwrap()
         }));

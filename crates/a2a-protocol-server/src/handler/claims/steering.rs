@@ -51,7 +51,7 @@ pub struct SteeringSync {
     pub metrics: Arc<dyn Metrics>,
     /// Optional AEAD cipher opening sealed steering messages read from the store.
     #[cfg(feature = "encryption")]
-    pub cipher: Option<Arc<dyn crate::store::encrypted::ContentCipher>>,
+    pub cipher: Option<Arc<dyn crate::store::encrypted::AeadCipher>>,
 }
 
 impl RequestHandler {

@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
-use super::{TenantAwareInMemoryTaskStore, TenantContext, TenantStoreConfig};
-use crate::store::TaskStore;
+use super::InMemoryTaskStore;
+use crate::store::tenant::TenantContext;
+use crate::store::{TaskRepository as _, TenantStoreConfig};
 
 fn task(id: &str, state: TaskState) -> Task {
     Task::new(
@@ -23,17 +24,15 @@ fn task(id: &str, state: TaskState) -> Task {
     )
 }
 
-fn capped(max: usize) -> TenantAwareInMemoryTaskStore {
-    TenantAwareInMemoryTaskStore::with_config(
-        TenantStoreConfig::default().with_max_total_tasks(max),
-    )
+fn capped(max: usize) -> InMemoryTaskStore {
+    InMemoryTaskStore::with_tenant_config(TenantStoreConfig::default().with_max_total_tasks(max))
 }
 
-async fn save_as(store: &TenantAwareInMemoryTaskStore, tenant: &str, t: &Task) -> bool {
+async fn save_as(store: &InMemoryTaskStore, tenant: &str, t: &Task) -> bool {
     TenantContext::scope(tenant, async { store.save(t).await.is_ok() }).await
 }
 
-async fn held_by(store: &TenantAwareInMemoryTaskStore, tenant: &str, id: &str) -> bool {
+async fn held_by(store: &InMemoryTaskStore, tenant: &str, id: &str) -> bool {
     TenantContext::scope(tenant, async {
         store.get(&TaskId::new(id)).await.expect("get").is_some()
     })
@@ -125,7 +124,7 @@ async fn a_delete_gives_its_slot_back() {
 
 #[tokio::test]
 async fn without_a_total_nothing_is_counted() {
-    let store = TenantAwareInMemoryTaskStore::new();
+    let store = InMemoryTaskStore::new();
     assert_eq!(store.total_tasks(), None);
     for i in 0..5 {
         assert!(
@@ -170,9 +169,16 @@ async fn concurrent_saves_never_exceed_the_total() {
 /// the default) before it stored anything.
 #[tokio::test]
 async fn a_new_partition_is_not_preallocated_for_its_whole_capacity() {
-    let store = TenantAwareInMemoryTaskStore::new();
+    let store = InMemoryTaskStore::new();
     assert!(save_as(&store, "junk-1", &task("x", TaskState::Working)).await);
-    let partition = Arc::clone(store.stores.read().await.get("junk-1").expect("partition"));
+    let partition = Arc::clone(
+        store
+            .partitions
+            .read()
+            .await
+            .get("junk-1")
+            .expect("partition"),
+    );
     let reserved = partition.reserved_capacity().await;
     assert!(
         reserved < 1_000,

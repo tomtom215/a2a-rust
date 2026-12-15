@@ -4,6 +4,7 @@
 //! `TaskStore::parked_tasks` on every store this crate ships: only parked
 //! tasks, every partition, `(partition, id)` order, paged by its cursor.
 
+use crate::store::TaskRepository as _;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -13,7 +14,7 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::ParkedTask;
 use crate::store::tenant::TenantContext;
-use crate::store::{InMemoryTaskStore, TaskStore, TenantAwareInMemoryTaskStore};
+use crate::store::{InMemoryTaskStore, TaskStore};
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
@@ -82,7 +83,7 @@ async fn in_memory() {
 #[tokio::test]
 async fn tenant_aware_in_memory() {
     contract(
-        &TenantAwareInMemoryTaskStore::new(),
+        &InMemoryTaskStore::new(),
         &["", "acme", "acme\u{1f}alice", "zeta"],
     )
     .await;
@@ -92,7 +93,7 @@ async fn tenant_aware_in_memory() {
 #[tokio::test]
 async fn the_default_cannot_list_them() {
     struct Plain;
-    impl TaskStore for Plain {
+    impl crate::store::TaskRepository for Plain {
         fn save<'a>(&'a self, _: &'a Task) -> Fut<'a, ()> {
             Box::pin(async { Ok(()) })
         }
@@ -112,6 +113,8 @@ async fn the_default_cannot_list_them() {
             Box::pin(async { Ok(()) })
         }
     }
+
+    impl crate::store::TaskStore for Plain {}
     assert_eq!(Plain.parked_tasks(None, 10).await.unwrap(), None);
     assert!(!Plain.lists_parked_tasks(), "and says it cannot");
 }
@@ -137,7 +140,7 @@ mod sqlite {
 
     #[tokio::test]
     async fn tenant_aware_sqlite() {
-        let store = crate::store::TenantAwareSqliteTaskStore::new(&url("tenant"))
+        let store = crate::store::SqliteTaskStore::new(&url("tenant"))
             .await
             .unwrap();
         contract(&store, &["", "acme", "acme\u{1f}alice", "zeta"]).await;
@@ -187,9 +190,7 @@ mod postgres {
     #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
     async fn tenant_aware_postgres() {
         let (url, schema) = scoped().await;
-        let store = crate::store::TenantAwarePostgresTaskStore::new(&url)
-            .await
-            .unwrap();
+        let store = crate::store::PostgresTaskStore::new(&url).await.unwrap();
         contract(&store, &["", "acme", "acme\u{1f}alice", "zeta"]).await;
         drop_schema(&schema).await;
     }

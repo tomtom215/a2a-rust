@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use a2a_protocol_server::dispatch::RestDispatcher;
 use a2a_protocol_server::serve::Server;
-use a2a_protocol_server::store::{SqliteTaskStore, TaskStore};
+use a2a_protocol_server::store::{SqliteTaskStore, TaskRepository};
 use a2a_protocol_server::{RequestHandlerBuilder, agent_executor};
 use a2a_protocol_types::task::TaskId;
 use http_body_util::{BodyExt, Full};

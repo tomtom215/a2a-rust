@@ -15,7 +15,7 @@
 use a2a_protocol_types::task::TaskId;
 
 #[cfg(test)]
-use super::{InMemoryTaskStore, StoreData};
+use super::{PartitionStore, StoreData};
 
 /// How far into the oldest end of the order index a capacity sweep looks for
 /// finished work before it will evict a still-running task.
@@ -32,7 +32,7 @@ use super::{InMemoryTaskStore, StoreData};
 pub(super) const EVICTION_SCAN_WINDOW: usize = 1_024;
 
 #[cfg(test)]
-impl InMemoryTaskStore {
+impl PartitionStore {
     /// Removes the oldest tasks until the store is back at `max`, preferring
     /// terminal ones.
     ///
@@ -202,6 +202,7 @@ impl InMemoryTaskStore {
 
 #[cfg(test)]
 mod tests {
+    use super::PartitionStore as InMemoryTaskStore;
     use super::*;
     use crate::store::task_store::in_memory::eviction::EvictionPasses;
     use crate::store::task_store::in_memory::eviction::fixtures::{config, ids, store_of};

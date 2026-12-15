@@ -8,7 +8,9 @@
 //! isolation, orphan cleanup, and flat O(1) 1,400-post continuation latency.
 
 use super::*;
-use crate::store::{ClaimLost, HistoryLimit, TaskStore, TenantContext, TerminalStateConflict};
+use crate::store::{
+    ClaimLost, HistoryLimit, TaskRepository, TaskStore, TenantContext, TerminalStateConflict,
+};
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
@@ -190,7 +192,7 @@ async fn sqlite_plain_and_tenant_satisfy_normalized_history_contract() {
         .unwrap();
     verify_history_contract(&plain, "plain").await;
 
-    let tenant = crate::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let tenant = crate::store::SqliteTaskStore::new("sqlite::memory:")
         .await
         .unwrap();
     TenantContext::scope("acme", verify_history_contract(&tenant, "tenant")).await;
@@ -214,7 +216,9 @@ async fn sqlite_legacy_embedded_history_reads_and_migrates_lazily() {
     let mut legacy = working_task("legacy-1");
     legacy.history = Some(vec![msg("old1", 10), msg("old2", 10), msg("old3", 10)]);
     let raw_json = serde_json::to_string(&legacy).unwrap();
-    sqlx::query("INSERT INTO tasks (id, context_id, state, data) VALUES (?1, ?2, ?3, ?4)")
+    sqlx::query(
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data) VALUES ('', ?1, ?2, ?3, ?4)",
+    )
         .bind("legacy-1")
         .bind("ctx-1")
         .bind("working")
@@ -237,18 +241,19 @@ async fn sqlite_legacy_embedded_history_reads_and_migrates_lazily() {
     assert_eq!(ids(&after), ["old2", "old3", "new4"]);
 
     let (embedded_len,): (i64,) = sqlx::query_as(
-        "SELECT COALESCE(json_array_length(data, '$.history'), 0) FROM tasks WHERE id = 'legacy-1'",
+        "SELECT COALESCE(json_array_length(data, '$.history'), 0) FROM tenant_tasks WHERE tenant_id = '' AND id = 'legacy-1'",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
     assert_eq!(
         embedded_len, 0,
-        "tasks.data must no longer carry legacy history"
+        "tenant_tasks.data must no longer carry legacy history"
     );
 
-    let (row_count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM a2a_task_messages WHERE task_id = 'legacy-1'")
+    let (row_count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM a2a_tenant_task_messages WHERE tenant_id = '' AND task_id = 'legacy-1'",
+    )
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -258,7 +263,7 @@ async fn sqlite_legacy_embedded_history_reads_and_migrates_lazily() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_tenant_history_is_strictly_isolated_across_tenants() {
-    let store = crate::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let store = crate::store::SqliteTaskStore::new("sqlite::memory:")
         .await
         .unwrap();
     let id = TaskId::new("same-task-id");
@@ -312,8 +317,8 @@ async fn sqlite_orphan_messages_are_reclaimed_when_foreign_keys_off() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO a2a_task_messages (task_id, seq, byte_len, cum_bytes, message_json) \
-         VALUES ('ghost', 1, 2, 2, '{}')",
+        "INSERT INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json) \
+         VALUES ('', 'ghost', 1, 2, 2, '{}')",
     )
     .execute(&pool)
     .await
@@ -324,7 +329,7 @@ async fn sqlite_orphan_messages_are_reclaimed_when_foreign_keys_off() {
         .await
         .unwrap();
     assert_eq!(report.orphan_rows_deleted, 1);
-    let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM a2a_task_messages")
+    let (left,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM a2a_tenant_task_messages")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -365,11 +370,12 @@ async fn sqlite_1400_post_continuation_stays_flat_and_compact() {
     assert_eq!(got_ids.first().map(String::as_str), Some("m0376"));
     assert_eq!(got_ids.last().map(String::as_str), Some("m1399"));
 
-    let (blob_len,): (i64,) =
-        sqlx::query_as("SELECT length(data) FROM tasks WHERE id = 'aged-channel'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (blob_len,): (i64,) = sqlx::query_as(
+        "SELECT length(data) FROM tenant_tasks WHERE tenant_id = '' AND id = 'aged-channel'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert!(
         blob_len < 512,
         "tasks.data must stay compact (O(1)), got {blob_len} bytes"
@@ -397,14 +403,17 @@ async fn verify_pg_legacy_and_aged(pool: &sqlx::PgPool, plain: &crate::store::Po
     let mut legacy = working_task("pg-legacy");
     legacy.history = Some(vec![msg("p1", 10), msg("p2", 10), msg("p3", 10)]);
     let raw = serde_json::to_value(&legacy).unwrap();
-    sqlx::query("INSERT INTO tasks (id, context_id, state, data) VALUES ($1, $2, $3, $4)")
-        .bind("pg-legacy")
-        .bind("ctx-1")
-        .bind("working")
-        .bind(&raw)
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data) \
+         VALUES ('', $1, $2, $3, $4)",
+    )
+    .bind("pg-legacy")
+    .bind("ctx-1")
+    .bind("working")
+    .bind(&raw)
+    .execute(pool)
+    .await
+    .unwrap();
     assert_eq!(
         ids(&plain.get(&TaskId::new("pg-legacy")).await.unwrap().unwrap()),
         ["p1", "p2", "p3"]
@@ -422,7 +431,8 @@ async fn verify_pg_legacy_and_aged(pool: &sqlx::PgPool, plain: &crate::store::Po
         ["p2", "p3", "p4"]
     );
     let (embedded_len,): (i32,) = sqlx::query_as(
-        "SELECT COALESCE(jsonb_array_length(data->'history'), 0) FROM tasks WHERE id = 'pg-legacy'",
+        "SELECT COALESCE(jsonb_array_length(data->'history'), 0) \
+         FROM tenant_tasks WHERE tenant_id = '' AND id = 'pg-legacy'",
     )
     .fetch_one(pool)
     .await
@@ -439,11 +449,12 @@ async fn verify_pg_legacy_and_aged(pool: &sqlx::PgPool, plain: &crate::store::Po
     }
     let read = plain.get(&aged.id).await.unwrap().unwrap();
     assert_eq!(ids(&read).len(), 300);
-    let (blob_len,): (i32,) =
-        sqlx::query_as("SELECT octet_length(data::text) FROM tasks WHERE id = 'pg-aged'")
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (blob_len,): (i32,) = sqlx::query_as(
+        "SELECT octet_length(data::text) FROM tenant_tasks WHERE tenant_id = '' AND id = 'pg-aged'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
     assert!(
         blob_len < 512,
         "PG tasks.data must stay O(1), got {blob_len}B"
@@ -475,7 +486,7 @@ async fn postgres_plain_and_tenant_normalized_history_and_legacy_migration() {
     verify_history_contract(&plain, "pg-plain").await;
     verify_pg_legacy_and_aged(&pool, &plain).await;
 
-    let tenant = crate::store::TenantAwarePostgresTaskStore::from_pool(pool.clone())
+    let tenant = crate::store::PostgresTaskStore::from_pool(pool.clone())
         .await
         .unwrap();
     TenantContext::scope("acme", verify_history_contract(&tenant, "pg-tenant")).await;

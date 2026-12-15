@@ -140,6 +140,8 @@ async fn state_and_endings(tasks: &Arc<dyn TaskStore>, id: &str) -> (TaskState, 
         .status
         .state;
     let endings = tasks
+        .event_log()
+        .expect("event log")
         .read_events(&TaskId::new(id), 0, 100)
         .await
         .unwrap()

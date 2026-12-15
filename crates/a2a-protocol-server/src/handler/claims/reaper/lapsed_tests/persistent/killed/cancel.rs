@@ -192,6 +192,8 @@ fn kill_a_canceller_at(url: &str, id: &str, at: Point) {
 /// The status updates the task's log holds.
 async fn logged(tasks: &Arc<dyn TaskStore>, id: &str) -> Vec<TaskState> {
     tasks
+        .event_log()
+        .expect("event log")
         .read_events(&TaskId::new(id), 0, 100)
         .await
         .unwrap()

@@ -43,7 +43,7 @@ pub use a2a_protocol_server::store::claim::{
     ClaimedAbandoned, Handed, HeldClaim, InMemoryTurnClaims, PendingSteering, TurnClaimStore,
 };
 pub use a2a_protocol_server::store::tenant::TenantContext;
-pub use a2a_protocol_server::store::{InMemoryHaltStore, TaskStore, TenantAwareInMemoryTaskStore};
+pub use a2a_protocol_server::store::{InMemoryHaltStore, InMemoryTaskStore, TaskStore};
 pub use a2a_protocol_server::streaming::{EventQueueReader, EventQueueWriter};
 pub use a2a_protocol_server::{BearerTokenAuthInterceptor, EventEmitter};
 pub use a2a_protocol_types::error::A2aResult;
@@ -365,7 +365,7 @@ impl AgentExecutor for ControllableExecutor {
 // ── 1. SubscribeToTask: live stream hijacking ─────────────────────────────────
 
 pub async fn run_subscribe_hijack_scenario(same_tenant_cross_caller: bool) {
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
     let (exec, victim, _attacker) = ControllableExecutor::new();
     let mut builder = RequestHandlerBuilder::new(exec)
         .without_agent_card()

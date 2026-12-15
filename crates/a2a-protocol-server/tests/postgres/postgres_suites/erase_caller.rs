@@ -9,16 +9,14 @@ mod shared;
 use std::sync::Arc;
 
 #[cfg(feature = "encryption")]
-use a2a_protocol_server::store::TaskStore;
-#[cfg(feature = "encryption")]
 use shared::start;
 use shared::{alice_is_erased_and_bob_is_not, handler};
 
 #[tokio::test]
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn erase_caller_removes_a_callers_data_from_the_postgres_stores() {
-    use a2a_protocol_server::push::TenantAwarePostgresPushConfigStore;
-    use a2a_protocol_server::store::TenantAwarePostgresTaskStore;
+    use a2a_protocol_server::push::PostgresPushConfigStore;
+    use a2a_protocol_server::store::PostgresTaskStore;
 
     let admin_url = std::env::var("A2A_TEST_POSTGRES_URL")
         .expect("A2A_TEST_POSTGRES_URL must point at a live PostgreSQL server");
@@ -35,13 +33,9 @@ async fn erase_caller_removes_a_callers_data_from_the_postgres_stores() {
         .expect("create");
     let url = format!("{base}/{name}");
     {
-        let tasks = Arc::new(
-            TenantAwarePostgresTaskStore::new(&url)
-                .await
-                .expect("tasks"),
-        );
+        let tasks = Arc::new(PostgresTaskStore::new(&url).await.expect("tasks"));
         let push = Arc::new(
-            TenantAwarePostgresPushConfigStore::new(&url)
+            PostgresPushConfigStore::new(&url)
                 .await
                 .expect("push store"),
         );
@@ -146,11 +140,10 @@ async fn seed_pg_caller_controller(
     use a2a_protocol_extensions::delegation_journal::{DelegationJournal, DelegationRecord};
     use a2a_protocol_server::gdpr::CallerDataController;
     use a2a_protocol_server::push::outbox::NewDelivery;
-    use a2a_protocol_server::push::{
-        PostgresPushOutbox, PushOutbox, TenantAwarePostgresPushConfigStore,
-    };
+    use a2a_protocol_server::push::{PostgresPushConfigStore, PostgresPushOutbox, PushOutbox};
     use a2a_protocol_server::store::{
-        LeaseStore, PostgresDelegationJournal, PostgresLeaseStore, TenantAwarePostgresTaskStore,
+        LeaseStore, PostgresDelegationJournal, PostgresLeaseStore, PostgresTaskStore,
+        TaskRepository,
     };
     use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
     use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};
@@ -161,12 +154,8 @@ async fn seed_pg_caller_controller(
         .connect(url)
         .await
         .expect("pg pool");
-    let tasks = Arc::new(TenantAwarePostgresTaskStore::new(url).await.expect("tasks"));
-    let push = Arc::new(
-        TenantAwarePostgresPushConfigStore::new(url)
-            .await
-            .expect("push"),
-    );
+    let tasks = Arc::new(PostgresTaskStore::new(url).await.expect("tasks"));
+    let push = Arc::new(PostgresPushConfigStore::new(url).await.expect("push"));
     let outbox = Arc::new(PostgresPushOutbox::new(url).await.expect("outbox"));
     let delegations = Arc::new(
         PostgresDelegationJournal::from_pool(pool.clone())

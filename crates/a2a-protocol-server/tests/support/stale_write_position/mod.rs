@@ -50,7 +50,7 @@ mod paused;
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository, TaskStore};
 use a2a_protocol_server::streaming::EventQueueReader as _;
 use a2a_protocol_server::{EventEmitter, RequestHandler, RequestHandlerBuilder, SendMessageResult};
 use a2a_protocol_types::events::StreamResponse;

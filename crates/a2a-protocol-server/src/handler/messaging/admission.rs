@@ -275,7 +275,10 @@ impl RequestHandler {
             // send, without their two round trips.
             return Ok((0, None));
         }
-        let end = self.task_store.last_event_seq(task_id).await?;
+        let end = match self.task_store.event_log() {
+            Some(log) => log.last_event_seq(task_id).await?,
+            None => 0,
+        };
         let read = match known {
             Some(read) => Some(read),
             None => self
@@ -367,7 +370,7 @@ mod tests {
     /// gone away, or `SQLITE_BUSY` under contention. Says so with `error`.
     struct UnreadableLogStore(fn() -> A2aError);
 
-    impl TaskStore for UnreadableLogStore {
+    impl crate::store::TaskRepository for UnreadableLogStore {
         fn save<'a>(
             &'a self,
             _t: &'a Task,
@@ -398,8 +401,16 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
             Box::pin(async { Ok(()) })
         }
-        fn supports_event_log(&self) -> bool {
-            true
+    }
+
+    impl crate::store::EventLog for UnreadableLogStore {
+        fn append_event<'a>(
+            &'a self,
+            _id: &'a TaskId,
+            _seq: u64,
+            _event: &'a a2a_protocol_types::events::StreamResponse,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            Box::pin(async { Ok(()) })
         }
         fn last_event_seq<'a>(
             &'a self,
@@ -407,6 +418,34 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
             let error = (self.0)();
             Box::pin(async move { Err(error) })
+        }
+        fn read_events<'a>(
+            &'a self,
+            _id: &'a TaskId,
+            _after: u64,
+            _limit: usize,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<crate::store::RecordedEvent>>> + Send + 'a>>
+        {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn earliest_event_seq<'a>(
+            &'a self,
+            _id: &'a TaskId,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn trim_event_log<'a>(
+            &'a self,
+            _id: &'a TaskId,
+            _below: u64,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+            Box::pin(async { Ok(0) })
+        }
+    }
+
+    impl TaskStore for UnreadableLogStore {
+        fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+            Some(self)
         }
     }
 

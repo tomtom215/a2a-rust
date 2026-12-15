@@ -71,7 +71,7 @@ impl IdempotencyHolder {
     ///   for a request that is not the one the key was claimed for.
     /// * Otherwise [`Replay`](IdempotencyClaim::Replay). That includes a key
     ///   claimed with no fingerprint (by a store or a release that kept none,
-    ///   or through [`claim_idempotency_key`](super::TaskStore::claim_idempotency_key)),
+    ///   or through [`claim_idempotency_key`](crate::store::IdempotencyStore::claim_idempotency_key)),
     ///   or a claim that brings none: there is nothing to compare, and the
     ///   key's earlier contract (message identity) applies.
     #[must_use]

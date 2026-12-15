@@ -15,7 +15,9 @@ pub use a2a_protocol_server::handler::SendMessageResult;
 pub use a2a_protocol_server::store::encrypted::{
     AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore, SEALED_MEDIA_TYPE,
 };
-pub use a2a_protocol_server::store::{ArtifactDelta, InMemoryTaskStore, TaskStore};
+pub use a2a_protocol_server::store::{
+    ArtifactDelta, EventLog, InMemoryTaskStore, TaskRepository, TaskStore,
+};
 pub use a2a_protocol_server::{EventEmitter, agent_executor};
 pub use a2a_protocol_types::artifact::Artifact;
 pub use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
@@ -110,7 +112,12 @@ pub async fn seals_at_rest(inner: Arc<dyn TaskStore>) {
             .with_append(true),
         );
         store.append_event(&id, 1, &event).await.unwrap();
-        let raw = inner.read_events(&id, 0, 10).await.unwrap();
+        let raw = inner
+            .event_log()
+            .expect("event log")
+            .read_events(&id, 0, 10)
+            .await
+            .unwrap();
         assert_eq!(raw.len(), 1);
         assert_sealed(&json(&raw[0].event));
         let read = store.read_events(&id, 0, 10).await.unwrap();

@@ -21,7 +21,7 @@ pub struct ParkedTask {
     pub task_id: String,
 }
 
-/// A page of [`TaskStore::parked_tasks`](super::TaskStore::parked_tasks):
+/// A page of [`TaskRepository::parked_tasks`](crate::store::TaskRepository::parked_tasks):
 /// `None` when the store cannot list them.
 pub type ParkedPage<'a> = std::pin::Pin<
     Box<

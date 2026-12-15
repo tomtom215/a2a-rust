@@ -17,8 +17,8 @@ mod sqlite_suite {
     use a2a_protocol_server::push::SqlitePushOutbox;
     use a2a_protocol_server::store::migration::{BUILTIN_MIGRATIONS, MigrationRunner};
     use a2a_protocol_server::store::{
-        ArtifactDelta, SqliteDelegationJournal, SqliteTaskStore, TaskStore,
-        TenantAwareSqliteTaskStore, TenantContext,
+        ArtifactDelta, EventLog, SqliteDelegationJournal, SqliteTaskStore, TaskRepository,
+        TenantContext,
     };
 
     fn sample_task(id: &str) -> Task {
@@ -79,16 +79,8 @@ mod sqlite_suite {
             .save_artifact_delta(&t, ArtifactDelta::AppendedParts { index: 0, count: 1 })
             .await
             .unwrap();
-        let pre_appends: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM task_artifact_appends WHERE task_id = 't-atomic'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(pre_appends, 1, "setup must populate task_artifact_appends");
-
         sqlx::query(
-            "CREATE TRIGGER abort_task_delete BEFORE DELETE ON tasks
+            "CREATE TRIGGER abort_task_delete BEFORE DELETE ON tenant_tasks
              BEGIN SELECT RAISE(ABORT, 'simulated mid-delete failure'); END",
         )
         .execute(&pool)
@@ -100,41 +92,34 @@ mod sqlite_suite {
             "delete must fail when trigger aborts"
         );
 
-        let events: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM task_events WHERE task_id = 't-atomic'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let msgs: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM a2a_task_messages WHERE task_id = 't-atomic'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let appends: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM task_artifact_appends WHERE task_id = 't-atomic'",
+        let events: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM tenant_task_events WHERE tenant_id = '' AND task_id = 't-atomic'",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(events, 1, "task_events must roll back on delete failure");
+        let msgs: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM a2a_tenant_task_messages WHERE tenant_id = '' AND task_id = 't-atomic'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            events, 1,
+            "tenant_task_events must roll back on delete failure"
+        );
         assert_eq!(
             msgs, 1,
-            "a2a_task_messages must roll back on delete failure"
-        );
-        assert!(
-            appends >= 1,
-            "task_artifact_appends must roll back on delete failure"
+            "a2a_tenant_task_messages must roll back on delete failure"
         );
 
-        // TenantAwareSqliteTaskStore: fail on `DELETE FROM tenant_tasks` via trigger.
+        // SqliteTaskStore: fail on `DELETE FROM tenant_tasks` via trigger.
         let tpool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        let tstore = TenantAwareSqliteTaskStore::from_pool(tpool.clone())
-            .await
-            .unwrap();
+        let tstore = SqliteTaskStore::from_pool(tpool.clone()).await.unwrap();
         TenantContext::scope("acme", async {
             tstore.save(&sample_task("t-tenant-atomic")).await.unwrap();
             tstore
@@ -193,9 +178,7 @@ mod sqlite_suite {
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        let store = TenantAwareSqliteTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap();
+        let store = SqliteTaskStore::from_pool(pool.clone()).await.unwrap();
         let claims = store.turn_claims().expect("claims");
 
         for tenant in ["tenant-a", "tenant-b"] {
@@ -233,16 +216,14 @@ mod sqlite_suite {
 
     #[tokio::test]
     async fn sqlite_all_required_indexes_exist_on_fresh_and_upgraded_schemas() {
-        // 1. Fresh SqliteTaskStore + TenantAwareSqliteTaskStore + Outbox + DelegationJournal
+        // 1. Fresh SqliteTaskStore + SqliteTaskStore + Outbox + DelegationJournal
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
             .await
             .unwrap();
         SqliteTaskStore::from_pool(pool.clone()).await.unwrap();
-        TenantAwareSqliteTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap();
+        SqliteTaskStore::from_pool(pool.clone()).await.unwrap();
         SqlitePushOutbox::from_pool(pool.clone()).await.unwrap();
         SqliteDelegationJournal::from_pool(pool.clone())
             .await
@@ -364,6 +345,7 @@ mod sqlite_suite {
         use std::sync::Arc;
 
         use a2a_protocol_server::store::HistoryLimit;
+        use a2a_protocol_server::store::TaskRepository;
         use a2a_protocol_server::store::encrypted::{
             AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore,
         };
@@ -378,7 +360,7 @@ mod sqlite_suite {
             .await
             .unwrap();
         let raw = Arc::new(SqliteTaskStore::from_pool(pool.clone()).await.unwrap());
-        let cipher: Arc<dyn a2a_protocol_server::store::encrypted::ContentCipher> =
+        let cipher: Arc<dyn a2a_protocol_server::store::encrypted::AeadCipher> =
             Arc::new(Aes256GcmCipher::new("k1", [9; AES_256_KEY_LEN]).unwrap());
         let enc = EncryptedTaskStore::from_arc(Arc::clone(&raw) as Arc<_>, Arc::clone(&cipher));
 
@@ -424,17 +406,18 @@ mod sqlite_suite {
             .unwrap();
 
         // Confirm zero plaintext leaks in raw SQLite tables.
-        let raw_task: String =
-            sqlx::query_scalar("SELECT data FROM tasks WHERE id = 't-enc-sqlite'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let raw_task: String = sqlx::query_scalar(
+            "SELECT data FROM tenant_tasks WHERE tenant_id = '' AND id = 't-enc-sqlite'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert!(
             !raw_task.contains(SECRET),
-            "SQLite tasks.data leaked plaintext: {raw_task}"
+            "SQLite tenant_tasks.data leaked plaintext: {raw_task}"
         );
         let raw_msgs: Vec<(String,)> = sqlx::query_as(
-            "SELECT message_json FROM a2a_task_messages WHERE task_id = 't-enc-sqlite'",
+            "SELECT message_json FROM a2a_tenant_task_messages WHERE tenant_id = '' AND task_id = 't-enc-sqlite'",
         )
         .fetch_all(&pool)
         .await

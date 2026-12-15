@@ -25,7 +25,7 @@ use base64::engine::general_purpose::STANDARD;
 use zeroize::Zeroizing;
 
 #[cfg(feature = "encryption")]
-use crate::store::encrypted::ContentCipher;
+use crate::store::encrypted::AeadCipher;
 
 use super::io;
 use crate::audit::outcomes::DeadLetterOutcome;
@@ -82,7 +82,7 @@ struct SealedDeadLetter<'a> {
 #[cfg(feature = "encryption")]
 pub(crate) async fn encode_encrypted_line(
     record: &AuditRecord,
-    cipher: &dyn ContentCipher,
+    cipher: &dyn AeadCipher,
     dead_letter: Option<(&str, u32)>,
 ) -> A2aResult<Vec<u8>> {
     // Seal dead-letter `reason` and `attempts` inside the AEAD ciphertext too
@@ -164,7 +164,7 @@ pub(crate) fn decode_plain_dead_letter(line: &[u8]) -> Option<DeadLetterOutcome>
 pub(crate) async fn decode_encrypted_line(
     line: &[u8],
     line_idx: usize,
-    cipher: &dyn ContentCipher,
+    cipher: &dyn AeadCipher,
 ) -> Option<AuditRecord> {
     let env: WalEnvelope = serde_json::from_slice(line).ok()?;
     let sealed = env.sealed.as_deref()?;
@@ -181,7 +181,7 @@ pub(crate) async fn decode_encrypted_line(
 #[cfg(feature = "encryption")]
 pub(crate) async fn decode_encrypted_dead_letter(
     line: &[u8],
-    cipher: &dyn ContentCipher,
+    cipher: &dyn AeadCipher,
 ) -> Option<DeadLetterOutcome> {
     let env: WalEnvelope = serde_json::from_slice(line).ok()?;
     let sealed = env.sealed.as_deref()?;
@@ -228,7 +228,7 @@ pub(super) fn recover_plain(
 pub(super) async fn recover_encrypted(
     path: &Path,
     max_bytes: usize,
-    cipher: &dyn ContentCipher,
+    cipher: &dyn AeadCipher,
 ) -> A2aResult<(Vec<AuditRecord>, u64, usize, bool)> {
     let p = path.to_path_buf();
     let Some(bytes) = tokio::task::spawn_blocking(move || io::read_bounded(&p, max_bytes))
@@ -287,7 +287,7 @@ pub(super) async fn recover_plain_dead_letters(
 pub(super) async fn recover_encrypted_dead_letters(
     path: &Path,
     max_bytes: usize,
-    cipher: &dyn ContentCipher,
+    cipher: &dyn AeadCipher,
 ) -> A2aResult<(Vec<DeadLetterOutcome>, u64)> {
     let p = path.to_path_buf();
     let Some(bytes) = tokio::task::spawn_blocking(move || io::read_bounded(&p, max_bytes))

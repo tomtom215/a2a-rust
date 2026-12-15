@@ -79,7 +79,53 @@ async fn a_logged_part_planted_in_the_record_is_refused() {
 /// open in another, even through a store that ignores tenants.
 #[tokio::test]
 async fn a_record_read_in_another_partition_is_refused() {
-    let (store, _) = wrapped(cipher("k1", 1));
+    use crate::store::TaskRepository;
+    use a2a_protocol_types::error::A2aResult;
+    use a2a_protocol_types::params::ListTasksParams;
+    use a2a_protocol_types::responses::TaskListResponse;
+    use a2a_protocol_types::task::Task;
+    use std::future::Future;
+    use std::pin::Pin;
+
+    struct SharedPartition(InMemoryTaskStore);
+    impl TaskRepository for SharedPartition {
+        fn save<'a>(
+            &'a self,
+            t: &'a Task,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            Box::pin(TenantContext::scope("", self.0.save(t)))
+        }
+        fn get<'a>(
+            &'a self,
+            id: &'a TaskId,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
+            Box::pin(TenantContext::scope("", self.0.get(id)))
+        }
+        fn list<'a>(
+            &'a self,
+            p: &'a ListTasksParams,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> {
+            Box::pin(TenantContext::scope("", self.0.list(p)))
+        }
+        fn insert_if_absent<'a>(
+            &'a self,
+            t: &'a Task,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+            Box::pin(TenantContext::scope("", self.0.insert_if_absent(t)))
+        }
+        fn delete<'a>(
+            &'a self,
+            id: &'a TaskId,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            Box::pin(TenantContext::scope("", self.0.delete(id)))
+        }
+    }
+    impl TaskStore for SharedPartition {}
+
+    let store = EncryptedTaskStore::new(
+        SharedPartition(InMemoryTaskStore::new()),
+        cipher("k1", 1).into_arc(),
+    );
     let id = TaskId::new("t1");
     TenantContext::scope("acme", store.save(&task("t1")))
         .await
@@ -124,7 +170,7 @@ async fn the_cipher_counts_its_seals() {
 /// wrapped store reports, `false` included.
 struct Bare(InMemoryTaskStore);
 
-impl TaskStore for Bare {
+impl crate::store::TaskRepository for Bare {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.0.save(task)
     }
@@ -141,6 +187,8 @@ impl TaskStore for Bare {
         self.0.delete(id)
     }
 }
+
+impl crate::store::TaskStore for Bare {}
 
 #[tokio::test]
 async fn a_store_without_capabilities_is_reported_without_them() {

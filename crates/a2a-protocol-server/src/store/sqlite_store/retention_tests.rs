@@ -29,7 +29,7 @@ fn task(id: &str, state: TaskState) -> Task {
 /// Backdates a row so a policy measured in days can be tested in milliseconds.
 async fn age(store: &SqliteTaskStore, id: &str, seconds: i64) {
     sqlx::query(
-        "UPDATE tasks SET updated_at = strftime('%Y-%m-%d %H:%M:%f','now', ?1) WHERE id = ?2",
+        "UPDATE tenant_tasks SET updated_at = strftime('%Y-%m-%d %H:%M:%f','now', ?1) WHERE id = ?2",
     )
     .bind(format!("-{seconds} seconds"))
     .bind(id)
@@ -39,7 +39,7 @@ async fn age(store: &SqliteTaskStore, id: &str, seconds: i64) {
 }
 
 async fn ids(store: &SqliteTaskStore) -> Vec<String> {
-    sqlx::query_scalar::<_, String>("SELECT id FROM tasks ORDER BY id")
+    sqlx::query_scalar::<_, String>("SELECT id FROM tenant_tasks ORDER BY id")
         .fetch_all(&store.pool)
         .await
         .expect("ids")
@@ -115,8 +115,8 @@ async fn orphan_journal_rows_go_with_their_task() {
     let store = make_store().await;
     store.save(&task("j1", TaskState::Completed)).await.unwrap();
     sqlx::query(
-        "INSERT INTO task_artifact_appends (task_id, artifact, seq, part) \
-         VALUES ('j1', 0, 0, '{\"kind\":\"text\",\"text\":\"stranded\"}')",
+        "INSERT INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json) \
+         VALUES ('', 'j1', 1, 2, 2, '{}')",
     )
     .execute(&store.pool)
     .await
@@ -129,7 +129,7 @@ async fn orphan_journal_rows_go_with_their_task() {
         .expect("purge");
 
     assert_eq!(report.tasks_deleted, 1);
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM task_artifact_appends")
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM a2a_tenant_task_messages")
         .fetch_one(&store.pool)
         .await
         .unwrap();
@@ -163,8 +163,8 @@ async fn journal_orphans_are_reclaimed_when_the_cascade_does_not_fire() {
 
     store.save(&task("j1", TaskState::Completed)).await.unwrap();
     sqlx::query(
-        "INSERT INTO task_artifact_appends (task_id, artifact, seq, part) \
-         VALUES ('j1', 0, 0, '{\"kind\":\"text\",\"text\":\"stranded\"}')",
+        "INSERT INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json) \
+         VALUES ('', 'j1', 1, 2, 2, '{}')",
     )
     .execute(&store.pool)
     .await
@@ -181,7 +181,7 @@ async fn journal_orphans_are_reclaimed_when_the_cascade_does_not_fire() {
         report.orphan_rows_deleted, 1,
         "without the cascade the sweep must reclaim the row itself, and say so"
     );
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM task_artifact_appends")
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM a2a_tenant_task_messages")
         .fetch_one(&store.pool)
         .await
         .unwrap();
@@ -214,8 +214,8 @@ async fn the_journal_sweep_runs_even_when_the_purge_deletes_nothing() {
     // A stranded row with no task at all, which only a pool without the
     // foreign-key pragma can hold.
     sqlx::query(
-        "INSERT INTO task_artifact_appends (task_id, artifact, seq, part) \
-         VALUES ('ghost', 0, 0, '{\"kind\":\"text\",\"text\":\"stranded\"}')",
+        "INSERT INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json) \
+         VALUES ('', 'ghost', 1, 2, 2, '{}')",
     )
     .execute(&store.pool)
     .await
@@ -231,7 +231,7 @@ async fn the_journal_sweep_runs_even_when_the_purge_deletes_nothing() {
         report.orphan_rows_deleted, 1,
         "the stranded row is reclaimed whether or not this sweep deleted a task"
     );
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM task_artifact_appends")
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM a2a_tenant_task_messages")
         .fetch_one(&store.pool)
         .await
         .unwrap();
@@ -259,7 +259,7 @@ async fn a_sweep_that_deletes_no_task_still_reclaims_an_orphaned_event_log() {
         .expect("pool");
     let store = SqliteTaskStore::from_pool(pool).await.expect("store");
 
-    sqlx::query("INSERT INTO task_events (task_id, seq, payload) VALUES ('ghost', 1, '{}')")
+    sqlx::query("INSERT INTO tenant_task_events (tenant_id, task_id, seq, payload) VALUES ('', 'ghost', 1, '{}')")
         .execute(&store.pool)
         .await
         .expect("seed orphan");
@@ -271,7 +271,7 @@ async fn a_sweep_that_deletes_no_task_still_reclaims_an_orphaned_event_log() {
 
     assert_eq!(report.tasks_deleted, 0, "nothing was old enough to delete");
     assert_eq!(report.orphan_rows_deleted, 1);
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM task_events")
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM tenant_task_events")
         .fetch_one(&store.pool)
         .await
         .unwrap();
@@ -300,7 +300,7 @@ async fn an_orphan_sweep_clears_more_tasks_than_one_batch_holds() {
     let store = SqliteTaskStore::from_pool(pool).await.expect("store");
 
     for n in 0..5 {
-        sqlx::query("INSERT INTO task_events (task_id, seq, payload) VALUES (?1, 1, '{}')")
+        sqlx::query("INSERT INTO tenant_task_events (tenant_id, task_id, seq, payload) VALUES ('', ?1, 1, '{}')")
             .bind(format!("ghost-{n}"))
             .execute(&store.pool)
             .await
@@ -324,7 +324,7 @@ async fn an_orphan_sweep_clears_more_tasks_than_one_batch_holds() {
         "five rows at two per batch is three batches, and they are charged for"
     );
     assert!(report.complete, "nothing was left to do");
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM task_events")
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM tenant_task_events")
         .fetch_one(&store.pool)
         .await
         .unwrap();
@@ -339,8 +339,8 @@ async fn a_live_task_keeps_its_journal_rows() {
     let store = make_store().await;
     store.save(&task("keep", TaskState::Working)).await.unwrap();
     sqlx::query(
-        "INSERT INTO task_artifact_appends (task_id, artifact, seq, part) \
-         VALUES ('keep', 0, 0, '{\"kind\":\"text\",\"text\":\"live\"}')",
+        "INSERT INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json) \
+         VALUES ('', 'keep', 1, 2, 2, '{}')",
     )
     .execute(&store.pool)
     .await
@@ -358,11 +358,12 @@ async fn a_live_task_keeps_its_journal_rows() {
         .expect("purge");
 
     assert_eq!(report.tasks_deleted, 1, "only the terminal one");
-    let left: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM task_artifact_appends WHERE task_id = 'keep'")
-            .fetch_one(&store.pool)
-            .await
-            .unwrap();
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM a2a_tenant_task_messages WHERE tenant_id = '' AND task_id = 'keep'",
+    )
+    .fetch_one(&store.pool)
+    .await
+    .unwrap();
     assert_eq!(left, 1, "a surviving task must keep its journal");
 }
 

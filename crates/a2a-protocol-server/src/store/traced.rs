@@ -50,8 +50,8 @@ use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use super::{
-    ArtifactDelta, EventHold, HistoryLimit, IdempotencyClaim, IdempotencyHolder, RecordedEvent,
-    StoreDatabase, TaskStore,
+    ArtifactDelta, EventBus, EventHold, EventLog, HistoryLimit, IdempotencyClaim,
+    IdempotencyHolder, IdempotencyStore, RecordedEvent, StoreDatabase, TaskRepository, TaskStore,
 };
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
@@ -230,7 +230,7 @@ fn target(db: &StoreDatabase) -> String {
 #[cfg(feature = "otel")]
 const DURATION_BUCKETS: [f64; 9] = [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0];
 
-impl TaskStore for TracedTaskStore {
+impl TaskRepository for TracedTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
         self.inner.adopt_metrics(metrics);
     }
@@ -291,10 +291,6 @@ impl TaskStore for TracedTaskStore {
         self.inner.isolates_tenants()
     }
 
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-
     fn database(&self) -> Option<StoreDatabase> {
         self.inner.database()
     }
@@ -309,61 +305,6 @@ impl TaskStore for TracedTaskStore {
 
     fn seals_content(&self) -> bool {
         self.inner.seals_content()
-    }
-
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.run(
-            "claim_idempotency_key",
-            self.inner.claim_idempotency_key(key, message_id, task_id),
-        )
-    }
-
-    fn claim_idempotency_key_for<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-        fingerprint: &'a crate::store::RequestFingerprint,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.run(
-            "claim_idempotency_key",
-            self.inner
-                .claim_idempotency_key_for(key, message_id, task_id, fingerprint),
-        )
-    }
-
-    fn binds_request_content(&self) -> bool {
-        self.inner.binds_request_content()
-    }
-
-    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
-        self.run(
-            "release_idempotency_key",
-            self.inner.release_idempotency_key(key),
-        )
-    }
-
-    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
-        self.run(
-            "release_idempotency_key",
-            self.inner.release_idempotency_key_for(key, task_id),
-        )
-    }
-
-    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
-        self.run(
-            "commit_idempotency_key",
-            self.inner.commit_idempotency_key(key, task_id),
-        )
-    }
-
-    fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
-        self.run("idempotency_holder", self.inner.idempotency_holder(key))
     }
 
     fn save_artifact_delta<'a>(&'a self, task: &'a Task, delta: ArtifactDelta) -> Fut<'a, ()> {
@@ -407,58 +348,6 @@ impl TaskStore for TracedTaskStore {
         )
     }
 
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
-    }
-
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> Fut<'a, ()> {
-        self.run("append_event", self.inner.append_event(task_id, seq, event))
-    }
-
-    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.run("last_event_seq", self.inner.last_event_seq(task_id))
-    }
-
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> Fut<'a, Vec<RecordedEvent>> {
-        self.run(
-            "read_events",
-            self.inner.read_events(task_id, after_seq, limit),
-        )
-    }
-
-    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<EventHold> {
-        self.inner.hold_events(task_id, after)
-    }
-
-    fn watch_event_log(&self, task_id: &TaskId) -> Option<crate::store::LogWatch> {
-        self.inner.watch_event_log(task_id)
-    }
-
-    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.run("earliest_event_seq", self.inner.earliest_event_seq(task_id))
-    }
-
-    fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
-        self.run(
-            "event_log_covers",
-            self.inner.event_log_covers(task_id, after_seq),
-        )
-    }
-
-    fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
-        self.run("trim_event_log", self.inner.trim_event_log(task_id, below))
-    }
-
     fn erase_caller_partitions<'a>(
         &'a self,
         caller: &'a str,
@@ -474,6 +363,189 @@ impl TaskStore for TracedTaskStore {
         caller: &'a str,
     ) -> Fut<'a, Vec<crate::store::caller_keys::ExportedTask>> {
         self.run("export_caller", self.inner.export_caller(caller))
+    }
+}
+
+impl IdempotencyStore for TracedTaskStore {
+    fn claim_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+    ) -> Fut<'a, IdempotencyClaim> {
+        let Some(idem) = self.inner.idempotency_store() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store does not implement idempotency keys",
+                ))
+            });
+        };
+        self.run(
+            "claim_idempotency_key",
+            idem.claim_idempotency_key(key, message_id, task_id),
+        )
+    }
+
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        message_id: &'a MessageId,
+        task_id: &'a TaskId,
+        fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Fut<'a, IdempotencyClaim> {
+        let Some(idem) = self.inner.idempotency_store() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store does not implement idempotency keys",
+                ))
+            });
+        };
+        self.run(
+            "claim_idempotency_key",
+            idem.claim_idempotency_key_for(key, message_id, task_id, fingerprint),
+        )
+    }
+
+    fn binds_request_content(&self) -> bool {
+        self.inner
+            .idempotency_store()
+            .is_some_and(IdempotencyStore::binds_request_content)
+    }
+
+    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
+        let Some(idem) = self.inner.idempotency_store() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store does not implement idempotency keys",
+                ))
+            });
+        };
+        self.run("release_idempotency_key", idem.release_idempotency_key(key))
+    }
+
+    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
+        let Some(idem) = self.inner.idempotency_store() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store does not implement idempotency keys",
+                ))
+            });
+        };
+        self.run(
+            "release_idempotency_key",
+            idem.release_idempotency_key_for(key, task_id),
+        )
+    }
+
+    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
+        let Some(idem) = self.inner.idempotency_store() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store does not implement idempotency keys",
+                ))
+            });
+        };
+        self.run(
+            "commit_idempotency_key",
+            idem.commit_idempotency_key(key, task_id),
+        )
+    }
+
+    fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
+        let Some(idem) = self.inner.idempotency_store() else {
+            return Box::pin(async { Ok(None) });
+        };
+        self.run("idempotency_holder", idem.idempotency_holder(key))
+    }
+}
+
+impl EventLog for TracedTaskStore {
+    fn append_event<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        seq: u64,
+        event: &'a StreamResponse,
+    ) -> Fut<'a, ()> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ))
+            });
+        };
+        self.run("append_event", log.append_event(task_id, seq, event))
+    }
+
+    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ))
+            });
+        };
+        self.run("last_event_seq", log.last_event_seq(task_id))
+    }
+
+    fn read_events<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        after_seq: u64,
+        limit: usize,
+    ) -> Fut<'a, Vec<RecordedEvent>> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ))
+            });
+        };
+        self.run("read_events", log.read_events(task_id, after_seq, limit))
+    }
+
+    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<EventHold> {
+        self.inner.event_log()?.hold_events(task_id, after)
+    }
+
+    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async { Ok(None) });
+        };
+        self.run("earliest_event_seq", log.earliest_event_seq(task_id))
+    }
+
+    fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async { Ok(true) });
+        };
+        self.run("event_log_covers", log.event_log_covers(task_id, after_seq))
+    }
+
+    fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store cannot trim its event log",
+                ))
+            });
+        };
+        self.run("trim_event_log", log.trim_event_log(task_id, below))
+    }
+}
+
+impl TaskStore for TracedTaskStore {
+    fn event_log(&self) -> Option<&dyn EventLog> {
+        self.inner.event_log().map(|_| self as &dyn EventLog)
+    }
+
+    fn idempotency_store(&self) -> Option<&dyn IdempotencyStore> {
+        self.inner
+            .idempotency_store()
+            .map(|_| self as &dyn IdempotencyStore)
+    }
+
+    fn event_bus(&self) -> Option<&dyn EventBus> {
+        self.inner.event_bus()
     }
 }
 

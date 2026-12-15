@@ -39,7 +39,7 @@ use a2a_benchmarks::server;
 use a2a_protocol_client::ClientBuilder;
 use a2a_protocol_server::agent_card::HotReloadAgentCardHandler;
 use a2a_protocol_server::call_context::CallContext;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore, TaskStoreConfig};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository, TaskStoreConfig};
 use a2a_protocol_server::tenant_resolver::{
     BearerTokenTenantResolver, HeaderTenantResolver, PathSegmentTenantResolver, TenantResolver,
 };

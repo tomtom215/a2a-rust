@@ -6,7 +6,7 @@
 #[path = "../support/retried_statements.rs"]
 mod shared;
 
-use a2a_protocol_server::store::{InMemoryTaskStore, TenantAwareInMemoryTaskStore, TenantContext};
+use a2a_protocol_server::store::{InMemoryTaskStore, TenantContext};
 use shared::every_write_twice;
 
 /// The stores that need no database: the contract is the trait's, not
@@ -14,24 +14,20 @@ use shared::every_write_twice;
 #[tokio::test]
 async fn the_in_memory_stores_too() {
     every_write_twice(&InMemoryTaskStore::new()).await;
-    TenantContext::scope(
-        "tenant-a",
-        every_write_twice(&TenantAwareInMemoryTaskStore::new()),
-    )
-    .await;
+    TenantContext::scope("tenant-a", every_write_twice(&InMemoryTaskStore::new())).await;
 }
 
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn the_sqlite_stores_too() {
-    use a2a_protocol_server::store::{SqliteTaskStore, TenantAwareSqliteTaskStore};
+    use a2a_protocol_server::store::SqliteTaskStore;
     every_write_twice(
         &SqliteTaskStore::new("sqlite::memory:")
             .await
             .expect("store"),
     )
     .await;
-    let tenant = TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let tenant = SqliteTaskStore::new("sqlite::memory:")
         .await
         .expect("store");
     TenantContext::scope("tenant-a", every_write_twice(&tenant)).await;

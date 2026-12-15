@@ -25,6 +25,7 @@ use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::handler::HandlerLimits;
 use crate::store::InMemoryTaskStore;
+use crate::store::TaskRepository as _;
 
 /// The in-memory store, counting reads and failing the first `failing`.
 struct Store {
@@ -47,7 +48,7 @@ impl Store {
     }
 }
 
-impl TaskStore for Store {
+impl crate::store::TaskRepository for Store {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -89,6 +90,8 @@ impl TaskStore for Store {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for Store {}
 
 fn task(state: TaskState) -> Task {
     let mut status = TaskStatus::new(state);

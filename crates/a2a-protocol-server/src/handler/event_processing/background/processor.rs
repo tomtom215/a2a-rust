@@ -105,6 +105,9 @@ pub(super) struct Processor<'a> {
     /// The highest log position of an event this run was given, handled or
     /// not: an ending it writes itself goes past it (`append_ending_after`).
     seen: u64,
+    /// Optional explicit [`EventBus`](crate::store::EventBus) to publish
+    /// wakeup hints after event-log appends.
+    event_bus: Option<&'a dyn crate::store::EventBus>,
 }
 
 impl<'a> Processor<'a> {
@@ -132,7 +135,18 @@ impl<'a> Processor<'a> {
             down_limits: None,
             shutdown: CancellationToken::new(),
             seen: 0,
+            event_bus: None,
         }
+    }
+
+    /// Attaches an explicit [`EventBus`](crate::store::EventBus) to receive
+    /// wakeup publications after event-log appends.
+    pub(in super::super) const fn with_event_bus(
+        mut self,
+        bus: Option<&'a dyn crate::store::EventBus>,
+    ) -> Self {
+        self.event_bus = bus;
+        self
     }
 
     /// The queue has closed and every event is folded. A task that is

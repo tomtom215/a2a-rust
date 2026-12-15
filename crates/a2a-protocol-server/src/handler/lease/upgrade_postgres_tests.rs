@@ -18,7 +18,7 @@ use a2a_protocol_types::responses::SendMessageResponse;
 
 use crate::auth::BearerTokenAuthInterceptor;
 use crate::builder::RequestHandlerBuilder;
-use crate::store::{PostgresLeaseStore, TaskStore, TenantAwarePostgresTaskStore};
+use crate::store::{PostgresLeaseStore, PostgresTaskStore, TaskStore};
 use crate::{EventEmitter, RequestHandler, SendMessageResult, agent_executor};
 
 struct Parks;
@@ -81,11 +81,8 @@ async fn own_schema() -> (sqlx::PgPool, sqlx::PgPool, String) {
 
 /// A caller-isolating handler over the PostgreSQL task and lease stores.
 async fn handler(pool: &sqlx::PgPool) -> RequestHandler {
-    let tasks: Arc<dyn TaskStore> = Arc::new(
-        TenantAwarePostgresTaskStore::from_pool(pool.clone())
-            .await
-            .unwrap(),
-    );
+    let tasks: Arc<dyn TaskStore> =
+        Arc::new(PostgresTaskStore::from_pool(pool.clone()).await.unwrap());
     RequestHandlerBuilder::new(Parks)
         .without_agent_card()
         .with_task_store_arc(tasks)

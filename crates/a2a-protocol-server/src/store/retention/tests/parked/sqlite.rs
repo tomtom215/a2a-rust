@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::SqlitePoolOptions;
 
 use super::*;
-use crate::store::{SqliteTaskStore, TaskStore, TenantAwareSqliteTaskStore, TenantContext};
+use crate::store::{EventLog, SqliteTaskStore, TaskRepository, TenantContext};
 
 async fn pool() -> SqlitePool {
     // One connection: each connection to `sqlite::memory:` is its own database.
@@ -40,7 +40,7 @@ struct Plain {
 
 struct Tenant {
     pool: SqlitePool,
-    store: TenantAwareSqliteTaskStore,
+    store: SqliteTaskStore,
 }
 
 async fn plain() -> Plain {
@@ -53,7 +53,7 @@ async fn plain() -> Plain {
 
 async fn tenant() -> Tenant {
     let pool = pool().await;
-    let store = TenantAwareSqliteTaskStore::from_pool(pool.clone())
+    let store = SqliteTaskStore::from_pool(pool.clone())
         .await
         .expect("store");
     Tenant { pool, store }
@@ -107,10 +107,10 @@ impl Harness for Plain {
         self.store.save(&task(id, state)).await.expect("save");
     }
     async fn age(&self, id: &str, seconds: i64) {
-        age(&self.pool, "tasks", id, seconds).await;
+        age(&self.pool, "tenant_tasks", id, seconds).await;
     }
     async fn ids(&self) -> Vec<String> {
-        ids(&self.pool, "tasks").await
+        ids(&self.pool, "tenant_tasks").await
     }
     async fn purge(&self, policy: &RetentionPolicy) -> PurgeReport {
         self.store.purge_expired(policy).await.expect("purge")
@@ -128,7 +128,7 @@ impl Harness for Plain {
     async fn events(&self, id: &str) -> i64 {
         count(
             &self.pool,
-            "SELECT count(*) FROM task_events WHERE task_id = ?1",
+            "SELECT count(*) FROM tenant_task_events WHERE task_id = ?1",
             id,
         )
         .await
@@ -235,13 +235,13 @@ async fn a_claim_is_scoped_to_its_tenant() {
 #[tokio::test]
 async fn the_bound_is_exact_under_a_clock_the_test_sets() {
     let p = plain().await;
-    let sql = crate::store::retention::sqlite::parked_sql("tasks", "''");
+    let sql = crate::store::retention::sqlite::parked_sql("tenant_tasks", "tenant_id");
     for (now, deleted) in [
         ("2026-01-01 01:00:00.000", false),
         ("2026-01-01 01:00:00.001", true),
         ("2025-12-31 23:59:59.999", false),
     ] {
-        sqlx::query("DELETE FROM tasks")
+        sqlx::query("DELETE FROM tenant_tasks")
             .execute(&p.pool)
             .await
             .unwrap();
@@ -249,7 +249,7 @@ async fn the_bound_is_exact_under_a_clock_the_test_sets() {
             .save(&task("t", TaskState::InputRequired))
             .await
             .unwrap();
-        sqlx::query("UPDATE tasks SET updated_at = '2026-01-01 00:00:00.000'")
+        sqlx::query("UPDATE tenant_tasks SET updated_at = '2026-01-01 00:00:00.000'")
             .execute(&p.pool)
             .await
             .unwrap();

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use a2a_protocol_client::{A2aClient, ClientBuilder};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::tenant_resolver::HeaderTenantResolver;
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::SendMessageResponse;
@@ -44,7 +44,7 @@ pub(super) async fn isolation() -> Check {
 
     let handler = match RequestHandlerBuilder::new(LogSearchExecutor)
         .with_agent_card(plain_card(&url, "Tenant Agent"))
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
+        .with_task_store(InMemoryTaskStore::new())
         // Without this the client's `params.tenant` is trusted verbatim, which
         // is correct only for a single-tenant deployment behind an
         // authenticating gateway.

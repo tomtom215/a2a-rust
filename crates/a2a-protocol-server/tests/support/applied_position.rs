@@ -14,8 +14,7 @@ use std::sync::Arc;
 
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::store::{
-    AppliedPosition, ArtifactDelta, InMemoryTaskStore, TaskStore, TenantAwareInMemoryTaskStore,
-    TenantContext,
+    AppliedPosition, ArtifactDelta, InMemoryTaskStore, TaskRepository, TaskStore, TenantContext,
 };
 use a2a_protocol_server::{EventEmitter, agent_executor};
 use a2a_protocol_types::artifact::Artifact;

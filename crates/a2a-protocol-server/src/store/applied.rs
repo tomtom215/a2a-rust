@@ -22,7 +22,7 @@
 //! So a store that keeps a log records, atomically with each write made
 //! inside [`AppliedPosition::scope`], the position that write folds, and
 //! returns it with the task from
-//! [`TaskStore::get_with_position`](super::TaskStore::get_with_position).
+//! [`TaskRepository::get_with_position`](super::TaskRepository::get_with_position).
 //! A write outside a scope keeps the position already stored: a new task's
 //! first save and the handler's own status writes change no logged event's
 //! effect. A write inside one stores its position even when that is lower

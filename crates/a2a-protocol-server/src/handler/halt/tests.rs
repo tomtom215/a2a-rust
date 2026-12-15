@@ -13,7 +13,7 @@ use a2a_protocol_types::task::TaskState;
 
 use crate::builder::RequestHandlerBuilder;
 use crate::error::ServerError;
-use crate::store::TenantAwareInMemoryTaskStore;
+use crate::store::InMemoryTaskStore;
 use crate::{EventEmitter, RequestHandler, SendMessageResult, agent_executor};
 
 use super::HaltScope;
@@ -32,7 +32,7 @@ fn handler() -> Arc<RequestHandler> {
     Arc::new(
         RequestHandlerBuilder::new(Sleeper)
             .without_agent_card()
-            .with_task_store(TenantAwareInMemoryTaskStore::new())
+            .with_task_store(InMemoryTaskStore::new())
             .build()
             .expect("handler"),
     )
@@ -208,7 +208,7 @@ async fn a_halt_and_a_resume_are_recorded_with_the_operator() {
     let log = Arc::new(AuditLog::new(Arc::new(InMemoryAuditStore::new())));
     let h = RequestHandlerBuilder::new(Sleeper)
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
+        .with_task_store(InMemoryTaskStore::new())
         .with_audit(Arc::clone(&log))
         .build()
         .expect("handler");
@@ -257,7 +257,7 @@ async fn a_root_halt_is_recorded_with_its_root() {
     let log = Arc::new(AuditLog::new(Arc::new(InMemoryAuditStore::new())));
     let h = RequestHandlerBuilder::new(Sleeper)
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
+        .with_task_store(InMemoryTaskStore::new())
         .with_audit(Arc::clone(&log))
         .build()
         .expect("handler");

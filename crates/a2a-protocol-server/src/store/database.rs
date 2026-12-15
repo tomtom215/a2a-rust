@@ -10,7 +10,7 @@
 /// `db.client.operation.duration` measurements say they ran against
 /// (`docs/db/database-spans.md`, `open-telemetry/semantic-conventions@55c98cf`).
 ///
-/// Returned by [`TaskStore::database`](super::TaskStore::database). Every
+/// Returned by [`TaskRepository::database`](super::TaskRepository::database). Every
 /// field is read once, when the handler is built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -102,7 +102,7 @@ impl DeclaresDatabase {
     test,
     any(feature = "tracing", feature = "audit", feature = "encryption")
 ))]
-impl super::TaskStore for DeclaresDatabase {
+impl super::TaskRepository for DeclaresDatabase {
     fn save<'a>(
         &'a self,
         task: &'a a2a_protocol_types::task::Task,
@@ -166,6 +166,12 @@ impl super::TaskStore for DeclaresDatabase {
     }
 }
 
+#[cfg(all(
+    test,
+    any(feature = "tracing", feature = "audit", feature = "encryption")
+))]
+impl super::TaskStore for DeclaresDatabase {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,7 +185,7 @@ mod tests {
         use a2a_protocol_types::params::ListTasksParams;
         use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
-        use crate::store::TaskStore as _;
+        use crate::store::TaskRepository as _;
 
         let store = DeclaresDatabase(crate::store::InMemoryTaskStore::new());
         let task = Task::new("t-1", "c-1", TaskStatus::new(TaskState::Working));
@@ -219,25 +225,17 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn the_sqlite_stores_name_sqlite() {
-        use crate::store::TaskStore as _;
-        let plain = crate::store::SqliteTaskStore::new("sqlite::memory:")
+        use crate::store::TaskRepository as _;
+        let store = crate::store::SqliteTaskStore::new("sqlite::memory:")
             .await
             .unwrap();
-        assert_eq!(plain.database(), Some(StoreDatabase::new("sqlite")));
-        let tenants = crate::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
-            .await
-            .unwrap();
-        assert_eq!(tenants.database(), Some(StoreDatabase::new("sqlite")));
+        assert_eq!(store.database(), Some(StoreDatabase::new("sqlite")));
     }
 
     #[test]
     fn the_in_memory_stores_name_no_database() {
-        use crate::store::TaskStore as _;
+        use crate::store::TaskRepository as _;
         assert_eq!(crate::store::InMemoryTaskStore::new().database(), None);
-        assert_eq!(
-            crate::store::TenantAwareInMemoryTaskStore::new().database(),
-            None
-        );
     }
 
     #[cfg(feature = "postgres")]

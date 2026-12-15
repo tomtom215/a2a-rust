@@ -36,7 +36,7 @@ impl RequestHandler {
 
     /// Number of tasks currently held by the task store.
     ///
-    /// Delegates to [`count`](crate::store::TaskStore::count) on the configured store.
+    /// Delegates to [`count`](crate::store::TaskRepository::count) on the configured store.
     ///
     /// # Errors
     ///
@@ -65,7 +65,7 @@ impl RequestHandler {
     /// turns that downstream's outage into a restart loop across every replica,
     /// which is how a degraded service becomes an unavailable one.
     ///
-    /// Implemented as [`health`](crate::store::TaskStore::health), which the
+    /// Implemented as [`health`](crate::store::TaskRepository::health), which the
     /// SQL stores answer with one statement whose cost does not grow with the
     /// tasks they hold (the PostgreSQL stores also fail on a standby, which takes no
     /// writes). It performs no write, so a store at its capacity
@@ -80,7 +80,7 @@ impl RequestHandler {
     /// [`metric_label`](a2a_protocol_types::error::A2aError::metric_label)
     /// rather than the message, which may name a host or a connection string.
     ///
-    /// A store whose [`health_verified`](crate::store::TaskStore::health_verified)
+    /// A store whose [`health_verified`](crate::store::TaskRepository::health_verified)
     /// is `false` is still probed, as before, and the log says once that the
     /// answer may not reach its backend.
     ///

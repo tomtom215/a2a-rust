@@ -20,7 +20,7 @@
 //!   partitioned replica can never mutate or settle a child claimed by a newer
 //!   epoch.
 //! - Optional `params_blob` and `budget_blob` snapshots (optionally sealed
-//!   with a [`JournalCipher`]) let a recovery driver resend pre-`task_id`
+//!   with an [`AeadCipher`]) let a recovery driver resend pre-`task_id`
 //!   delegations under the recorded idempotency key and preserve remaining
 //!   child budget across restarts.
 //!
@@ -66,27 +66,7 @@ pub fn record_belongs_to_caller(record: &DelegationRecord, caller: &str) -> bool
 /// A boxed future, as the stores use.
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-/// Authenticated encryption cipher for sealing optional `params_blob` and
-/// `budget_blob` snapshots stored in a [`DelegationJournal`].
-///
-/// `context` is the canonical associated data produced by
-/// [`journal_blob_aad`], binding ciphertext to `(record_id, owner, tenant,
-/// field)` so blobs cannot be transplanted across records or tenants.
-pub trait JournalCipher: Send + Sync + 'static {
-    /// Encrypts `plaintext`, authenticating `context` as associated data.
-    ///
-    /// # Errors
-    ///
-    /// Fails the write when sealing fails (e.g. seal budget exhausted).
-    fn seal<'a>(&'a self, plaintext: Vec<u8>, context: &'a [u8]) -> Fut<'a, Vec<u8>>;
-
-    /// Decrypts `sealed`, authenticating `context` as associated data.
-    ///
-    /// # Errors
-    ///
-    /// Fails when ciphertext is tampered, context mismatches, or key is unknown.
-    fn open<'a>(&'a self, sealed: Vec<u8>, context: &'a [u8]) -> Fut<'a, Vec<u8>>;
-}
+pub use a2a_protocol_types::cipher::AeadCipher;
 
 /// Where a supervisor keeps its [`DelegationRecord`]s.
 ///

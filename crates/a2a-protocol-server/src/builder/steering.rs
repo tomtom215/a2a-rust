@@ -47,7 +47,7 @@ impl RequestHandlerBuilder {
     #[must_use]
     pub fn with_steering_cipher(
         mut self,
-        cipher: std::sync::Arc<dyn crate::store::encrypted::ContentCipher>,
+        cipher: std::sync::Arc<dyn crate::store::encrypted::AeadCipher>,
     ) -> Self {
         self.steering_cipher = Some(cipher);
         self

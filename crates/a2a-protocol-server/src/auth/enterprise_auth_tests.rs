@@ -32,7 +32,7 @@ use crate::crypto::rand::SystemRandom;
 use crate::crypto::signature::{self, KeyPair};
 use crate::error::ServerError;
 use crate::interceptor::ServerInterceptor;
-use crate::store::TenantAwareInMemoryTaskStore;
+use crate::store::InMemoryTaskStore;
 use crate::tenant_resolver::{BearerTokenTenantResolver, ClaimsTenantResolver, TenantResolver};
 
 struct EchoExecutor;
@@ -289,8 +289,8 @@ async fn authn_runs_before_tenant_resolver_and_claims_resolver_survives_token_ro
 
     let handler = RequestHandlerBuilder::new(EchoExecutor)
         .with_agent_card(card)
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
-        .with_push_config_store(crate::TenantAwareInMemoryPushConfigStore::new())
+        .with_task_store(InMemoryTaskStore::new())
+        .with_push_config_store(crate::InMemoryPushConfigStore::new())
         .with_interceptor(auth)
         .with_tenant_resolver(resolver)
         .require_resolved_tenant()

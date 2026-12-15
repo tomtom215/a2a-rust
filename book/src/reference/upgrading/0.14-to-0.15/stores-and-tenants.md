@@ -47,7 +47,7 @@ RequestHandlerBuilder::new(agent).with_agent_card(card).build()?;
 
 ```rust
 # use a2a_protocol_sdk::prelude::*;
-# use a2a_protocol_server::TenantAwareInMemoryTaskStore;
+# use a2a_protocol_server::InMemoryTaskStore;
 # struct MyAgent;
 # agent_executor!(MyAgent, |_ctx, _q| async { Ok(()) });
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -57,7 +57,7 @@ RequestHandlerBuilder::new(agent).with_agent_card(card).build()?;
 // Each tenant gets records of its own.
 let isolated = RequestHandlerBuilder::new(MyAgent)
     .with_agent_card(card.clone())
-    .with_task_store(TenantAwareInMemoryTaskStore::new())
+    .with_task_store(InMemoryTaskStore::new())
     .build()?;
 
 // Or: tenants key limits over records every tenant shares.

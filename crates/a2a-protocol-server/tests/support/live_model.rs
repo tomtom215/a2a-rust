@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher};
+use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher};
 use a2a_protocol_server::tool_loop::OpenAiChatModel;
 use serde_json::json;
 
@@ -30,7 +30,7 @@ pub fn model() -> OpenAiChatModel {
         .with_extra_body(extra)
 }
 
-pub fn cipher(key: u8) -> Arc<dyn ContentCipher> {
+pub fn cipher(key: u8) -> Arc<dyn AeadCipher> {
     Arc::new(Aes256GcmCipher::new(format!("k{key}"), [key; AES_256_KEY_LEN]).unwrap())
 }
 

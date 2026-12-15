@@ -104,6 +104,10 @@ pub struct RequestContext {
 
     /// See [`continuation_requested`](Self::continuation_requested).
     pub(crate) continuation_requested: CancellationToken,
+
+    /// Optional durable-execution turn checkpoint store; see
+    /// [`turn_checkpoints`](Self::turn_checkpoints).
+    pub(crate) turn_checkpoints: Option<std::sync::Arc<dyn crate::store::TurnCheckpointStore>>,
 }
 
 struct RedactedJson<'a>(&'a serde_json::Value);
@@ -151,6 +155,10 @@ impl std::fmt::Debug for RequestContext {
             .field("referenced_tasks", &self.referenced_tasks)
             .field("content_check", &self.content_check)
             .field("inbox", &self.inbox.as_ref().map(|_| "<present>"))
+            .field(
+                "turn_checkpoints",
+                &self.turn_checkpoints.as_ref().map(|_| "<present>"),
+            )
             .finish()
     }
 }
@@ -176,6 +184,7 @@ impl RequestContext {
             content_check: ContentCheck::NotChecked,
             inbox: None,
             continuation_requested: CancellationToken::new(),
+            turn_checkpoints: None,
         }
     }
 
@@ -234,6 +243,32 @@ impl RequestContext {
     #[must_use]
     pub fn with_inbox(mut self, inbox: std::sync::Arc<crate::steering::Inbox>) -> Self {
         self.inbox = Some(inbox);
+        self
+    }
+
+    /// The durable-execution turn checkpoint store, if configured via
+    /// [`RequestHandlerBuilder::with_turn_checkpoint_store`](crate::RequestHandlerBuilder::with_turn_checkpoint_store).
+    ///
+    /// Executors running inside durable-execution engines (Temporal, Restate,
+    /// Cloud Workflows, or custom step journals) can persist and resume
+    /// per-turn opaque checkpoint state through this seam without coupling
+    /// core A2A handlers to any workflow engine.
+    #[must_use]
+    pub fn turn_checkpoints(
+        &self,
+    ) -> Option<&std::sync::Arc<dyn crate::store::TurnCheckpointStore>> {
+        self.turn_checkpoints.as_ref()
+    }
+
+    /// Attaches a [`TurnCheckpointStore`](crate::store::TurnCheckpointStore)
+    /// to this context (as the handler does when configured; useful when
+    /// driving an executor directly in tests).
+    #[must_use]
+    pub fn with_turn_checkpoints(
+        mut self,
+        store: std::sync::Arc<dyn crate::store::TurnCheckpointStore>,
+    ) -> Self {
+        self.turn_checkpoints = Some(store);
         self
     }
 

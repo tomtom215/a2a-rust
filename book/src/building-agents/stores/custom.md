@@ -51,13 +51,14 @@ pub trait TaskStore: Send + Sync + 'static {
 # // The signatures above are the real trait's, and the five without defaults
 # // (`save`, `get`, `list`, `insert_if_absent`, `delete`) are all it requires.
 # struct Probe;
-# impl a2a_protocol_sdk::server::store::TaskStore for Probe {
+# impl a2a_protocol_sdk::server::store::TaskRepository for Probe {
 #     fn save<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { Box::pin(async { Ok(()) }) }
 #     fn get<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> { Box::pin(async { Ok(None) }) }
 #     fn list<'a>(&'a self, _: &'a ListTasksParams) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> { Box::pin(async { Ok(TaskListResponse::new(vec![])) }) }
 #     fn insert_if_absent<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> { Box::pin(async { Ok(true) }) }
 #     fn delete<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { Box::pin(async { Ok(()) }) }
 # }
+# impl a2a_protocol_sdk::server::store::TaskStore for Probe {}
 ```
 
 ### Production-profile and wrapper capabilities
@@ -129,12 +130,12 @@ must keep that true of its own writes.
 # use a2a_protocol_sdk::types::responses::TaskListResponse;
 # use a2a_protocol_sdk::types::task::{Task, TaskId};
 # use a2a_protocol_sdk::types::error::A2aError;
-# use a2a_protocol_sdk::server::store::TaskStore;
+# use a2a_protocol_sdk::server::store::{TaskRepository, TaskStore};
 struct PgJsonTaskStore {
     pool: sqlx::PgPool,
 }
 
-impl TaskStore for PgJsonTaskStore {
+impl TaskRepository for PgJsonTaskStore {
     fn get<'a>(&'a self, id: &'a TaskId)
         -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>>
     {
@@ -158,6 +159,8 @@ impl TaskStore for PgJsonTaskStore {
 #     fn insert_if_absent<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> { unimplemented!() }
 #     fn delete<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { unimplemented!() }
 }
+
+impl TaskStore for PgJsonTaskStore {}
 ```
 
 ## Wiring custom stores
@@ -174,17 +177,18 @@ impl TaskStore for PgJsonTaskStore {
 # use std::pin::Pin;
 # use a2a_protocol_sdk::prelude::*;
 # use a2a_protocol_sdk::types::task::TaskId;
-# use a2a_protocol_sdk::server::store::TaskStore;
+# use a2a_protocol_sdk::server::store::{TaskRepository, TaskStore};
 # struct MyExecutor;
 # agent_executor!(MyExecutor, |_ctx, _queue| async { Ok(()) });
 # struct PgJsonTaskStore { pool: sqlx::PgPool }
-# impl TaskStore for PgJsonTaskStore {
+# impl TaskRepository for PgJsonTaskStore {
 #     fn save<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { unimplemented!() }
 #     fn get<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> { unimplemented!() }
 #     fn list<'a>(&'a self, _: &'a ListTasksParams) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> { unimplemented!() }
 #     fn insert_if_absent<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> { unimplemented!() }
 #     fn delete<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { unimplemented!() }
 # }
+# impl TaskStore for PgJsonTaskStore {}
 # #[tokio::main]
 # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let executor = MyExecutor;

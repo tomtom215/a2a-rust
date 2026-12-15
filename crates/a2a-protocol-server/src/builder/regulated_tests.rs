@@ -94,6 +94,7 @@ mod complete {
     use crate::audit::{AuditLog, AuditPrivacy, HMAC_KEY_LEN, InMemoryAuditStore};
     use crate::push::HttpPushSender;
     use crate::store::InMemoryTaskStore;
+    use crate::store::TaskRepository;
     use crate::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore};
 
     fn cipher() -> Arc<Aes256GcmCipher> {
@@ -229,7 +230,6 @@ mod complete {
     /// store it wraps.
     #[test]
     fn sealing_is_answered_by_the_store_and_forwarded() {
-        use crate::store::TaskStore;
         assert!(EncryptedTaskStore::new(InMemoryTaskStore::new(), cipher()).seals_content());
         assert!(!InMemoryTaskStore::new().seals_content());
         let audited = crate::audit::AuditedTaskStore {

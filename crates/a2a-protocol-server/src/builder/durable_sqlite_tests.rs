@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::push::{InMemoryPushOutbox, SqlitePushOutbox, TenantAwareSqlitePushConfigStore};
-use crate::store::{LeaseStore as _, SqliteHaltStore, SqliteTaskStore, TenantAwareSqliteTaskStore};
+use crate::push::{InMemoryPushOutbox, SqlitePushConfigStore, SqlitePushOutbox};
+use crate::store::{LeaseStore as _, SqliteHaltStore, SqliteTaskStore, TaskRepository};
 
 /// A database file of its own for each call, removed by the guard.
 struct Db(std::path::PathBuf);
@@ -37,7 +37,7 @@ impl Drop for Db {
 async fn on_file(db: &Db) -> RequestHandlerBuilder {
     durable()
         .with_interceptor(authenticated())
-        .with_task_store(TenantAwareSqliteTaskStore::new(&db.url()).await.unwrap())
+        .with_task_store(SqliteTaskStore::new(&db.url()).await.unwrap())
 }
 
 #[tokio::test]
@@ -53,11 +53,9 @@ async fn a_task_store_over_a_file_builds_and_one_in_memory_does_not() {
     );
 
     let why = refusal(
-        durable().with_interceptor(authenticated()).with_task_store(
-            TenantAwareSqliteTaskStore::new("sqlite::memory:")
-                .await
-                .unwrap(),
-        ),
+        durable()
+            .with_interceptor(authenticated())
+            .with_task_store(SqliteTaskStore::new("sqlite::memory:").await.unwrap()),
     );
     assert!(why.contains("the task store"), "{why}");
 }
@@ -180,7 +178,7 @@ async fn push_needs_a_durable_config_store_and_outbox() {
     let with_configs = |b: RequestHandlerBuilder, url: String| async move {
         b.with_agent_card(pushing_card())
             .with_push_sender(crate::push::HttpPushSender::new())
-            .with_push_config_store(TenantAwareSqlitePushConfigStore::new(&url).await.unwrap())
+            .with_push_config_store(SqlitePushConfigStore::new(&url).await.unwrap())
     };
     let why = refusal(with_configs(on_file(&db).await, configs.url()).await);
     assert!(
@@ -264,11 +262,7 @@ async fn push_needs_an_outbox_that_keeps_reservations() {
             .await
             .with_agent_card(pushing_card())
             .with_push_sender(crate::push::HttpPushSender::new())
-            .with_push_config_store(
-                TenantAwareSqlitePushConfigStore::new(&configs.url())
-                    .await
-                    .unwrap(),
-            )
+            .with_push_config_store(SqlitePushConfigStore::new(&configs.url()).await.unwrap())
             .with_push_outbox(Arc::new(Unreserving(
                 SqlitePushOutbox::new(&outbox.url()).await.unwrap(),
             ))),
@@ -321,7 +315,7 @@ async fn the_traced_wrapper_asks_the_store_it_wraps() {
 #[cfg(feature = "encryption")]
 #[tokio::test]
 async fn an_encrypted_store_over_a_file_is_shared() {
-    use crate::store::TaskStore;
+    use crate::store::TaskRepository;
     use crate::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore};
     let f = Db::new();
     let cipher = Arc::new(Aes256GcmCipher::new("k", [1; AES_256_KEY_LEN]).unwrap());
@@ -332,12 +326,12 @@ async fn an_encrypted_store_over_a_file_is_shared() {
 /// What each SQLite store over `url` answers.
 async fn answers(url: &str) -> Vec<(&'static str, bool)> {
     use crate::push::{PushConfigStore, PushOutbox, SqlitePushConfigStore};
-    use crate::store::{HaltStore, TaskStore};
+    use crate::store::{HaltStore, TaskRepository};
     let task = SqliteTaskStore::new(url).await.unwrap();
-    let tenant_task = TenantAwareSqliteTaskStore::new(url).await.unwrap();
+    let tenant_task = SqliteTaskStore::new(url).await.unwrap();
     let halt = SqliteHaltStore::new(url).await.unwrap();
     let configs = SqlitePushConfigStore::new(url).await.unwrap();
-    let tenant_configs = TenantAwareSqlitePushConfigStore::new(url).await.unwrap();
+    let tenant_configs = SqlitePushConfigStore::new(url).await.unwrap();
     let outbox = SqlitePushOutbox::new(url).await.unwrap();
     vec![
         ("task", task.is_process_local()),
@@ -353,7 +347,7 @@ async fn answers(url: &str) -> Vec<(&'static str, bool)> {
 #[tokio::test]
 async fn the_audit_store_and_the_audited_wrapper_answer_too() {
     use crate::audit::{AuditLog, AuditStore, SqliteAuditStore};
-    use crate::store::TaskStore;
+
     let f = Db::new();
     assert!(
         SqliteAuditStore::new("sqlite::memory:")

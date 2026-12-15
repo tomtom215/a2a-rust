@@ -24,7 +24,7 @@ use crate::builder::RequestHandlerBuilder;
 use crate::error::ServerError;
 use crate::executor::AgentExecutor;
 use crate::request_context::RequestContext;
-use crate::store::TenantAwareInMemoryTaskStore;
+use crate::store::InMemoryTaskStore;
 use crate::streaming::EventQueueWriter;
 use crate::{EventEmitter, RequestHandler, SendMessageResult};
 
@@ -50,7 +50,7 @@ fn handler() -> (RequestHandler, UnboundedReceiver<Lineage>) {
     let (tx, rx) = unbounded_channel();
     let h = RequestHandlerBuilder::new(Asker(tx))
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
+        .with_task_store(InMemoryTaskStore::new())
         .build()
         .expect("handler");
     (h, rx)

@@ -40,12 +40,12 @@ async fn postgres_and_tenant_postgres_unclaimed_continuation_cas() {
     unclaimed_continuation_rejects_stale_applied_seq(a, b, None).await;
 
     let ta: Arc<dyn TaskStore> = Arc::new(
-        a2a_protocol_server::store::TenantAwarePostgresTaskStore::new(&db)
+        a2a_protocol_server::store::PostgresTaskStore::new(&db)
             .await
             .expect("tpg a"),
     );
     let tb: Arc<dyn TaskStore> = Arc::new(
-        a2a_protocol_server::store::TenantAwarePostgresTaskStore::new(&db)
+        a2a_protocol_server::store::PostgresTaskStore::new(&db)
             .await
             .expect("tpg b"),
     );
@@ -66,7 +66,7 @@ async fn postgres_and_tenant_postgres_unclaimed_continuation_cas() {
 }
 
 /// On live PostgreSQL 18:
-/// 1. `EncryptedTaskStore<TenantAwarePostgresTaskStore>` enforces CAS.
+/// 1. `EncryptedTaskStore<PostgresTaskStore>` enforces CAS.
 /// 2. Legacy pre-Migration-12 embedded `history` row enforces CAS.
 /// 3. Demoted read-only connections (`25006`) on the pool recover cleanly on
 ///    an unclaimed continuation CAS transaction via `pg_retry`.
@@ -74,10 +74,11 @@ async fn postgres_and_tenant_postgres_unclaimed_continuation_cas() {
 #[tokio::test]
 #[ignore = "needs A2A_TEST_POSTGRES_URL"]
 async fn encrypted_legacy_and_failover_postgres_enforce_cas() {
+    use a2a_protocol_server::store::PostgresTaskStore;
+    use a2a_protocol_server::store::TaskRepository;
     use a2a_protocol_server::store::encrypted::{
-        AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher, EncryptedTaskStore,
+        AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher, EncryptedTaskStore,
     };
-    use a2a_protocol_server::store::{PostgresTaskStore, TenantAwarePostgresTaskStore};
 
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     let admin = sqlx::postgres::PgPool::connect(&url)
@@ -95,16 +96,16 @@ async fn encrypted_legacy_and_failover_postgres_enforce_cas() {
         .expect("create");
     let db = format!("{}/{name}", url.rsplit_once('/').expect("path").0);
 
-    // 1. EncryptedTaskStore<TenantAwarePostgresTaskStore> CAS.
-    let cipher: Arc<dyn ContentCipher> = Aes256GcmCipher::new("cas-pg-k1", [0x55; AES_256_KEY_LEN])
+    // 1. EncryptedTaskStore<PostgresTaskStore> CAS.
+    let cipher: Arc<dyn AeadCipher> = Aes256GcmCipher::new("cas-pg-k1", [0x55; AES_256_KEY_LEN])
         .expect("cipher")
         .into_arc();
     let enc_a: Arc<dyn TaskStore> = Arc::new(EncryptedTaskStore::new(
-        TenantAwarePostgresTaskStore::new(&db).await.expect("ta"),
+        PostgresTaskStore::new(&db).await.expect("ta"),
         Arc::clone(&cipher),
     ));
     let enc_b: Arc<dyn TaskStore> = Arc::new(EncryptedTaskStore::new(
-        TenantAwarePostgresTaskStore::new(&db).await.expect("tb"),
+        PostgresTaskStore::new(&db).await.expect("tb"),
         Arc::clone(&cipher),
     ));
     concurrent_unclaimed_continuations_reject_stale_overwrite(
@@ -128,14 +129,17 @@ async fn encrypted_legacy_and_failover_postgres_enforce_cas() {
     .with_history(vec![Message::user_text("m-pg-legacy-0", "legacy")]);
     let legacy_val = serde_json::to_value(&legacy_task).expect("val");
     let pool = sqlx::postgres::PgPool::connect(&db).await.expect("pool");
-    sqlx::query("INSERT INTO tasks (id, context_id, state, data) VALUES ($1, $2, $3, $4)")
-        .bind(&task_id.0)
-        .bind(&ctx_id.0)
-        .bind(TaskState::InputRequired.to_string())
-        .bind(&legacy_val)
-        .execute(&pool)
-        .await
-        .expect("insert legacy pg row");
+    sqlx::query(
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data) \
+         VALUES ('', $1, $2, $3, $4)",
+    )
+    .bind(&task_id.0)
+    .bind(&ctx_id.0)
+    .bind(TaskState::InputRequired.to_string())
+    .bind(&legacy_val)
+    .execute(&pool)
+    .await
+    .expect("insert legacy pg row");
     pool.close().await;
 
     let paused_b = PausedHistoryAppend::wrap(Arc::new(pg_b) as Arc<dyn TaskStore>);

@@ -8,8 +8,8 @@
 //! table, which is the failure migration 5 records about the artifact journal.
 
 use super::SqliteTaskStore;
-use crate::store::TaskStore;
 use crate::store::task_store::{IdempotencyClaim, IdempotencyHolder};
+use crate::store::{IdempotencyStore, TaskRepository, TaskStore};
 use a2a_protocol_types::message::MessageId;
 use a2a_protocol_types::task::TaskId;
 

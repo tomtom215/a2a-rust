@@ -18,7 +18,7 @@ use a2a_protocol_client::{A2aClient, ClientBuilder};
 use a2a_protocol_extensions::idempotency::{self, IDEMPOTENCY_EXTENSION_URI};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_server::{AgentExecutor, Dispatcher, EventEmitter, RequestContext};
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
@@ -65,7 +65,7 @@ async fn serve() -> (SocketAddr, AgentCard, Arc<AtomicUsize>) {
     let handler = Arc::new(
         RequestHandlerBuilder::new(Worker(Arc::clone(&runs)))
             .with_agent_card(card)
-            .with_task_store(TenantAwareInMemoryTaskStore::new())
+            .with_task_store(InMemoryTaskStore::new())
             .build()
             .expect("handler"),
     );

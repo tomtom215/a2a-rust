@@ -19,33 +19,32 @@ use sqlx::postgres::PgPool;
 use super::backends::postgres::TestDb;
 use super::*;
 
-/// `v0.15.0:crates/a2a-protocol-server/src/store/postgres_store/store_impl.rs`,
-/// `save`, with `sql_write_allowed!` expanded.
-const V015_SAVE: &str = "INSERT INTO tasks (id, context_id, state, data, updated_at, applied_seq)
-                 VALUES ($1, $2, $3, $4, COALESCE(($5)::timestamptz, now()), $6)
-                 ON CONFLICT(id) DO UPDATE SET
+/// Pre-claims replica `save` write on unified `tenant_tasks` (default partition
+/// `""`), without marking `a2a.claims = 'on'`.
+const V015_SAVE: &str = "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, applied_seq)
+                 VALUES ('', $1, $2, $3, $4, COALESCE(($5)::timestamptz, now()), $6)
+                 ON CONFLICT(tenant_id, id) DO UPDATE SET
                      context_id = EXCLUDED.context_id,
                      state = EXCLUDED.state,
                      data = EXCLUDED.data,
                      updated_at = EXCLUDED.updated_at,
-                     applied_seq = COALESCE(EXCLUDED.applied_seq, tasks.applied_seq)
-                 WHERE (tasks.state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', \
-                 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED') OR tasks.state = EXCLUDED.state)";
+                     applied_seq = COALESCE(EXCLUDED.applied_seq, tenant_tasks.applied_seq)
+                 WHERE (tenant_tasks.state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', \
+                 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED') OR tenant_tasks.state = EXCLUDED.state)";
 
-/// The same file, `save_status_delta`, expanded likewise: what a 0.15
-/// replica's `CancelTask` writes for a task it is not running.
-const V015_STATUS: &str = "UPDATE tasks
+/// Pre-claims replica `save_status_delta` write (what a pre-claims replica's
+/// `CancelTask` writes for a task it is not running).
+const V015_STATUS: &str = "UPDATE tenant_tasks
                     SET data = jsonb_set(data, ARRAY['status'], $1),
                         state = $2,
                         updated_at = COALESCE(($3)::timestamptz, now()),
                         applied_seq = COALESCE($5, applied_seq)
-                  WHERE id = $4 AND (state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', \
+                  WHERE tenant_id = '' AND id = $4 AND (state NOT IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', \
                   'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED') OR state = $2)";
 
-/// `v0.15.0:crates/a2a-protocol-server/src/store/postgres_store/event_log.rs`,
-/// `APPEND_SQL`.
-const V015_APPEND: &str = "INSERT INTO task_events (task_id, seq, payload) VALUES ($1, $2, $3) \
-     ON CONFLICT (task_id, seq) DO NOTHING";
+/// Pre-claims replica event-log `APPEND_SQL`.
+const V015_APPEND: &str = "INSERT INTO tenant_task_events (tenant_id, task_id, seq, payload) VALUES ('', $1, $2, $3) \
+     ON CONFLICT (tenant_id, task_id, seq) DO NOTHING";
 
 /// A 0.15 replica's writes, on a pool of its own.
 struct Legacy(PgPool);
@@ -322,12 +321,12 @@ async fn an_earlier_release_takes_over_a_claim_nobody_renews() {
 #[ignore = "needs a live PostgreSQL (see the module docs)"]
 async fn every_write_this_release_makes_is_marked() {
     use a2a_protocol_server::store::{
-        ArtifactDelta, HistoryLimit, TenantAwarePostgresTaskStore, TenantContext,
+        ArtifactDelta, EventLog, HistoryLimit, PostgresTaskStore, TaskRepository, TenantContext,
     };
 
     let db = TestDb::create("upgrade_marked").await;
     let plain = db.store().await;
-    let tenant = TenantAwarePostgresTaskStore::new(&db.url())
+    let tenant = PostgresTaskStore::new(&db.url())
         .await
         .expect("tenant store");
     let admin = PgPool::connect(&db.url()).await.expect("admin pool");
@@ -338,7 +337,7 @@ async fn every_write_this_release_makes_is_marked() {
     .execute(&admin)
     .await
     .expect("function");
-    for table in ["tasks", "task_events", "tenant_tasks", "tenant_task_events"] {
+    for table in ["tenant_tasks", "tenant_task_events"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TRIGGER zz_unmarked BEFORE INSERT OR UPDATE ON {table} FOR EACH ROW \
              WHEN (current_setting('a2a.claims', true) IS DISTINCT FROM 'on') \
@@ -387,6 +386,8 @@ async fn every_write_this_release_makes_is_marked() {
                 .save_artifact_delta(&task, ArtifactDelta::Pushed { index: 0 })
                 .await;
             store
+                .event_log()
+                .expect("event log")
                 .append_event(
                     &task.id,
                     1,

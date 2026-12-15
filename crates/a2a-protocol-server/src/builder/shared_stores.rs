@@ -148,7 +148,7 @@ impl RequestHandlerBuilder {
     /// write and its log append left a log that nothing completed.
     pub(super) fn check_durable_claims(&self) -> ServerResult<()> {
         let fix = "Use a task store that provides persistent turn claims (SqliteTaskStore over \
-                   a file, PostgresTaskStore, or their TenantAware forms)";
+                   a file or PostgresTaskStore)";
         let Some(claims) = self.turn_claim_store() else {
             return Err(ServerError::Config(format!(
                 "the durable-production profile needs turn claims: an ending whose writer \
@@ -322,8 +322,8 @@ impl RequestHandlerBuilder {
                 d,
                 "a webhook registered through one replica is never sent by the replica that runs \
                  the task, and none survives a restart",
-                "Use the push-config store that matches the task store (PostgresPushConfigStore, \
-                 SqlitePushConfigStore, or their TenantAware forms)",
+                "Use the push-config store that matches the task store (PostgresPushConfigStore \
+                 or SqlitePushConfigStore)",
             ));
         }
         Ok(())

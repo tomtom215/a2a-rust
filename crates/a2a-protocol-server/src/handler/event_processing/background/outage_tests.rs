@@ -88,6 +88,8 @@ impl Outage {
 
     pub(super) async fn logged(&self) -> Vec<u64> {
         self.inner
+            .event_log()
+            .expect("event log")
             .read_events(&TaskId::new("t"), 0, 100)
             .await
             .expect("log")
@@ -97,7 +99,7 @@ impl Outage {
     }
 }
 
-impl TaskStore for Outage {
+impl crate::store::TaskRepository for Outage {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.refuse().unwrap_or_else(|| self.inner.save(task))
     }
@@ -114,9 +116,9 @@ impl TaskStore for Outage {
     fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+}
+
+impl crate::store::EventLog for Outage {
     fn append_event<'a>(
         &'a self,
         id: &'a TaskId,
@@ -127,11 +129,18 @@ impl TaskStore for Outage {
             self.refused.fetch_add(1, Ordering::SeqCst);
             return Box::pin(async { Err(A2aError::unavailable("the log is down")) });
         }
-        self.refuse()
-            .unwrap_or_else(|| self.inner.append_event(id, seq, event))
+        self.refuse().unwrap_or_else(|| {
+            self.inner
+                .event_log()
+                .expect("event log")
+                .append_event(id, seq, event)
+        })
     }
     fn last_event_seq<'a>(&'a self, id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(id)
+        self.inner
+            .event_log()
+            .expect("event log")
+            .last_event_seq(id)
     }
     fn read_events<'a>(
         &'a self,
@@ -139,13 +148,34 @@ impl TaskStore for Outage {
         after: u64,
         limit: usize,
     ) -> Fut<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(id, after, limit)
+        self.inner
+            .event_log()
+            .expect("event log")
+            .read_events(id, after, limit)
     }
     fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.inner.earliest_event_seq(id)
+        self.inner
+            .event_log()
+            .expect("event log")
+            .earliest_event_seq(id)
     }
     fn event_log_covers<'a>(&'a self, id: &'a TaskId, after: u64) -> Fut<'a, bool> {
-        self.inner.event_log_covers(id, after)
+        self.inner
+            .event_log()
+            .expect("event log")
+            .event_log_covers(id, after)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> Fut<'a, u64> {
+        self.inner
+            .event_log()
+            .expect("event log")
+            .trim_event_log(id, below)
+    }
+}
+
+impl TaskStore for Outage {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        Some(self)
     }
 }
 

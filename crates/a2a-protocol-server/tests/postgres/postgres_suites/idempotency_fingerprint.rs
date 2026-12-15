@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use a2a_protocol_server::store::tenant::TenantContext;
 use a2a_protocol_server::store::{
-    IdempotencyClaim, PostgresTaskStore, TaskStore, TenantAwarePostgresTaskStore,
+    IdempotencyClaim, IdempotencyStore, PostgresTaskStore, TaskStore,
 };
 use a2a_protocol_types::task::TaskId;
 use shared::{B, KEY, binds, claim, contract};
@@ -69,11 +69,7 @@ async fn postgres_keys_are_bound_to_the_request() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_keys_are_bound_to_the_request() {
     let schema = Schema::new().await;
-    let store: Arc<dyn TaskStore> = Arc::new(
-        TenantAwarePostgresTaskStore::new(&schema.url)
-            .await
-            .unwrap(),
-    );
+    let store: Arc<dyn TaskStore> = Arc::new(PostgresTaskStore::new(&schema.url).await.unwrap());
     TenantContext::scope("acme", contract(Arc::clone(&store))).await;
     TenantContext::scope("other", async {
         assert_eq!(
@@ -91,10 +87,13 @@ async fn postgres_keys_of_an_earlier_release_answer_by_message_identity() {
     let schema = Schema::new().await;
     drop(PostgresTaskStore::new(&schema.url).await.unwrap());
     schema
-        .run("ALTER TABLE idempotency_keys DROP COLUMN fingerprint")
+        .run("ALTER TABLE tenant_idempotency_keys DROP COLUMN fingerprint")
         .await;
     schema
-        .run("INSERT INTO idempotency_keys (key, message_id, task_id) VALUES ($1, 'm1', 't1')")
+        .run(
+            "INSERT INTO tenant_idempotency_keys (tenant_id, key, message_id, task_id) \
+             VALUES ('', $1, 'm1', 't1')",
+        )
         .await;
     let store = PostgresTaskStore::new(&schema.url)
         .await
@@ -113,11 +112,7 @@ async fn postgres_keys_of_an_earlier_release_answer_by_message_identity() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_keys_of_an_earlier_release_answer_by_message_identity() {
     let schema = Schema::new().await;
-    drop(
-        TenantAwarePostgresTaskStore::new(&schema.url)
-            .await
-            .unwrap(),
-    );
+    drop(PostgresTaskStore::new(&schema.url).await.unwrap());
     schema
         .run("ALTER TABLE tenant_idempotency_keys DROP COLUMN fingerprint")
         .await;
@@ -127,7 +122,7 @@ async fn tenant_postgres_keys_of_an_earlier_release_answer_by_message_identity()
              VALUES ('acme', $1, 'm1', 't1')",
         )
         .await;
-    let store = TenantAwarePostgresTaskStore::new(&schema.url)
+    let store = PostgresTaskStore::new(&schema.url)
         .await
         .expect("adds the column");
     TenantContext::scope("acme", async {

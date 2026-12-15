@@ -21,9 +21,8 @@ use super::{ClaimedAbandoned, Fut, Handed, HeldClaim, PendingSteering, TurnClaim
 #[cfg(test)]
 pub(super) use reap::{ABANDONED_TENANT_SQL, TAKE_ABANDONED_TENANT_SCOPED_SQL};
 pub use reap::{
-    ADD_HAND_OFF_PLAIN_SQL, ADD_HAND_OFF_TENANT_SQL, ADD_HEARTBEAT_MANAGED_SQL,
-    CREATE_EXPIRES_INDEX_SQL, CREATE_HAND_OFF_PLAIN_INDEX_SQL, CREATE_HAND_OFF_TENANT_INDEX_SQL,
-    CREATE_HEARTBEATS_TABLE_SQL, MIGRATION_13_SQL,
+    ADD_HAND_OFF_TENANT_SQL, ADD_HEARTBEAT_MANAGED_SQL, CREATE_EXPIRES_INDEX_SQL,
+    CREATE_HAND_OFF_TENANT_INDEX_SQL, CREATE_HEARTBEATS_TABLE_SQL, MIGRATION_13_SQL,
 };
 
 /// The table's DDL as a literal, so the migration can join it to the index.
@@ -386,7 +385,6 @@ impl TurnClaimStore for PostgresTurnClaims {
                 return Ok(Vec::new());
             };
             let sql = match tasks {
-                super::ClaimedTasks::Plain => reap::ENDED_UNRELEASED_PLAIN_SQL,
                 super::ClaimedTasks::Tenant => reap::ENDED_UNRELEASED_TENANT_SQL,
             };
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);
@@ -416,7 +414,6 @@ impl TurnClaimStore for PostgresTurnClaims {
                 return Ok(Vec::new());
             };
             let sql = match tasks {
-                super::ClaimedTasks::Plain => reap::ABANDONED_PLAIN_SQL,
                 super::ClaimedTasks::Tenant => reap::ABANDONED_TENANT_SQL,
             };
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);

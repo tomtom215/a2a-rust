@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
-use super::{InMemoryTaskStore, TaskStore, TaskStoreConfig};
+use super::{EventLog, InMemoryTaskStore, TaskRepository, TaskStoreConfig};
 
 fn task(id: &str) -> Task {
     Task::new(
@@ -85,7 +85,7 @@ async fn a_released_hold_lets_the_next_append_trim_to_the_bound() {
     let hold = store.hold_events(&TaskId::new("t-1"), 2).expect("a hold");
     append(&store, 1..=10).await;
     drop(hold);
-    assert!(store.holds.is_empty());
+    assert!(store.holds().is_empty());
     append(&store, 11..=11).await;
     assert_eq!(held(&store).await, vec![8, 9, 10, 11]);
 }
@@ -202,7 +202,7 @@ async fn the_eviction_sweep_trims_a_released_held_log_to_the_bound() {
     store.run_eviction().await;
     assert_eq!(held(&store).await, vec![7, 8, 9, 10]);
     assert!(
-        store.holds.over_bound().is_empty(),
+        store.holds().over_bound().is_empty(),
         "a log back at its bound is no longer tracked"
     );
     let seen = recorder
@@ -295,7 +295,7 @@ async fn holds_taken_and_dropped_beside_appends_leave_nothing_behind() {
     }
     drop(kept);
     assert!(
-        store.holds.is_empty(),
+        store.holds().is_empty(),
         "a dropped hold leaves nothing behind"
     );
 }

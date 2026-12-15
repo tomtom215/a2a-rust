@@ -28,7 +28,7 @@ use super::HaltScope;
 use crate::builder::RequestHandlerBuilder;
 use crate::executor::AgentExecutor;
 use crate::request_context::RequestContext;
-use crate::store::{InMemoryTaskStore, TaskStore};
+use crate::store::InMemoryTaskStore;
 use crate::streaming::EventQueueWriter;
 use crate::{EventEmitter, SendMessageResult};
 
@@ -44,7 +44,7 @@ struct Gate {
     release: Arc<Notify>,
 }
 
-impl TaskStore for Gate {
+impl crate::store::TaskRepository for Gate {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -82,6 +82,8 @@ impl TaskStore for Gate {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for Gate {}
 
 /// Works until cancelled, then says so.
 struct UntilStopped(UnboundedSender<()>);

@@ -18,7 +18,7 @@ use std::time::Duration;
 use a2a_protocol_client::{ClientBuilder, EventStream};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{EventLog, InMemoryTaskStore, TaskRepository, TaskStore};
 use a2a_protocol_server::{Dispatcher, RequestHandler, agent_executor};
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
@@ -42,7 +42,7 @@ macro_rules! forward {
     };
 }
 
-impl TaskStore for Shared {
+impl TaskRepository for Shared {
     forward!(save(task: &'a Task) -> ());
     forward!(get(id: &'a TaskId) -> Option<Task>);
     forward!(
@@ -52,18 +52,11 @@ impl TaskStore for Shared {
     );
     forward!(insert_if_absent(task: &'a Task) -> bool);
     forward!(delete(id: &'a TaskId) -> ());
-    forward!(last_event_seq(task_id: &'a TaskId) -> u64);
-    forward!(
-        read_events(
-            task_id: &'a TaskId,
-            after_seq: u64,
-            limit: usize,
-        ) -> Vec<a2a_protocol_server::store::RecordedEvent>
-    );
-    forward!(append_event(task_id: &'a TaskId, seq: u64, event: &'a StreamResponse) -> ());
+}
 
-    fn supports_event_log(&self) -> bool {
-        self.0.supports_event_log()
+impl TaskStore for Shared {
+    fn event_log(&self) -> Option<&dyn EventLog> {
+        self.0.event_log()
     }
 }
 

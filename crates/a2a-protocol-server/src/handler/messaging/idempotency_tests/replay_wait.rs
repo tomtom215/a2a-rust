@@ -24,13 +24,13 @@
 //! and a task that is genuinely gone still reports as missing rather than
 //! being silently re-executed.
 
+use crate::store::TaskRepository as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::KEY;
 use super::fixtures::{WithholdingStore, keyed_params, task_of, withholding_handler};
 use crate::error::ServerError;
-use crate::store::TaskStore as _;
 
 #[tokio::test]
 async fn a_replayed_key_waits_for_a_task_the_winner_has_not_written_yet() {

@@ -99,6 +99,16 @@ async fn lanes_over(
             .await
             .expect("config");
     }
+    TenantContext::scope("other", async {
+        store
+            .set(
+                TaskPushNotificationConfig::new("t1", "https://example.com/hook")
+                    .with_id("cfg-t1-other"),
+            )
+            .await
+            .expect("other tenant config");
+    })
+    .await;
     let sender = Arc::new(Gated::default());
     let outcomes = Arc::new(Outcomes::default());
     let lanes = PushLanes::with_outbox(

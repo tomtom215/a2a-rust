@@ -105,6 +105,7 @@ pub fn strict_drain(profiles: &[crate::profile::ProfileKind]) -> bool {
         matches!(
             p,
             crate::profile::ProfileKind::Production
+                | crate::profile::ProfileKind::DelegatedFleet
                 | crate::profile::ProfileKind::DurableProduction
         )
     })

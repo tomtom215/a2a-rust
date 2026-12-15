@@ -14,7 +14,7 @@ use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::{delivered, remove_sqlite, rig};
-use crate::store::TaskStore;
+use crate::store::TaskRepository;
 
 #[tokio::test]
 async fn the_reaper_reserves_its_ending_before_it_writes_it() {

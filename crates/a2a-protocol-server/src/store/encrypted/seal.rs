@@ -46,7 +46,7 @@ use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, Part, PartContent};
 use a2a_protocol_types::task::{Task, TaskId};
 
-use super::cipher::ContentCipher;
+use super::cipher::AeadCipher;
 use crate::executor::HAND_OFF_METADATA_KEY;
 use crate::store::ArtifactDelta;
 
@@ -117,7 +117,7 @@ impl Place<'_> {
 /// Seals and opens parts, metadata, and artifact headers. Re-exported to the
 /// crate for `crate::fuzzing`.
 pub struct Sealer<'a> {
-    pub cipher: &'a dyn ContentCipher,
+    pub cipher: &'a dyn AeadCipher,
     /// The tenant-aware stores' partition key the request runs in.
     pub partition: String,
     /// Read a part or metadata value that is not sealed as it is written,

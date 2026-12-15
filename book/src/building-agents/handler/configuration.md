@@ -237,11 +237,11 @@ For production use, implement the `TaskStore` trait for your database:
 # struct MyExecutor;
 # agent_executor!(MyExecutor, |_ctx, _queue| async { Ok(()) });
 # use a2a_protocol_sdk::types::task::TaskId;
-use a2a_protocol_sdk::server::TaskStore;
+use a2a_protocol_sdk::server::store::{TaskRepository, TaskStore};
 
 struct MyTaskStore { /* ... */ }
 
-impl TaskStore for MyTaskStore {
+impl TaskRepository for MyTaskStore {
     // Implement save, get, list, insert_if_absent, delete...
 #     fn save<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { unimplemented!() }
 #     fn get<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> { unimplemented!() }
@@ -249,6 +249,8 @@ impl TaskStore for MyTaskStore {
 #     fn insert_if_absent<'a>(&'a self, _: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> { unimplemented!() }
 #     fn delete<'a>(&'a self, _: &'a TaskId) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> { unimplemented!() }
 }
+
+impl TaskStore for MyTaskStore {}
 
 # fn f(executor: MyExecutor) -> ServerResult<RequestHandler> {
 RequestHandlerBuilder::new(executor)

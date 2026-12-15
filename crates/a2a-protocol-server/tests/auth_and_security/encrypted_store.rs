@@ -14,13 +14,11 @@ async fn the_in_memory_store_holds_only_sealed_parts() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn the_sqlite_stores_hold_only_sealed_parts() {
-    use a2a_protocol_server::store::{SqliteTaskStore, TenantAwareSqliteTaskStore, TenantContext};
+    use a2a_protocol_server::store::{SqliteTaskStore, TenantContext};
 
     let store = SqliteTaskStore::new("sqlite::memory:").await.unwrap();
     seals_at_rest(Arc::new(store)).await;
-    let tenants = TenantAwareSqliteTaskStore::new("sqlite::memory:")
-        .await
-        .unwrap();
+    let tenants = SqliteTaskStore::new("sqlite::memory:").await.unwrap();
     TenantContext::scope("acme", seals_at_rest(Arc::new(tenants))).await;
 }
 
@@ -47,7 +45,7 @@ async fn the_same_ring_seals_push_configs() {
     config.token = Some(format!("{SECRET}-token"));
     store.set(config).await.unwrap();
 
-    let (raw,): (String,) = sqlx::query_as("SELECT data FROM push_configs")
+    let (raw,): (String,) = sqlx::query_as("SELECT data FROM tenant_push_configs")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -89,7 +87,12 @@ async fn a_handler_over_the_wrapper_stores_no_plaintext_and_serves_it_whole() {
     assert_eq!(task.status.state, TaskState::Completed);
 
     assert_sealed(&json(&inner.get(&task.id).await.unwrap().unwrap()));
-    let logged = inner.read_events(&task.id, 0, 100).await.unwrap();
+    let logged = inner
+        .event_log()
+        .expect("event log")
+        .read_events(&task.id, 0, 100)
+        .await
+        .unwrap();
     assert!(!logged.is_empty(), "the handler logs events");
     for recorded in &logged {
         assert!(!json(&recorded.event).contains(SECRET), "{recorded:?}");

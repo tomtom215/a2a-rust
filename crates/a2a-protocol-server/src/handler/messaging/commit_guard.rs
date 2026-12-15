@@ -178,8 +178,10 @@ impl Drop for CommitGuard {
                     map.remove(&partition_key);
                 }
             }
-            if let Some(key) = key {
-                let _ = store.release_idempotency_key_for(&key, &task_id).await;
+            if let Some(key) = key
+                && let Some(idem) = store.idempotency_store()
+            {
+                let _ = idem.release_idempotency_key_for(&key, &task_id).await;
             }
             // Only now may a concurrent send for this context look for its
             // task.

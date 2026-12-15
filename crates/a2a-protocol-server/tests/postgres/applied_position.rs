@@ -41,14 +41,12 @@ async fn scratch_postgres(prefix: &str) -> (String, impl AsyncFnOnce()) {
 #[tokio::test]
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn the_postgres_stores_keep_the_applied_position() {
-    use a2a_protocol_server::store::{PostgresTaskStore, TenantAwarePostgresTaskStore};
+    use a2a_protocol_server::store::PostgresTaskStore;
 
     let (url, drop_db) = scratch_postgres("applied").await;
     let store = PostgresTaskStore::new(&url).await.expect("store");
     keeps_the_applied_position(&store).await;
-    let tenants = TenantAwarePostgresTaskStore::new(&url)
-        .await
-        .expect("store");
+    let tenants = PostgresTaskStore::new(&url).await.expect("store");
     TenantContext::scope("acme", keeps_the_applied_position(&tenants)).await;
     drop((store, tenants));
     drop_db().await;
@@ -67,7 +65,7 @@ async fn the_postgres_stores_keep_the_applied_position() {
 #[tokio::test]
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn a_postgres_database_from_before_the_column_gains_it() {
-    use a2a_protocol_server::store::{PostgresTaskStore, TenantAwarePostgresTaskStore};
+    use a2a_protocol_server::store::PostgresTaskStore;
 
     let (url, drop_db) = scratch_postgres("applied_old").await;
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -91,7 +89,7 @@ async fn a_postgres_database_from_before_the_column_gains_it() {
         .await
         .expect("opened");
     keeps_the_applied_position(&store).await;
-    let tenants = TenantAwarePostgresTaskStore::from_pool(pool.clone())
+    let tenants = PostgresTaskStore::from_pool(pool.clone())
         .await
         .expect("opened");
     TenantContext::scope("acme", keeps_the_applied_position(&tenants)).await;

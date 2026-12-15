@@ -130,17 +130,15 @@ struct AuthWaivers {
 ///
 /// # Optional (with defaults)
 ///
-/// - `task_store`: defaults to [`InMemoryTaskStore`], or to
-///   [`TenantAwareInMemoryTaskStore`](crate::store::TenantAwareInMemoryTaskStore)
-///   when tasks are isolated by caller.
+/// - `task_store`: defaults to [`InMemoryTaskStore`], which partitions
+///   automatically by tenant and caller.
 /// - Callers: with an interceptor that
 ///   [`authenticates`](crate::interceptor::ServerInterceptor::authenticates),
 ///   each caller it identifies gets a partition of its own (spec §13.1); see
 ///   [`isolate_tasks_by_caller`](Self::isolate_tasks_by_caller) and
 ///   [`share_tasks_across_callers`](Self::share_tasks_across_callers).
-/// - `push_config_store`: defaults to [`InMemoryPushConfigStore`], or to
-///   [`TenantAwareInMemoryPushConfigStore`](crate::push::TenantAwareInMemoryPushConfigStore)
-///   when the task store partitions by tenant.
+/// - `push_config_store`: defaults to [`InMemoryPushConfigStore`], which
+///   partitions automatically by tenant and caller.
 /// - Tenants: a request naming a tenant is refused unless both stores
 ///   partition by tenant; see [`accept_unisolated_tenants`](Self::accept_unisolated_tenants).
 /// - `push_sender`: defaults to `None`.
@@ -161,6 +159,15 @@ struct AuthWaivers {
 pub struct RequestHandlerBuilder {
     executor: Arc<dyn AgentExecutor>,
     task_store: Option<Arc<dyn TaskStore>>,
+    task_repository: Option<Arc<dyn crate::store::TaskRepository>>,
+    event_log: Option<Arc<dyn crate::store::EventLog>>,
+    idempotency_store: Option<Arc<dyn crate::store::IdempotencyStore>>,
+    event_bus: Option<Arc<dyn crate::store::EventBus>>,
+    artifact_blob_store: Option<(
+        Arc<dyn crate::store::ArtifactBlobStore>,
+        crate::store::ArtifactOffloadPolicy,
+    )>,
+    turn_checkpoints: Option<Arc<dyn crate::store::TurnCheckpointStore>>,
     task_store_config: TaskStoreConfig,
     push_config_store: Option<Arc<dyn PushConfigStore>>,
     push_sender: Option<Arc<dyn PushSender>>,
@@ -206,7 +213,7 @@ pub struct RequestHandlerBuilder {
     replica_name: Option<String>,
     steering: Option<crate::steering::SteeringConfig>,
     #[cfg(feature = "encryption")]
-    steering_cipher: Option<Arc<dyn crate::store::encrypted::ContentCipher>>,
+    steering_cipher: Option<Arc<dyn crate::store::encrypted::AeadCipher>>,
     #[cfg(feature = "audit")]
     audit: Option<Arc<crate::audit::AuditLog>>,
     #[cfg(feature = "audit")]
@@ -248,6 +255,12 @@ impl RequestHandlerBuilder {
         Self {
             executor: Arc::new(executor),
             task_store: None,
+            task_repository: None,
+            event_log: None,
+            idempotency_store: None,
+            event_bus: None,
+            artifact_blob_store: None,
+            turn_checkpoints: None,
             task_store_config: TaskStoreConfig::default(),
             push_config_store: None,
             push_sender: None,
@@ -326,16 +339,129 @@ impl RequestHandlerBuilder {
         self
     }
 
+    /// Sets a decomposed [`TaskRepository`](crate::store::TaskRepository)
+    /// backend, composed with any [`with_event_log`](Self::with_event_log),
+    /// [`with_idempotency_store`](Self::with_idempotency_store), and
+    /// [`with_event_bus`](Self::with_event_bus) components into a
+    /// [`CompositeTaskStore`](crate::store::CompositeTaskStore) at build time.
+    #[must_use]
+    pub fn with_task_repository(
+        mut self,
+        repository: impl crate::store::TaskRepository + 'static,
+    ) -> Self {
+        self.task_repository = Some(Arc::new(repository));
+        self
+    }
+
+    /// Sets a decomposed [`TaskRepository`](crate::store::TaskRepository) from
+    /// an existing `Arc`.
+    #[must_use]
+    pub fn with_task_repository_arc(
+        mut self,
+        repository: Arc<dyn crate::store::TaskRepository>,
+    ) -> Self {
+        self.task_repository = Some(repository);
+        self
+    }
+
+    /// Attaches an explicit [`EventLog`](crate::store::EventLog) backend when
+    /// composing storage via [`with_task_repository`](Self::with_task_repository).
+    #[must_use]
+    pub fn with_event_log(mut self, log: impl crate::store::EventLog + 'static) -> Self {
+        self.event_log = Some(Arc::new(log));
+        self
+    }
+
+    /// Attaches an explicit [`EventLog`](crate::store::EventLog) from an
+    /// existing `Arc`.
+    #[must_use]
+    pub fn with_event_log_arc(mut self, log: Arc<dyn crate::store::EventLog>) -> Self {
+        self.event_log = Some(log);
+        self
+    }
+
+    /// Attaches an explicit [`IdempotencyStore`](crate::store::IdempotencyStore)
+    /// backend when composing storage via
+    /// [`with_task_repository`](Self::with_task_repository).
+    #[must_use]
+    pub fn with_idempotency_store(
+        mut self,
+        store: impl crate::store::IdempotencyStore + 'static,
+    ) -> Self {
+        self.idempotency_store = Some(Arc::new(store));
+        self
+    }
+
+    /// Attaches an explicit [`IdempotencyStore`](crate::store::IdempotencyStore)
+    /// from an existing `Arc`.
+    #[must_use]
+    pub fn with_idempotency_store_arc(
+        mut self,
+        store: Arc<dyn crate::store::IdempotencyStore>,
+    ) -> Self {
+        self.idempotency_store = Some(store);
+        self
+    }
+
+    /// Attaches a pluggable [`EventBus`](crate::store::EventBus) for
+    /// cross-replica `SubscribeToTask` wakeups (decoupling live delivery
+    /// wakeups from database-specific `LISTEN/NOTIFY`).
+    #[must_use]
+    pub fn with_event_bus(mut self, bus: impl crate::store::EventBus + 'static) -> Self {
+        self.event_bus = Some(Arc::new(bus));
+        self
+    }
+
+    /// Attaches a pluggable [`EventBus`](crate::store::EventBus) from an
+    /// existing `Arc`.
+    #[must_use]
+    pub fn with_event_bus_arc(mut self, bus: Arc<dyn crate::store::EventBus>) -> Self {
+        self.event_bus = Some(bus);
+        self
+    }
+
+    /// Configures external blob offload for large `PartContent::Raw` artifact
+    /// payloads before persistence to the task store.
+    #[must_use]
+    pub fn with_artifact_blob_store(
+        mut self,
+        store: Arc<dyn crate::store::ArtifactBlobStore>,
+        policy: crate::store::ArtifactOffloadPolicy,
+    ) -> Self {
+        self.artifact_blob_store = Some((store, policy));
+        self
+    }
+
+    /// Attaches a durable-execution [`TurnCheckpointStore`](crate::store::TurnCheckpointStore)
+    /// exposed to executors via [`RequestContext::turn_checkpoints`](crate::RequestContext::turn_checkpoints).
+    #[must_use]
+    pub fn with_turn_checkpoint_store(
+        mut self,
+        store: impl crate::store::TurnCheckpointStore + 'static,
+    ) -> Self {
+        self.turn_checkpoints = Some(Arc::new(store));
+        self
+    }
+
+    /// Attaches a durable-execution [`TurnCheckpointStore`](crate::store::TurnCheckpointStore)
+    /// from an existing `Arc`.
+    #[must_use]
+    pub fn with_turn_checkpoint_store_arc(
+        mut self,
+        store: Arc<dyn crate::store::TurnCheckpointStore>,
+    ) -> Self {
+        self.turn_checkpoints = Some(store);
+        self
+    }
+
     /// Configures the default [`InMemoryTaskStore`] with custom TTL and capacity settings.
     ///
-    /// When tasks are isolated by caller (the default with an authenticating
-    /// interceptor; see [`isolate_tasks_by_caller`](Self::isolate_tasks_by_caller)),
-    /// the default store is a
-    /// [`TenantAwareInMemoryTaskStore`](crate::store::TenantAwareInMemoryTaskStore)
-    /// and these settings apply to each caller's partition, so it holds up to
+    /// These settings apply to the default partition and every tenant/caller
+    /// partition, so the store holds up to
     /// [`max_tenants`](crate::store::TenantStoreConfig::max_tenants) (1,000)
-    /// times the capacity. To bound the total otherwise, supply that store with
-    /// your own [`TenantStoreConfig`](crate::store::TenantStoreConfig).
+    /// times the capacity. To bound total tasks or tenant count explicitly,
+    /// pass an [`InMemoryTaskStore::with_tenant_config`] via
+    /// [`with_task_store`](Self::with_task_store).
     ///
     /// # Panics
     ///
@@ -515,6 +641,10 @@ impl RequestHandlerBuilder {
             }
             crate::profile::Profile::Production => {
                 self.profiles.push(crate::profile::ProfileKind::Production);
+            }
+            crate::profile::Profile::DelegatedFleet => {
+                self.profiles
+                    .push(crate::profile::ProfileKind::DelegatedFleet);
             }
             crate::profile::Profile::MultiTenant => {
                 self.profiles.push(crate::profile::ProfileKind::MultiTenant);
@@ -984,7 +1114,7 @@ impl RequestHandlerBuilder {
     /// and writes the same records; that is what this opts in to.
     ///
     /// Has no effect when both stores answer
-    /// [`isolates_tenants`](crate::store::TaskStore::isolates_tenants).
+    /// [`isolates_tenants`](crate::store::TaskRepository::isolates_tenants).
     #[must_use]
     pub const fn accept_unisolated_tenants(mut self) -> Self {
         self.tenant_isolation = TenantIsolation::SharedAccepted;
@@ -1334,7 +1464,46 @@ impl RequestHandlerBuilder {
     /// - a [`Profile`](crate::profile::Profile) whose requirements are not
     ///   met.
     #[allow(clippy::too_many_lines)]
-    pub fn build(self) -> ServerResult<RequestHandler> {
+    pub fn build(mut self) -> ServerResult<RequestHandler> {
+        // Resolve decomposed storage backends (`TaskRepository` + optional
+        // `EventLog` / `IdempotencyStore` / `EventBus`) into a single
+        // `CompositeTaskStore` before profile validation so every profile check
+        // inspects the actual composed capabilities.
+        if self.task_store.is_some()
+            && (self.task_repository.is_some()
+                || self.event_log.is_some()
+                || self.idempotency_store.is_some())
+        {
+            return Err(crate::error::ServerError::Config(
+                "cannot combine with_task_store(...) with with_task_repository(...), \
+                 with_event_log(...), or with_idempotency_store(...): pass either a complete \
+                 TaskStore or compose decomposed traits with with_task_repository(...)"
+                    .to_owned(),
+            ));
+        }
+        if self.task_repository.is_some()
+            || self.event_log.is_some()
+            || self.idempotency_store.is_some()
+        {
+            let repo: Arc<dyn crate::store::TaskRepository> =
+                self.task_repository.take().unwrap_or_else(|| {
+                    Arc::new(InMemoryTaskStore::with_config(
+                        self.task_store_config.clone(),
+                    ))
+                });
+            let mut composite = crate::store::CompositeTaskStore::from_arc(repo);
+            if let Some(log) = self.event_log.take() {
+                composite = composite.with_event_log_arc(log);
+            }
+            if let Some(idem) = self.idempotency_store.take() {
+                composite = composite.with_idempotency_store_arc(idem);
+            }
+            if let Some(bus) = self.event_bus.clone() {
+                composite = composite.with_event_bus_arc(bus);
+            }
+            self.task_store = Some(Arc::new(composite));
+        }
+
         self.check_steering()?;
         self.check_settings()?;
         self.check_cards()?;
@@ -1372,20 +1541,8 @@ impl RequestHandlerBuilder {
         if let Some(store) = &self.task_store {
             store.adopt_metrics(&store_metrics);
         }
-        let task_store = self.task_store.unwrap_or_else(|| {
-            if isolate_callers {
-                Arc::new(
-                    crate::store::TenantAwareInMemoryTaskStore::with_config(
-                        crate::store::TenantStoreConfig::default()
-                            .with_per_tenant(task_store_config),
-                    )
-                    .with_metrics(store_metrics),
-                )
-            } else {
-                Arc::new(
-                    InMemoryTaskStore::with_config(task_store_config).with_metrics(store_metrics),
-                )
-            }
+        let task_store: Arc<dyn TaskStore> = self.task_store.unwrap_or_else(|| {
+            Arc::new(InMemoryTaskStore::with_config(task_store_config).with_metrics(store_metrics))
         });
         // Innermost, so a span measures the database and nothing wrapped
         // around it; a store that names no database is left as it is.
@@ -1555,20 +1712,15 @@ impl RequestHandlerBuilder {
                  between processes, but push configs would be kept in this process's memory: \
                  a config registered through one replica is not seen by another, and none \
                  survives a restart. Call with_push_config_store with the store matching the \
-                 task store (PostgresPushConfigStore, SqlitePushConfigStore, or their \
-                 TenantAware forms), or with_push_config_store(InMemoryPushConfigStore::new()) \
+                 task store (PostgresPushConfigStore or SqlitePushConfigStore), or \
+                 with_push_config_store(InMemoryPushConfigStore::new()) \
                  to keep them in memory on purpose"
                     .to_owned(),
             ));
         }
-        let push_config_store: Arc<dyn PushConfigStore> =
-            self.push_config_store.unwrap_or_else(|| {
-                if task_store.isolates_tenants() {
-                    Arc::new(crate::push::TenantAwareInMemoryPushConfigStore::new())
-                } else {
-                    Arc::new(InMemoryPushConfigStore::new())
-                }
-            });
+        let push_config_store: Arc<dyn PushConfigStore> = self
+            .push_config_store
+            .unwrap_or_else(|| Arc::new(InMemoryPushConfigStore::new()));
         let stores_isolate = task_store.isolates_tenants() && push_config_store.isolates_tenants();
         let propagators = self
             .propagators
@@ -1587,12 +1739,12 @@ impl RequestHandlerBuilder {
             let why = if self.caller_isolation.is_none() {
                 "an authenticating interceptor makes this handler isolate tasks by caller \
                  (spec §13.1), which needs a task store and a push-config store that \
-                 partition by tenant (the TenantAware* stores); these do not, so every \
-                 caller would share one set of records. Use those stores, or call \
+                 partition by tenant (isolates_tenants() == true); these do not, so every \
+                 caller would share one set of records. Use a tenant-isolating store, or call \
                  share_tasks_across_callers() to keep one set of records per tenant"
             } else {
                 "isolate_tasks_by_caller needs a task store and a push-config store that \
-                 partition by tenant (the TenantAware* stores); these do not, so every \
+                 partition by tenant (isolates_tenants() == true); these do not, so every \
                  caller would share one set of records"
             };
             return Err(crate::error::ServerError::Config(why.to_owned()));
@@ -1748,6 +1900,9 @@ impl RequestHandlerBuilder {
             profile_report,
             executor: self.executor,
             task_store,
+            event_bus: self.event_bus,
+            artifact_blob_store: self.artifact_blob_store,
+            turn_checkpoints: self.turn_checkpoints,
             push_config_store,
             push_sender,
             push_lanes,
@@ -1875,7 +2030,15 @@ impl RequestHandlerBuilder {
 impl RequestHandlerBuilder {
     /// What [`Profile::Production`](crate::profile::Profile::Production)
     /// requires, each failure naming its fix.
-    fn check_production(&self) -> ServerResult<()> {
+    ///
+    /// Standard A2A v1.0 production deployments require authentication,
+    /// verified task-store health probes, request-bound idempotency keys, and
+    /// consistent shared persistence for any configured side stores. They do
+    /// **not** require a halt store, lease store, or outbound content signer;
+    /// when a halt or lease store IS configured, its reaper/grant invariants
+    /// are checked automatically. Use [`Profile::DelegatedFleet`] when those
+    /// delegation-fleet controls are mandatory.
+    fn check_production_core(&self) -> ServerResult<()> {
         let refuse = |why: &str| Err(crate::error::ServerError::Config(why.to_owned()));
         if !self.interceptors.has_authenticator() {
             return refuse(
@@ -1883,31 +2046,51 @@ impl RequestHandlerBuilder {
                  otherwise any caller reaches every method and every task",
             );
         }
+        self.check_stores_are_shared()?;
+        self.check_keys_bind_requests("production")?;
+        Ok(())
+    }
+
+    fn check_production(&self) -> ServerResult<()> {
+        self.check_production_core()?;
+        if self.lease_store.is_some() {
+            self.check_lease_store_serves_the_reaper()?;
+            self.check_lease_grants_follow_the_claims()?;
+        }
+        if self.halt_store.is_some() || self.lease_store.is_some() {
+            self.check_parked_tasks_are_ended()?;
+        }
+        Ok(())
+    }
+
+    /// What [`Profile::DelegatedFleet`](crate::profile::Profile::DelegatedFleet)
+    /// requires in addition to [`Profile::Production`](crate::profile::Profile::Production).
+    fn check_delegated_fleet(&self) -> ServerResult<()> {
+        let refuse = |why: &str| Err(crate::error::ServerError::Config(why.to_owned()));
+        self.check_production_core()?;
         if self.halt_store.is_none() {
             return refuse(
-                "the production profile needs a halt store (with_halt_store): \
+                "the delegated-fleet profile needs a halt store (with_halt_store): \
                  otherwise a halt reaches only this process and a restart forgets it",
             );
         }
         if self.lease_store.is_none() {
             return refuse(
-                "the production profile needs a lease store (with_lease_store): \
+                "the delegated-fleet profile needs a lease store (with_lease_store): \
                  otherwise a task delegated here runs on after the agent that \
                  delegated it has stopped",
             );
         }
-        self.check_stores_are_shared()?;
-        self.check_keys_bind_requests("production")?;
         self.check_lease_store_serves_the_reaper()?;
         self.check_lease_grants_follow_the_claims()?;
         self.check_parked_tasks_are_ended()?;
         if !self.outbound.signs() {
             return refuse(if cfg!(feature = "signing") {
-                "the production profile needs a content signer (with_content_signer or with_content_key_provider): \
+                "the delegated-fleet profile needs a content signer (with_content_signer or with_content_key_provider): \
                  otherwise nothing this agent sends says it made it, and an \
                  intermediary can alter it unseen (ADR 0027)"
             } else {
-                "the production profile needs a content signer, which needs the \
+                "the delegated-fleet profile needs a content signer, which needs the \
                  `signing` feature: enable it and call with_content_signer or with_content_key_provider (ADR 0027)"
             });
         }
@@ -1985,6 +2168,12 @@ impl std::fmt::Debug for RequestHandlerBuilder {
         let mut d = f.debug_struct("RequestHandlerBuilder");
         d.field("executor", &"<dyn AgentExecutor>")
             .field("task_store", &s.task_store.is_some())
+            .field("task_repository", &s.task_repository.is_some())
+            .field("event_log", &s.event_log.is_some())
+            .field("idempotency_store", &s.idempotency_store.is_some())
+            .field("event_bus", &s.event_bus.is_some())
+            .field("artifact_blob_store", &s.artifact_blob_store.is_some())
+            .field("turn_checkpoints", &s.turn_checkpoints.is_some())
             .field("task_store_config", &s.task_store_config)
             .field("push_config_store", &s.push_config_store.is_some())
             .field("push_sender", &s.push_sender.is_some())

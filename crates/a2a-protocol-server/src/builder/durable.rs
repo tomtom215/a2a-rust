@@ -41,6 +41,18 @@ const AUDITABLE_UNSEEN: &[&str] = &[
 const PRODUCTION: &[&str] = &[
     AUTHENTICATED,
     "a task store that is set says its health probe reaches its backend",
+    "a task store that honours idempotency keys binds request content fingerprints",
+    SHARED_STORES,
+];
+const PRODUCTION_UNSEEN: &[&str] = &[
+    "a store of your own that declares `Durability::Persistent` or `health_verified()` is what it \
+     declares",
+    "TLS is terminated as ServeConfig::production requires, or by a proxy in front",
+    "forwarded headers are trusted only from the proxies named",
+];
+const DELEGATED_FLEET: &[&str] = &[
+    AUTHENTICATED,
+    "a task store that is set says its health probe reaches its backend",
     "the lease store says it serves the claim reaper (an expiry commit point, every lapsed lease \
      listed)",
     "a halt store and a lease store are set",
@@ -50,7 +62,7 @@ const PRODUCTION: &[&str] = &[
     "what this agent sends is signed",
     SHARED_STORES,
 ];
-const PRODUCTION_UNSEEN: &[&str] = &[
+const DELEGATED_FLEET_UNSEEN: &[&str] = &[
     "a store of your own that declares `Durability::Persistent`, `health_verified()`, \
      `serves_the_reaper()` or `lists_parked_tasks()` is what it declares",
     "TLS is terminated as ServeConfig::production requires, or by a proxy in front",
@@ -116,6 +128,7 @@ const fn guarantees(
         #[cfg(feature = "audit")]
         ProfileKind::Auditable => ("Auditable", AUDITABLE, AUDITABLE_UNSEEN),
         ProfileKind::Production => ("Production", PRODUCTION, PRODUCTION_UNSEEN),
+        ProfileKind::DelegatedFleet => ("DelegatedFleet", DELEGATED_FLEET, DELEGATED_FLEET_UNSEEN),
         ProfileKind::MultiTenant => ("MultiTenant", MULTI_TENANT, MULTI_TENANT_UNSEEN),
         ProfileKind::LocalDevelopment => ("LocalDevelopment", &[], &[]),
         ProfileKind::DurableProduction => ("DurableProduction", DURABLE, DURABLE_UNSEEN),
@@ -184,6 +197,7 @@ impl RequestHandlerBuilder {
         if self.has_profile(ProfileKind::LocalDevelopment) {
             for (kind, name) in [
                 (ProfileKind::Production, "Production"),
+                (ProfileKind::DelegatedFleet, "DelegatedFleet"),
                 (ProfileKind::DurableProduction, "DurableProduction"),
                 (ProfileKind::RegulatedData, "RegulatedData"),
             ] {
@@ -226,7 +240,7 @@ impl RequestHandlerBuilder {
                 store.durability(),
                 "a restart loses every task, and its event log",
                 "Use SqliteTaskStore over a file (feature `sqlite`) or PostgresTaskStore \
-                 (feature `postgres`), or their TenantAware forms",
+                 (feature `postgres`)",
             )),
             Some(store) => unverified_health("durable-production", store.health_verified()),
         }
@@ -251,8 +265,7 @@ impl RequestHandlerBuilder {
                     "the push-config store",
                     s.durability(),
                     &format!("{promised} every webhook registered is lost at a restart"),
-                    "Use SqlitePushConfigStore over a file or PostgresPushConfigStore, or \
-                     their TenantAware forms",
+                    "Use SqlitePushConfigStore over a file or PostgresPushConfigStore",
                 ));
             }
             Some(_) => {}
@@ -346,7 +359,9 @@ impl RequestHandlerBuilder {
     fn hatches_given(&self) -> Vec<(&'static str, &'static str)> {
         let given = [
             self.has_profile(ProfileKind::LocalDevelopment),
-            self.has_profile(ProfileKind::Production) && self.allow_process_local_stores,
+            (self.has_profile(ProfileKind::Production)
+                || self.has_profile(ProfileKind::DelegatedFleet))
+                && self.allow_process_local_stores,
             self.has_profile(ProfileKind::MultiTenant)
                 && matches!(self.tenant_isolation, TenantIsolation::SharedAccepted),
             !self.profiles.is_empty()

@@ -53,6 +53,8 @@ async fn a_key_this_message_holds_names_the_task_it_holds() {
     handler.task_store.save(&task).await.expect("saves");
     handler
         .task_store
+        .idempotency_store()
+        .expect("idempotency")
         .claim_idempotency_key(KEY, &MessageId::new("m1"), &TaskId::new("t-held"))
         .await
         .expect("claims");
@@ -91,6 +93,8 @@ async fn a_key_this_message_id_holds_for_another_request_is_refused() {
         super::super::super::fingerprint::of_send("", &first.message, first.configuration.as_ref());
     handler
         .task_store
+        .idempotency_store()
+        .expect("idempotency")
         .claim_idempotency_key_for(
             KEY,
             &MessageId::new("m1"),
@@ -125,7 +129,104 @@ async fn a_key_this_message_id_holds_for_another_request_is_refused() {
 #[tokio::test]
 async fn a_key_held_in_another_scope_is_not_this_scopes_retry() {
     use crate::store::tenant::TenantContext;
-    let handler = handler_over_memory();
+    use crate::store::{
+        IdempotencyClaim, IdempotencyHolder, IdempotencyStore, InMemoryTaskStore,
+        RequestFingerprint, StoreFuture, TaskRepository, TaskStore,
+    };
+
+    struct SingleKeySpace(InMemoryTaskStore);
+    impl TaskRepository for SingleKeySpace {
+        fn save<'a>(&'a self, t: &'a Task) -> StoreFuture<'a, ()> {
+            Box::pin(TenantContext::scope("", self.0.save(t)))
+        }
+        fn get<'a>(&'a self, id: &'a TaskId) -> StoreFuture<'a, Option<Task>> {
+            Box::pin(TenantContext::scope("", self.0.get(id)))
+        }
+        fn list<'a>(
+            &'a self,
+            p: &'a a2a_protocol_types::params::ListTasksParams,
+        ) -> StoreFuture<'a, a2a_protocol_types::responses::TaskListResponse> {
+            Box::pin(TenantContext::scope("", self.0.list(p)))
+        }
+        fn insert_if_absent<'a>(&'a self, t: &'a Task) -> StoreFuture<'a, bool> {
+            Box::pin(TenantContext::scope("", self.0.insert_if_absent(t)))
+        }
+        fn delete<'a>(&'a self, id: &'a TaskId) -> StoreFuture<'a, ()> {
+            Box::pin(TenantContext::scope("", self.0.delete(id)))
+        }
+    }
+    impl IdempotencyStore for SingleKeySpace {
+        fn claim_idempotency_key<'a>(
+            &'a self,
+            key: &'a str,
+            message_id: &'a MessageId,
+            task_id: &'a TaskId,
+        ) -> StoreFuture<'a, IdempotencyClaim> {
+            Box::pin(TenantContext::scope(
+                "",
+                self.0.claim_idempotency_key(key, message_id, task_id),
+            ))
+        }
+        fn claim_idempotency_key_for<'a>(
+            &'a self,
+            key: &'a str,
+            message_id: &'a MessageId,
+            task_id: &'a TaskId,
+            fingerprint: &'a RequestFingerprint,
+        ) -> StoreFuture<'a, IdempotencyClaim> {
+            Box::pin(TenantContext::scope(
+                "",
+                self.0
+                    .claim_idempotency_key_for(key, message_id, task_id, fingerprint),
+            ))
+        }
+        fn binds_request_content(&self) -> bool {
+            true
+        }
+        fn commit_idempotency_key<'a>(
+            &'a self,
+            key: &'a str,
+            task_id: &'a TaskId,
+        ) -> StoreFuture<'a, bool> {
+            Box::pin(TenantContext::scope(
+                "",
+                self.0.commit_idempotency_key(key, task_id),
+            ))
+        }
+        fn release_idempotency_key<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
+            Box::pin(TenantContext::scope(
+                "",
+                self.0.release_idempotency_key(key),
+            ))
+        }
+        fn release_idempotency_key_for<'a>(
+            &'a self,
+            key: &'a str,
+            task_id: &'a TaskId,
+        ) -> StoreFuture<'a, ()> {
+            Box::pin(TenantContext::scope(
+                "",
+                self.0.release_idempotency_key_for(key, task_id),
+            ))
+        }
+        fn idempotency_holder<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> StoreFuture<'a, Option<IdempotencyHolder>> {
+            Box::pin(TenantContext::scope("", self.0.idempotency_holder(key)))
+        }
+    }
+    impl TaskStore for SingleKeySpace {
+        fn idempotency_store(&self) -> Option<&dyn IdempotencyStore> {
+            Some(self)
+        }
+    }
+
+    let handler = RequestHandlerBuilder::new(CountingExecutor(Arc::new(AtomicUsize::new(0))))
+        .without_agent_card()
+        .with_task_store(SingleKeySpace(InMemoryTaskStore::new()))
+        .build()
+        .expect("handler");
     let task = Task::new(
         TaskId::new("t-held"),
         ContextId::new("ctx"),
@@ -140,6 +241,8 @@ async fn a_key_held_in_another_scope_is_not_this_scopes_retry() {
     );
     handler
         .task_store
+        .idempotency_store()
+        .expect("idempotency")
         .claim_idempotency_key_for(
             KEY,
             &MessageId::new("m1"),
@@ -199,7 +302,7 @@ async fn a_key_that_could_never_be_claimed_is_refused_before_it_is_read() {
 #[tokio::test]
 async fn a_failed_read_of_the_key_is_reported_as_a_failed_claim_is() {
     struct Failing(InMemoryTaskStore, A2aError);
-    impl TaskStore for Failing {
+    impl crate::store::TaskRepository for Failing {
         fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
             self.0.save(t)
         }
@@ -215,12 +318,51 @@ async fn a_failed_read_of_the_key_is_reported_as_a_failed_claim_is() {
         fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
             self.0.delete(id)
         }
-        fn supports_idempotency(&self) -> bool {
-            true
+    }
+    impl crate::store::IdempotencyStore for Failing {
+        fn claim_idempotency_key_for<'a>(
+            &'a self,
+            key: &'a str,
+            message_id: &'a MessageId,
+            task_id: &'a TaskId,
+            fingerprint: &'a crate::store::RequestFingerprint,
+        ) -> Fut<'a, crate::store::IdempotencyClaim> {
+            self.0
+                .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
+        }
+        fn claim_idempotency_key<'a>(
+            &'a self,
+            key: &'a str,
+            message_id: &'a MessageId,
+            task_id: &'a TaskId,
+        ) -> Fut<'a, crate::store::IdempotencyClaim> {
+            self.0.claim_idempotency_key(key, message_id, task_id)
+        }
+        fn commit_idempotency_key<'a>(
+            &'a self,
+            key: &'a str,
+            task_id: &'a TaskId,
+        ) -> Fut<'a, bool> {
+            self.0.commit_idempotency_key(key, task_id)
+        }
+        fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
+            self.0.release_idempotency_key(key)
+        }
+        fn release_idempotency_key_for<'a>(
+            &'a self,
+            key: &'a str,
+            task_id: &'a TaskId,
+        ) -> Fut<'a, ()> {
+            self.0.release_idempotency_key_for(key, task_id)
         }
         fn idempotency_holder<'a>(&'a self, _key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
             let error = self.1.clone();
             Box::pin(async move { Err(error) })
+        }
+    }
+    impl TaskStore for Failing {
+        fn idempotency_store(&self) -> Option<&dyn crate::store::IdempotencyStore> {
+            Some(self)
         }
     }
     for (error, overloaded) in [
@@ -250,7 +392,7 @@ async fn a_failed_read_of_the_key_is_reported_as_a_failed_claim_is() {
 #[tokio::test]
 async fn only_a_message_with_a_key_reads_the_store() {
     struct Reads(InMemoryTaskStore, Arc<AtomicUsize>);
-    impl TaskStore for Reads {
+    impl crate::store::TaskRepository for Reads {
         fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
             self.0.save(t)
         }
@@ -266,12 +408,51 @@ async fn only_a_message_with_a_key_reads_the_store() {
         fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
             self.0.delete(id)
         }
-        fn supports_idempotency(&self) -> bool {
-            true
+    }
+    impl crate::store::IdempotencyStore for Reads {
+        fn claim_idempotency_key_for<'a>(
+            &'a self,
+            key: &'a str,
+            message_id: &'a MessageId,
+            task_id: &'a TaskId,
+            fingerprint: &'a crate::store::RequestFingerprint,
+        ) -> Fut<'a, crate::store::IdempotencyClaim> {
+            self.0
+                .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
+        }
+        fn claim_idempotency_key<'a>(
+            &'a self,
+            key: &'a str,
+            message_id: &'a MessageId,
+            task_id: &'a TaskId,
+        ) -> Fut<'a, crate::store::IdempotencyClaim> {
+            self.0.claim_idempotency_key(key, message_id, task_id)
+        }
+        fn commit_idempotency_key<'a>(
+            &'a self,
+            key: &'a str,
+            task_id: &'a TaskId,
+        ) -> Fut<'a, bool> {
+            self.0.commit_idempotency_key(key, task_id)
+        }
+        fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
+            self.0.release_idempotency_key(key)
+        }
+        fn release_idempotency_key_for<'a>(
+            &'a self,
+            key: &'a str,
+            task_id: &'a TaskId,
+        ) -> Fut<'a, ()> {
+            self.0.release_idempotency_key_for(key, task_id)
         }
         fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
             self.1.fetch_add(1, Ordering::SeqCst);
             self.0.idempotency_holder(key)
+        }
+    }
+    impl TaskStore for Reads {
+        fn idempotency_store(&self) -> Option<&dyn crate::store::IdempotencyStore> {
+            Some(self)
         }
     }
     let reads = Arc::new(AtomicUsize::new(0));

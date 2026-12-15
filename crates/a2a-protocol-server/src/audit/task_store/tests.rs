@@ -5,6 +5,7 @@
 
 //! What a `task.event` record holds for each kind of event.
 
+use crate::store::TaskRepository as _;
 use std::sync::Arc;
 
 use a2a_protocol_extensions::audit::{AuditRecord, kind};
@@ -16,7 +17,7 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 use super::AuditedTaskStore;
 use crate::audit::{AuditLog, InMemoryAuditStore};
 use crate::metrics::NoopMetrics;
-use crate::store::{InMemoryTaskStore, TaskStore};
+use crate::store::{EventLog, IdempotencyStore, InMemoryTaskStore, TaskStore};
 
 async fn recorded(event: StreamResponse) -> AuditRecord {
     let log = Arc::new(AuditLog::new(Arc::new(InMemoryAuditStore::new())));
@@ -80,7 +81,7 @@ async fn a_message_event_names_the_message() {
 /// trait's default.
 struct Bare(InMemoryTaskStore);
 
-impl TaskStore for Bare {
+impl crate::store::TaskRepository for Bare {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -128,6 +129,8 @@ impl TaskStore for Bare {
     }
 }
 
+impl crate::store::TaskStore for Bare {}
+
 /// The wrapper reports what the store it wraps can do, both ways: the
 /// handler refuses tenants and advertises idempotency on these answers.
 #[test]
@@ -153,12 +156,10 @@ fn the_wrapper_reports_the_wrapped_stores_capabilities() {
     assert_eq!(plain.durability(), crate::store::Durability::Volatile);
     assert!(plain.health_verified());
     assert!(plain.lists_parked_tasks());
-    assert!(!plain.isolates_tenants());
+    assert!(plain.isolates_tenants());
+    assert!(!bare.isolates_tenants());
     assert!(plain.supports_idempotency());
     assert!(plain.supports_event_log());
-    let tenanted = wrap(Arc::new(crate::store::TenantAwareInMemoryTaskStore::new()));
-    assert!(tenanted.isolates_tenants());
-    assert!(tenanted.supports_idempotency());
     assert_eq!(plain.database(), None);
     let declared = wrap(Arc::new(crate::store::database::DeclaresDatabase(
         InMemoryTaskStore::new(),
@@ -205,23 +206,43 @@ async fn a_key_is_read_from_the_wrapped_store() {
         log: Arc::new(AuditLog::new(Arc::new(InMemoryAuditStore::new()))),
         metrics: Arc::new(NoopMetrics),
     };
-    assert_eq!(store.idempotency_holder("k").await.unwrap(), None);
+    assert_eq!(
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .idempotency_holder("k")
+            .await
+            .unwrap(),
+        None
+    );
     inner
         .claim_idempotency_key("k", &MessageId::new("m-1"), &TaskId::new("t-1"))
         .await
         .unwrap();
     assert_eq!(
-        store.idempotency_holder("k").await.unwrap(),
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .idempotency_holder("k")
+            .await
+            .unwrap(),
         Some(IdempotencyHolder::new(MessageId::new("m-1"), TaskId::new("t-1")).with_pending(true))
     );
     assert!(
         store
+            .idempotency_store()
+            .expect("idempotency")
             .commit_idempotency_key("k", &TaskId::new("t-1"))
             .await
             .unwrap()
     );
     assert_eq!(
-        store.idempotency_holder("k").await.unwrap(),
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .idempotency_holder("k")
+            .await
+            .unwrap(),
         Some(IdempotencyHolder::new(
             MessageId::new("m-1"),
             TaskId::new("t-1")
@@ -241,7 +262,7 @@ fn a_hold_is_taken_on_the_wrapped_store() {
     };
     let id = TaskId::new("t-1");
     let hold = store.hold_events(&id, 2).expect("the wrapped store holds");
-    assert_eq!(inner.holds.floor(&id), Some(2));
+    assert_eq!(inner.holds().floor(&id), Some(2));
     drop(hold);
 }
 

@@ -360,13 +360,14 @@ use a2a_protocol_client::delegation::{
     Aes256GcmJournalCipher, ClientResolver, FnClientResolver,
     SupervisorRecovery, SupervisorRecoveryConfig,
 };
-use a2a_protocol_extensions::delegation_journal::{DelegationJournal, JournalCipher};
+use a2a_protocol_extensions::delegation_journal::DelegationJournal;
+use a2a_protocol_types::cipher::AeadCipher;
 # async fn recover(
 #     journal: Arc<dyn DelegationJournal>,
 #     key: [u8; 32],
 #     shutdown: impl std::future::Future<Output = ()> + Send,
 # ) -> Result<(), Box<dyn std::error::Error>> {
-let cipher: Arc<dyn JournalCipher> = Aes256GcmJournalCipher::new("v1", key)?.into_arc();
+let cipher: Arc<dyn AeadCipher> = Aes256GcmJournalCipher::new("v1", key)?.into_arc();
 let resolver: Arc<dyn ClientResolver> = Arc::new(FnClientResolver::new(|agent, _tenant| {
     Ok(Arc::new(ClientBuilder::new(agent).build()?))
 }));

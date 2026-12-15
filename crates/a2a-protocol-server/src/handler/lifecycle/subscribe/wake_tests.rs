@@ -21,7 +21,7 @@ use crate::handler::HandlerLimits;
 use crate::metrics::Metrics;
 use crate::store::log_wake::testing::Watching;
 use crate::store::log_wake::{LogWakers, key};
-use crate::store::{LogWake, TaskStore};
+use crate::store::{LogWake, TaskRepository, TaskStore};
 
 struct Idle;
 agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });

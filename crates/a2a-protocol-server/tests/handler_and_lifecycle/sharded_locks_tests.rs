@@ -16,11 +16,9 @@ use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::error::ServerError;
 use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::handler::{HandlerLimits, RequestHandler};
-use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
+use a2a_protocol_server::push::InMemoryPushConfigStore;
 use a2a_protocol_server::request_context::RequestContext;
-use a2a_protocol_server::store::{
-    InMemoryTaskStore, TaskStore, TaskStoreConfig, TenantAwareInMemoryTaskStore,
-};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskStoreConfig};
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_server::tenant_resolver::HeaderTenantResolver;
 use a2a_protocol_types::error::A2aResult;
@@ -61,14 +59,14 @@ impl AgentExecutor for InstantCompleteExecutor {
 /// value before parking, so sending `true` before a worker enters `wait_for`
 /// still releases it immediately.
 struct BarrierTaskStore {
-    inner: TenantAwareInMemoryTaskStore,
+    inner: InMemoryTaskStore,
     barrier: Arc<Barrier>,
     gate: watch::Receiver<bool>,
     hold_until_open: bool,
     saves_entered: Arc<AtomicUsize>,
 }
 
-impl TaskStore for BarrierTaskStore {
+impl a2a_protocol_server::store::TaskRepository for BarrierTaskStore {
     fn isolates_tenants(&self) -> bool {
         true
     }
@@ -119,6 +117,8 @@ impl TaskStore for BarrierTaskStore {
     }
 }
 
+impl a2a_protocol_server::store::TaskStore for BarrierTaskStore {}
+
 fn send_params(context_id: &str, msg_id: &str) -> MessageSendParams {
     let mut message = Message::new(
         MessageId::new(msg_id),
@@ -144,7 +144,7 @@ async fn cross_tenant_identical_context_id_runs_concurrently() {
     let (_gate_tx, gate_rx) = watch::channel(false);
     let entered = Arc::new(AtomicUsize::new(0));
     let store = BarrierTaskStore {
-        inner: TenantAwareInMemoryTaskStore::new(),
+        inner: InMemoryTaskStore::new(),
         barrier: Arc::clone(&barrier),
         gate: gate_rx,
         hold_until_open: false,
@@ -154,7 +154,7 @@ async fn cross_tenant_identical_context_id_runs_concurrently() {
         RequestHandlerBuilder::new(InstantCompleteExecutor)
             .without_agent_card()
             .with_task_store(store)
-            .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+            .with_push_config_store(InMemoryPushConfigStore::new())
             .with_tenant_resolver(HeaderTenantResolver::default())
             .build()
             .expect("handler should build"),
@@ -207,7 +207,7 @@ async fn active_context_lock_cap_returns_overloaded() {
     let (gate_tx, gate_rx) = watch::channel(false);
     let entered = Arc::new(AtomicUsize::new(0));
     let store = BarrierTaskStore {
-        inner: TenantAwareInMemoryTaskStore::new(),
+        inner: InMemoryTaskStore::new(),
         barrier: Arc::clone(&barrier),
         gate: gate_rx,
         hold_until_open: true,
@@ -217,7 +217,7 @@ async fn active_context_lock_cap_returns_overloaded() {
         RequestHandlerBuilder::new(InstantCompleteExecutor)
             .without_agent_card()
             .with_task_store(store)
-            .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+            .with_push_config_store(InMemoryPushConfigStore::new())
             .with_handler_limits(HandlerLimits::default().with_max_context_locks(2))
             .build()
             .expect("handler should build"),
@@ -347,7 +347,7 @@ async fn same_tenant_identical_context_id_still_serializes() {
     let (gate_tx, gate_rx) = watch::channel(false);
     let entered = Arc::new(AtomicUsize::new(0));
     let store = BarrierTaskStore {
-        inner: TenantAwareInMemoryTaskStore::new(),
+        inner: InMemoryTaskStore::new(),
         barrier: Arc::clone(&barrier),
         gate: gate_rx,
         hold_until_open: true,
@@ -357,7 +357,7 @@ async fn same_tenant_identical_context_id_still_serializes() {
         RequestHandlerBuilder::new(InstantCompleteExecutor)
             .without_agent_card()
             .with_task_store(store)
-            .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+            .with_push_config_store(InMemoryPushConfigStore::new())
             .with_tenant_resolver(HeaderTenantResolver::default())
             .build()
             .expect("handler should build"),
@@ -413,7 +413,7 @@ async fn cross_caller_identical_context_id_runs_concurrently() {
     let (_gate_tx, gate_rx) = watch::channel(false);
     let entered = Arc::new(AtomicUsize::new(0));
     let store = BarrierTaskStore {
-        inner: TenantAwareInMemoryTaskStore::new(),
+        inner: InMemoryTaskStore::new(),
         barrier: Arc::clone(&barrier),
         gate: gate_rx,
         hold_until_open: false,
@@ -423,7 +423,7 @@ async fn cross_caller_identical_context_id_runs_concurrently() {
         RequestHandlerBuilder::new(InstantCompleteExecutor)
             .without_agent_card()
             .with_task_store(store)
-            .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+            .with_push_config_store(InMemoryPushConfigStore::new())
             .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([
                 ("alice-token", "alice"),
                 ("bob-token", "bob"),

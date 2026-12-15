@@ -15,6 +15,7 @@
 //! was in the log and the audit chain, the stored `canceled` was neither
 //! logged nor sent to a webhook, and nothing repaired it.
 
+use crate::store::TaskRepository as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -86,13 +87,20 @@ async fn stored_state(store: &dyn TaskStore) -> TaskState {
 
 /// The positions of `t`'s log, in order.
 async fn positions(store: &dyn TaskStore) -> Vec<u64> {
-    let log = store.read_events(&TaskId::new("t"), 0, 100).await.unwrap();
+    let log = store
+        .event_log()
+        .expect("event log")
+        .read_events(&TaskId::new("t"), 0, 100)
+        .await
+        .unwrap();
     log.iter().map(|recorded| recorded.seq).collect()
 }
 
 /// The states of the status updates in the task's log, in order.
 async fn logged(store: &dyn TaskStore) -> Vec<TaskState> {
     store
+        .event_log()
+        .expect("event log")
         .read_events(&TaskId::new("t"), 0, 100)
         .await
         .unwrap()
@@ -286,7 +294,7 @@ struct Ordered {
     rows_at_ending: std::sync::Mutex<Vec<usize>>,
 }
 
-impl TaskStore for Ordered {
+impl crate::store::TaskRepository for Ordered {
     fn save<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
         self.inner.save(t)
     }
@@ -314,9 +322,9 @@ impl TaskStore for Ordered {
     fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+}
+
+impl crate::store::EventLog for Ordered {
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         Box::pin(async move {
             if crate::streaming::event_queue::carries_terminal_state(e) {
@@ -336,6 +344,18 @@ impl TaskStore for Ordered {
         limit: usize,
     ) -> F<'a, Vec<crate::store::RecordedEvent>> {
         self.inner.read_events(id, after, limit)
+    }
+    fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> F<'a, Option<u64>> {
+        self.inner.earliest_event_seq(id)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> F<'a, u64> {
+        self.inner.trim_event_log(id, below)
+    }
+}
+
+impl TaskStore for Ordered {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        Some(self)
     }
 }
 
@@ -445,7 +465,7 @@ struct FailingSaveStore {
     claims: Option<Arc<crate::store::InMemoryTurnClaims>>,
 }
 
-impl TaskStore for FailingSaveStore {
+impl crate::store::TaskRepository for FailingSaveStore {
     fn turn_claims(&self) -> Option<Arc<dyn crate::store::TurnClaimStore>> {
         self.claims
             .as_ref()
@@ -494,6 +514,8 @@ impl TaskStore for FailingSaveStore {
         self.inner.delete(id)
     }
 }
+
+impl TaskStore for FailingSaveStore {}
 
 struct PanickingExecutor {
     fail_writes: Arc<std::sync::atomic::AtomicBool>,

@@ -227,7 +227,12 @@ fn kill_at(url: &str, at: Point) -> Vec<String> {
 
 /// The sequence numbers task `t`'s log holds.
 async fn logged(tasks: &Arc<dyn TaskStore>) -> Vec<u64> {
-    let events = tasks.read_events(&TaskId::new("t"), 0, 100).await.unwrap();
+    let events = tasks
+        .event_log()
+        .expect("event log")
+        .read_events(&TaskId::new("t"), 0, 100)
+        .await
+        .unwrap();
     events.iter().map(|e| e.seq).collect()
 }
 

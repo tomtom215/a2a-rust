@@ -221,17 +221,23 @@ async fn appends_are_fenced_to_their_own_task(
     };
     for _ in 0..2 {
         store
+            .event_log()
+            .expect("event log")
             .append_event(&TaskId::new(a), 1, &event(a))
             .await
             .expect("the claimed task's log is appended to, and the replay is no error");
     }
     let err = store
+        .event_log()
+        .expect("event log")
         .append_event(&TaskId::new(b), 1, &event(b))
         .await
         .expect_err("another task's log is not appended to under A's claim");
     assert!(ClaimLost::from_error(&err).is_some(), "{err}");
     assert_eq!(
         store
+            .event_log()
+            .expect("event log")
             .read_events(&TaskId::new(b), 0, 10)
             .await
             .unwrap()
@@ -283,9 +289,7 @@ async fn postgres_fences_a_token_to_its_own_task() {
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn tenant_aware_postgres_fences_a_token_to_its_own_task() {
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
-    let store = crate::store::TenantAwarePostgresTaskStore::new(&url)
-        .await
-        .unwrap();
+    let store = crate::store::PostgresTaskStore::new(&url).await.unwrap();
     a_token_fences_only_its_own_task(&store).await;
     a_cancel_marks_only_a_held_claim(&store).await;
 }
@@ -349,7 +353,7 @@ fn the_claim_answer_is_read_one_meaning_each() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn tenant_aware_sqlite_fences_a_token_to_its_own_task() {
-    let store = crate::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let store = crate::store::SqliteTaskStore::new("sqlite::memory:")
         .await
         .unwrap();
     a_token_fences_only_its_own_task(&store).await;

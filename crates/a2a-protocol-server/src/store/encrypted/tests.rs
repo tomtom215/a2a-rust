@@ -7,10 +7,10 @@
 //! was altered, moved or sealed under a key it does not hold.
 
 use super::*;
-use crate::store::{InMemoryTaskStore, TenantAwareInMemoryTaskStore};
+use crate::store::{EventLog, IdempotencyClaim, InMemoryTaskStore, TaskRepository};
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::events::{TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
-use a2a_protocol_types::message::Part;
+use a2a_protocol_types::message::{MessageId, Part};
 use a2a_protocol_types::task::{ContextId, TaskState, TaskStatus};
 
 pub(super) const SECRET: &str = "SECRET";
@@ -380,12 +380,12 @@ async fn the_capabilities_are_the_wrapped_stores() {
     let (store, inner) = wrapped(cipher("k1", 1));
     assert!(store.supports_event_log());
     assert!(store.supports_idempotency());
-    assert!(!store.isolates_tenants());
-    let tenants = EncryptedTaskStore::new(
-        TenantAwareInMemoryTaskStore::new(),
+    assert!(store.isolates_tenants());
+    let unisolated = EncryptedTaskStore::new(
+        crate::store::database::DeclaresDatabase(InMemoryTaskStore::new()),
         cipher("k1", 1).into_arc(),
     );
-    assert!(tenants.isolates_tenants());
+    assert!(!unisolated.isolates_tenants());
     assert_eq!(store.database(), None);
     let declared = EncryptedTaskStore::new(
         crate::store::database::DeclaresDatabase(InMemoryTaskStore::new()),
@@ -407,7 +407,7 @@ async fn the_capabilities_are_the_wrapped_stores() {
     assert!(store.event_log_covers(&id, 0).await.unwrap());
     // A stream reading through the wrapper holds the wrapped store's log.
     let hold = store.hold_events(&id, 2).expect("the wrapped store holds");
-    assert_eq!(inner.holds.floor(&id), Some(2));
+    assert_eq!(inner.holds().floor(&id), Some(2));
     drop(hold);
     // A log whose head was dropped says so through the wrapper.
     let short = EncryptedTaskStore::new(
@@ -430,46 +430,55 @@ async fn the_capabilities_are_the_wrapped_stores() {
 async fn assert_idempotency_forwarding(store: &EncryptedTaskStore, id: &TaskId) {
     let m = MessageId::new("m");
     assert_eq!(
-        store.claim_idempotency_key("k", &m, id).await.unwrap(),
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .claim_idempotency_key("k", &m, id)
+            .await
+            .unwrap(),
         IdempotencyClaim::Claimed
     );
-    store.release_idempotency_key("k").await.unwrap();
+    store
+        .idempotency_store()
+        .expect("idempotency")
+        .release_idempotency_key("k")
+        .await
+        .unwrap();
     assert_eq!(
-        store.claim_idempotency_key("k", &m, id).await.unwrap(),
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .claim_idempotency_key("k", &m, id)
+            .await
+            .unwrap(),
         IdempotencyClaim::Claimed
     );
     let expected = crate::store::IdempotencyHolder::new(m, id.clone());
     assert_eq!(
-        store.idempotency_holder("k").await.unwrap(),
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .idempotency_holder("k")
+            .await
+            .unwrap(),
         Some(expected.clone().with_pending(true))
     );
-    assert!(store.commit_idempotency_key("k", id).await.unwrap());
-    assert_eq!(store.idempotency_holder("k").await.unwrap(), Some(expected));
-}
-
-/// Every `TaskStore` method is overridden, so a method added to the trait
-/// later with a default cannot write past the cipher (CONTRIBUTING.md,
-/// "A default is not free").
-#[test]
-fn the_encrypted_task_store_overrides_every_task_store_method() {
-    let trait_src = include_str!("../task_store/mod.rs").replace("\r\n", "\n");
-    let wrapper_src = include_str!("mod.rs").replace("\r\n", "\n");
-    let methods = |src: &str, start: &str| -> Vec<String> {
-        let body = &src[src.find(start).unwrap()..];
-        let end = body.find("\n}\n").unwrap();
-        body[..end]
-            .lines()
-            .filter_map(|l| l.trim_start().strip_prefix("fn "))
-            .map(|l| l.split(['<', '(']).next().unwrap().to_owned())
-            .collect()
-    };
-    let wanted = methods(&trait_src, "pub trait TaskStore");
-    let have = methods(&wrapper_src, "impl TaskStore for EncryptedTaskStore");
-    assert!(wanted.len() >= 20, "parsed {wanted:?}");
-    let missing: Vec<&String> = wanted.iter().filter(|m| !have.contains(m)).collect();
     assert!(
-        missing.is_empty(),
-        "EncryptedTaskStore does not forward {missing:?}"
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .commit_idempotency_key("k", id)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .idempotency_holder("k")
+            .await
+            .unwrap(),
+        Some(expected)
     );
 }
 

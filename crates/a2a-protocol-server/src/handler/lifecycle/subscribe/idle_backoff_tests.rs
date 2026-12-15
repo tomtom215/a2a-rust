@@ -10,6 +10,7 @@
 //! next call starts at the interval again. Time is paused: every poll time below
 //! is on the virtual clock, so the schedule is asserted exactly.
 
+use crate::store::TaskRepository as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use super::next_wait;
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::handler::HandlerLimits;
-use crate::store::{InMemoryTaskStore, TaskStore};
+use crate::store::InMemoryTaskStore;
 
 struct Idle;
 agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });
@@ -38,7 +39,7 @@ struct Counting {
     reads: Arc<AtomicUsize>,
 }
 
-impl TaskStore for Counting {
+impl crate::store::TaskRepository for Counting {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -56,6 +57,8 @@ impl TaskStore for Counting {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for Counting {}
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)

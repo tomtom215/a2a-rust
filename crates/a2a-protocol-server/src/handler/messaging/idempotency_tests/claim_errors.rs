@@ -26,7 +26,7 @@ use crate::store::{InMemoryTaskStore, TaskStore};
 #[derive(Default)]
 struct BrokenClaims(InMemoryTaskStore);
 
-impl TaskStore for BrokenClaims {
+impl crate::store::TaskRepository for BrokenClaims {
     fn save<'a>(&'a self, t: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.0.save(t)
     }
@@ -54,8 +54,17 @@ impl TaskStore for BrokenClaims {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.0.delete(id)
     }
-    fn supports_idempotency(&self) -> bool {
-        true
+}
+
+impl crate::store::IdempotencyStore for BrokenClaims {
+    fn claim_idempotency_key_for<'a>(
+        &'a self,
+        _key: &'a str,
+        _message_id: &'a MessageId,
+        _task_id: &'a TaskId,
+        _fingerprint: &'a crate::store::RequestFingerprint,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
+        Box::pin(async { Err(A2aError::internal("the key index is corrupt")) })
     }
     fn claim_idempotency_key<'a>(
         &'a self,
@@ -64,6 +73,39 @@ impl TaskStore for BrokenClaims {
         _task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
         Box::pin(async { Err(A2aError::internal("the key index is corrupt")) })
+    }
+    fn commit_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
+        self.0.commit_idempotency_key(key, task_id)
+    }
+    fn release_idempotency_key<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.0.release_idempotency_key(key)
+    }
+    fn release_idempotency_key_for<'a>(
+        &'a self,
+        key: &'a str,
+        task_id: &'a TaskId,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        self.0.release_idempotency_key_for(key, task_id)
+    }
+    fn idempotency_holder<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<Option<crate::store::IdempotencyHolder>>> + Send + 'a>>
+    {
+        self.0.idempotency_holder(key)
+    }
+}
+
+impl TaskStore for BrokenClaims {
+    fn idempotency_store(&self) -> Option<&dyn crate::store::IdempotencyStore> {
+        Some(self)
     }
 }
 

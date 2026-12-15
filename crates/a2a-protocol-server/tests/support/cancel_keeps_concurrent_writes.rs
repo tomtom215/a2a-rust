@@ -71,7 +71,7 @@ impl AppendsBeforeCancelsWrite {
     }
 }
 
-impl TaskStore for AppendsBeforeCancelsWrite {
+impl a2a_protocol_server::store::TaskRepository for AppendsBeforeCancelsWrite {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -124,6 +124,8 @@ impl TaskStore for AppendsBeforeCancelsWrite {
         self.inner.delete(id)
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for AppendsBeforeCancelsWrite {}
 
 pub async fn cancel_keeps_the_concurrent_write(inner: Arc<dyn TaskStore>) {
     let hook_ran = Arc::new(AtomicBool::new(false));

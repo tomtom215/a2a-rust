@@ -436,9 +436,9 @@ Removing a task is something a controller has to be able to show (GDPR Art.
 
   ```rust,no_run
   # use a2a_protocol_server::audit::{AuditLog, Erased};
-  # use a2a_protocol_server::store::{RetentionPolicy, TenantAwareSqliteTaskStore};
+  # use a2a_protocol_server::store::{RetentionPolicy, SqliteTaskStore};
   # async fn f(
-  #     store: &TenantAwareSqliteTaskStore,
+  #     store: &SqliteTaskStore,
   #     policy: &RetentionPolicy,
   #     log: &AuditLog,
   # ) -> Result<(), Box<dyn std::error::Error>> {

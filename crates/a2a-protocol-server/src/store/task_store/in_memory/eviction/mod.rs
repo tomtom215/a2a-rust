@@ -49,7 +49,7 @@ use a2a_protocol_types::task::TaskId;
 #[cfg(test)]
 use super::{StoreData, TaskStoreConfig};
 
-use super::InMemoryTaskStore;
+use super::PartitionStore;
 
 /// Which eviction passes a single write has earned.
 ///
@@ -121,7 +121,7 @@ impl Drop for EvictionSlot<'_> {
     }
 }
 
-impl InMemoryTaskStore {
+impl PartitionStore {
     /// Runs background eviction of expired and over-capacity entries.
     ///
     /// Call this periodically (e.g. every 60 seconds) to clean up terminal

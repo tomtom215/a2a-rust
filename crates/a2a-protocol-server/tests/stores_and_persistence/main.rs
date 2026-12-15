@@ -19,6 +19,7 @@ mod artifact_compare_and_append;
 mod artifact_parts;
 mod cancel_keeps_concurrent_writes;
 mod cross_replica_cancel;
+mod decomposed_storage_and_seams;
 mod empty_task_ids;
 mod idempotency_fingerprint;
 mod in_memory_page_tokens;

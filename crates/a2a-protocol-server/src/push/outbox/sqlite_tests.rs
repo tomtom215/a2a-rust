@@ -16,7 +16,7 @@ use a2a_protocol_types::task::TaskState;
 
 use super::contract::{self, delivery};
 use super::*;
-use crate::push::PushConfigCipher;
+use crate::push::AeadCipher;
 
 #[tokio::test]
 async fn the_sqlite_outbox_keeps_the_contract() {
@@ -78,7 +78,7 @@ async fn rows_outlive_the_outbox_that_recorded_them() {
 /// under any other: enough to see the body is sealed and bound to its row.
 struct Bound;
 
-impl PushConfigCipher for Bound {
+impl AeadCipher for Bound {
     fn seal<'a>(
         &'a self,
         plaintext: Vec<u8>,
@@ -431,7 +431,7 @@ async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveri
 #[tokio::test]
 async fn a_transient_cipher_error_does_not_dead_letter_the_row() {
     struct FlakyKms;
-    impl PushConfigCipher for FlakyKms {
+    impl AeadCipher for FlakyKms {
         fn seal<'a>(
             &'a self,
             plain: Vec<u8>,
@@ -474,7 +474,7 @@ async fn transient_and_config_mismatch_decode_errors_release_lease_immediately()
     struct ToggleKms {
         fail_open: AtomicBool,
     }
-    impl PushConfigCipher for ToggleKms {
+    impl AeadCipher for ToggleKms {
         fn seal<'a>(
             &'a self,
             plain: Vec<u8>,
@@ -505,7 +505,7 @@ async fn transient_and_config_mismatch_decode_errors_release_lease_immediately()
     let outbox = SqlitePushOutbox::new("sqlite::memory:")
         .await
         .unwrap()
-        .with_cipher(Arc::clone(&kms) as Arc<dyn PushConfigCipher>);
+        .with_cipher(Arc::clone(&kms) as Arc<dyn AeadCipher>);
     let d1 = delivery("t1", "wh-kms", TaskState::Working);
     let id1 = d1.delivery_id.clone();
     outbox.record(vec![d1], 10).await.unwrap();

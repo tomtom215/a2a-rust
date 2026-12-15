@@ -161,14 +161,22 @@ impl<'a> Processor<'a> {
     /// Records `event` in the log at the position it carries, if any;
     /// `false` when the store was unavailable for the whole budget.
     pub(super) async fn log(&self, event: &A2aResult<StreamEvent>) -> bool {
-        record_event(
+        let ok = record_event(
             self.deps.task_store,
             self.task_id,
             event,
             self.deps.metrics,
             self.fold_deps().limits.store_write_retry,
         )
-        .await
+        .await;
+        if ok
+            && let (Some(bus), Ok(queued)) = (self.event_bus, event)
+            && queued.seq.is_some()
+        {
+            let partition = crate::store::tenant::TenantContext::partition();
+            let _ = bus.publish(&partition, self.task_id, queued.seq).await;
+        }
+        ok
     }
 
     /// The dependencies a write runs under: the handler's, or, while the

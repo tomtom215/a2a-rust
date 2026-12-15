@@ -7,6 +7,7 @@
 //! budget is ridden out, and an ending whose deliveries no outbox durably took
 //! is left owed rather than logged.
 
+use crate::store::TaskRepository as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
@@ -24,7 +25,7 @@ use crate::handler::event_processing::background::reserve_testing::{Flaky, Stopp
 use crate::handler::event_processing::end_status::NOT_STORED;
 use crate::handler::event_processing::owing_ending;
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
-use crate::store::TaskStore;
+use crate::store::{EventLog, TaskStore};
 use crate::streaming::StreamEvent;
 
 struct Idle;
@@ -252,7 +253,7 @@ type Fut<'a, T> = std::pin::Pin<
 /// of its own does.
 struct WholeWrites(Arc<Stopping>);
 
-impl TaskStore for WholeWrites {
+impl crate::store::TaskRepository for WholeWrites {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.0.save(task)
     }
@@ -272,6 +273,8 @@ impl TaskStore for WholeWrites {
         self.0.delete(id)
     }
 }
+
+impl crate::store::TaskStore for WholeWrites {}
 
 /// On a store that writes a status as the whole task, the failure is written
 /// without the artifact the store refused: the refused artifact is taken back

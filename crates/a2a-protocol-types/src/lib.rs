@@ -148,6 +148,7 @@ impl std::fmt::Debug for RedactedLen {
 pub mod agent_card;
 pub mod artifact;
 pub mod auth_rejection;
+pub mod cipher;
 #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
 #[allow(unused_imports)]
 mod crypto;
@@ -185,6 +186,7 @@ pub use agent_card::{AgentCapabilities, AgentCard, AgentInterface, AgentProvider
 pub use artifact::{Artifact, ArtifactId};
 pub use auth_rejection::{AuthRejection, AuthRejectionKind};
 pub use bytes::Bytes;
+pub use cipher::{AeadCipher, CipherFuture};
 pub use error::{A2aError, A2aResult, ErrorCode};
 pub use events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
 pub use extensions::{AgentCardSignature, AgentExtension};

@@ -122,6 +122,19 @@ pub use a2a_protocol_types::responses::SendMessageResponse;
 pub struct RequestHandler {
     pub(crate) executor: Arc<dyn AgentExecutor>,
     pub(crate) task_store: Arc<dyn TaskStore>,
+    /// Optional pluggable [`EventBus`](crate::store::EventBus) overriding or
+    /// supplementing the task store's own event-log wakeup bus.
+    pub(crate) event_bus: Option<Arc<dyn crate::store::EventBus>>,
+    /// Optional [`ArtifactBlobStore`](crate::store::ArtifactBlobStore) and
+    /// offload policy for externalizing large `PartContent::Raw` payloads
+    /// before persisting task artifacts.
+    pub(crate) artifact_blob_store: Option<(
+        Arc<dyn crate::store::ArtifactBlobStore>,
+        crate::store::ArtifactOffloadPolicy,
+    )>,
+    /// Optional [`TurnCheckpointStore`](crate::store::TurnCheckpointStore)
+    /// exposed to executors on [`RequestContext::turn_checkpoints`](crate::RequestContext::turn_checkpoints).
+    pub(crate) turn_checkpoints: Option<Arc<dyn crate::store::TurnCheckpointStore>>,
     pub(crate) push_config_store: Arc<dyn PushConfigStore>,
     pub(crate) push_sender: Option<Arc<dyn PushSender>>,
     /// One ordered push lane per task, which both send paths queue
@@ -244,7 +257,7 @@ pub struct RequestHandler {
     pub(crate) steering: Option<crate::steering::SteeringConfig>,
     /// Optional AEAD cipher sealing cross-replica steering messages at rest.
     #[cfg(feature = "encryption")]
-    pub(crate) steering_cipher: Option<Arc<dyn crate::store::encrypted::ContentCipher>>,
+    pub(crate) steering_cipher: Option<Arc<dyn crate::store::encrypted::AeadCipher>>,
     /// The audit log, when the handler was built with one.
     #[cfg(feature = "audit")]
     pub(crate) audit: Option<Arc<crate::audit::AuditLog>>,

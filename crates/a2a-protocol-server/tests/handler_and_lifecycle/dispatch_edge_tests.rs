@@ -56,7 +56,7 @@ fn make_handler() -> Arc<a2a_protocol_server::RequestHandler> {
     Arc::new(
         RequestHandlerBuilder::new(EchoExecutor)
             .without_agent_card()
-            .with_task_store(a2a_protocol_server::store::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(a2a_protocol_server::store::InMemoryTaskStore::new())
             .build()
             .unwrap(),
     )

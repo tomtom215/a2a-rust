@@ -149,6 +149,8 @@ pub async fn every_part_and_position_is_stored(store: &dyn TaskStore, task: &Tas
     // as for the task above; a missing event still fails at the deadline.
     logged_at_least(store, task, TICKS + 1).await;
     let logged: Vec<u64> = store
+        .event_log()
+        .expect("event log")
         .read_events(task, 0, 1_000)
         .await
         .expect("read log")
@@ -215,6 +217,8 @@ pub async fn logged_at_least(store: &dyn TaskStore, task: &TaskId, n: usize) -> 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         let logged = store
+            .event_log()
+            .expect("event log")
             .read_events(task, 0, 1_000)
             .await
             .map_or(0, |e| e.len());

@@ -70,7 +70,7 @@ async fn a_replay_longer_than_the_limit_is_read_in_pages() {
 #[derive(Debug)]
 struct Recording(Arc<InMemoryTaskStore>, Arc<Mutex<Vec<(u64, usize, usize)>>>);
 
-impl TaskStore for Recording {
+impl a2a_protocol_server::store::TaskRepository for Recording {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -107,10 +107,9 @@ impl TaskStore for Recording {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.0.delete(id)
     }
+}
 
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+impl a2a_protocol_server::store::EventLog for Recording {
     fn earliest_event_seq<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -145,5 +144,18 @@ impl TaskStore for Recording {
                 .push((after_seq, limit, events.len()));
             Ok(events)
         })
+    }
+    fn trim_event_log<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        below: u64,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+        self.0.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for Recording {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        Some(self)
     }
 }

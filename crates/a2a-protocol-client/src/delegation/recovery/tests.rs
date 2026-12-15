@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use a2a_protocol_extensions::budget::Budget;
 use a2a_protocol_extensions::delegation_journal::{
-    BudgetSnapshot, DelegationJournal, DelegationRecord, InMemoryDelegationJournal, JournalCipher,
+    AeadCipher, BudgetSnapshot, DelegationJournal, DelegationRecord, InMemoryDelegationJournal,
 };
 use a2a_protocol_extensions::lease::{Lease, LeaseGroupGrant};
 use a2a_protocol_types::{
@@ -33,7 +33,7 @@ fn fixed_resolver(client: Arc<A2aClient>) -> Arc<dyn ClientResolver> {
 
 async fn seed_cut_point_1_record(
     journal: &dyn DelegationJournal,
-    cipher: &Arc<dyn JournalCipher>,
+    cipher: &Arc<dyn AeadCipher>,
     id: &str,
     idem_key: &str,
     t0: i64,

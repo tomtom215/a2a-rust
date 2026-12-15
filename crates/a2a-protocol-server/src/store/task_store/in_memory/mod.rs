@@ -33,10 +33,14 @@ mod erase;
 mod eviction;
 mod listing;
 mod log_bound;
+mod partitioned;
+#[cfg(test)]
+mod total_cap_tests;
 
 use listing::listed;
 
 pub use budget::TaskBudget;
+pub use partitioned::InMemoryTaskStore;
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -61,6 +65,7 @@ use super::{
 use crate::metrics::{self, MetricsHandle};
 use crate::store::AppliedPosition;
 use crate::store::terminal::{TerminalStateConflict, refuses_write};
+use crate::store::traits::{EventLog, IdempotencyStore, TaskRepository};
 
 /// Sort key for the update-order indexes: `(status timestamp in Unix millis,
 /// monotonic write sequence)`.
@@ -565,7 +570,7 @@ pub(super) const IDEMPOTENCY_SHARDS: usize = 16;
 /// (e.g. every 60 seconds via `tokio::time::interval`) to ensure timely
 /// cleanup of terminal tasks during idle periods.
 #[derive(Debug)]
-pub struct InMemoryTaskStore {
+pub(crate) struct PartitionStore {
     pub(super) shard_seed: u64,
     pub(super) shards: Box<[RwLock<StoreData>; STORE_SHARDS]>,
     pub(super) idempotency: Box<[RwLock<HashMap<String, IndexedKey>>; IDEMPOTENCY_SHARDS]>,
@@ -594,7 +599,7 @@ pub struct InMemoryTaskStore {
     pub(super) pending_lease: std::time::Duration,
 }
 
-impl Default for InMemoryTaskStore {
+impl Default for PartitionStore {
     fn default() -> Self {
         Self::new()
     }
@@ -672,7 +677,7 @@ fn is_same_event(stored: &StreamResponse, incoming: &StreamResponse) -> bool {
     }
 }
 
-impl InMemoryTaskStore {
+impl PartitionStore {
     /// Reports an event this store did not record.
     ///
     /// Both callers return `Ok(())` — see
@@ -1037,7 +1042,7 @@ pub(super) type IndexedKey = (
     Option<Instant>,
 );
 
-impl InMemoryTaskStore {
+impl PartitionStore {
     fn try_reserve_idempotency_slot(&self) -> bool {
         let Some(max) = self.config.max_idempotency_keys else {
             self.idempotency_count.fetch_add(1, Ordering::AcqRel);
@@ -1154,19 +1159,7 @@ impl InMemoryTaskStore {
 }
 
 #[allow(clippy::manual_async_fn)]
-impl TaskStore for InMemoryTaskStore {
-    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
-        self.metrics.adopt(metrics);
-    }
-
-    fn is_process_local(&self) -> bool {
-        true
-    }
-
-    fn supports_idempotency(&self) -> bool {
-        true
-    }
-
+impl IdempotencyStore for PartitionStore {
     fn claim_idempotency_key<'a>(
         &'a self,
         key: &'a str,
@@ -1278,11 +1271,10 @@ impl TaskStore for InMemoryTaskStore {
             Ok(holder)
         })
     }
+}
 
-    fn supports_event_log(&self) -> bool {
-        true
-    }
-
+#[allow(clippy::manual_async_fn)]
+impl EventLog for PartitionStore {
     fn append_event<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -1413,6 +1405,17 @@ impl TaskStore for InMemoryTaskStore {
             });
             Ok(found)
         })
+    }
+}
+
+#[allow(clippy::manual_async_fn)]
+impl TaskRepository for PartitionStore {
+    fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
+        self.metrics.adopt(metrics);
+    }
+
+    fn is_process_local(&self) -> bool {
+        true
     }
 
     fn save<'a>(
@@ -2014,6 +2017,16 @@ impl TaskStore for InMemoryTaskStore {
             let page = super::parked::unpartitioned(tasks, after, limit);
             Ok(Some(page))
         })
+    }
+}
+
+impl TaskStore for PartitionStore {
+    fn event_log(&self) -> Option<&dyn EventLog> {
+        Some(self)
+    }
+
+    fn idempotency_store(&self) -> Option<&dyn IdempotencyStore> {
+        Some(self)
     }
 }
 
@@ -3787,7 +3800,7 @@ mod idempotency_tests {
         struct Unsupported;
 
         #[allow(clippy::manual_async_fn)]
-        impl TaskStore for Unsupported {
+        impl crate::store::TaskRepository for Unsupported {
             fn save<'a>(
                 &'a self,
                 _t: &'a Task,
@@ -3821,15 +3834,11 @@ mod idempotency_tests {
             }
         }
 
-        assert!(!Unsupported.supports_idempotency());
-        let err = Unsupported
-            .claim_idempotency_key(KEY, &MessageId::new("m1"), &TaskId::new("t1"))
-            .await
-            .expect_err("a store without the index must not report a successful claim");
-        assert!(
-            err.to_string().contains("does not implement idempotency"),
-            "unhelpful error: {err}"
-        );
+        impl TaskStore for Unsupported {}
+
+        let store: &dyn TaskStore = &Unsupported;
+        assert!(!store.supports_idempotency());
+        assert!(store.idempotency_store().is_none());
     }
 
     /// Regression test for `AUD-P1-28`: `with_idempotency_pending_lease(Duration::MAX)`

@@ -252,7 +252,7 @@ async fn p0_4b_postgres_wal_replay_idempotent_and_legacy_migration() {
 async fn review_p0_4b_postgres_sharded_privacy_wal_replay_and_erasure() {
     use a2a_protocol_extensions::audit::{Actor, replica_chain};
     use a2a_protocol_server::audit::{AuditPrivacy, PostgresAuditStore};
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
     use sqlx::postgres::PgPoolOptions;
 
     let admin_url = std::env::var("A2A_TEST_POSTGRES_URL")
@@ -276,9 +276,9 @@ async fn review_p0_4b_postgres_sharded_privacy_wal_replay_and_erasure() {
         .await
         .expect("pg audit store");
     let wal_path = temp_wal("pg-sharded-priv-replay");
-    let wal_cipher: Arc<dyn ContentCipher> =
+    let wal_cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("pg-wal-k", [31u8; 32]).expect("wal cipher"));
-    let kek: Arc<dyn ContentCipher> =
+    let kek: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("pg-kek", [32u8; 32]).expect("kek"));
 
     let make_privacy = || AuditPrivacy::new(Arc::clone(&kek), "h1", [33u8; 32]).expect("privacy");

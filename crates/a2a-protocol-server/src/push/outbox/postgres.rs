@@ -24,7 +24,7 @@ use sqlx::postgres::PgPool;
 use super::body::{Body, context};
 use super::{ClaimedDelivery, DeadLetterEntry, Held, NewDelivery, OutboxFuture, PushOutbox};
 use crate::metrics::{Metrics, NoopMetrics};
-use crate::push::PushConfigCipher;
+use crate::push::AeadCipher;
 use crate::store::pg_retry;
 
 mod admin;
@@ -101,7 +101,7 @@ impl PostgresPushOutbox {
     /// Seals every event body with `cipher`; see
     /// [`SqlitePushOutbox::with_cipher`](super::SqlitePushOutbox).
     #[must_use]
-    pub fn with_cipher(mut self, cipher: Arc<dyn PushConfigCipher>) -> Self {
+    pub fn with_cipher(mut self, cipher: Arc<dyn AeadCipher>) -> Self {
         self.body = Body::with_cipher(cipher);
         self
     }

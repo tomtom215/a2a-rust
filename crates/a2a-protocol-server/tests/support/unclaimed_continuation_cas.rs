@@ -18,7 +18,7 @@ pub use std::time::Duration;
 pub use a2a_protocol_server::store::tenant::TenantContext;
 pub use a2a_protocol_server::store::{
     ArtifactDelta, EventHold, HistoryLimit, IdempotencyClaim, InMemoryTaskStore, RecordedEvent,
-    TaskStore, TenantAwareInMemoryTaskStore,
+    TaskStore,
 };
 pub use a2a_protocol_server::streaming::EventQueueReader as _;
 pub use a2a_protocol_server::{
@@ -52,7 +52,7 @@ impl PausedHistoryAppend {
     }
 }
 
-impl TaskStore for PausedHistoryAppend {
+impl a2a_protocol_server::store::TaskRepository for PausedHistoryAppend {
     fn save_appending_history<'a>(
         &'a self,
         task: &'a Task,
@@ -91,20 +91,6 @@ impl TaskStore for PausedHistoryAppend {
     fn isolates_tenants(&self) -> bool {
         self.inner.isolates_tenants()
     }
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key(key)
-    }
     fn save_artifact_delta<'a>(&'a self, task: &'a Task, delta: ArtifactDelta) -> Fut<'a, ()> {
         self.inner.save_artifact_delta(task, delta)
     }
@@ -121,33 +107,17 @@ impl TaskStore for PausedHistoryAppend {
     fn try_save_status_delta<'a>(&'a self, task: &'a Task) -> Fut<'a, bool> {
         self.inner.try_save_status_delta(task)
     }
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
+}
+
+impl TaskStore for PausedHistoryAppend {
+    fn event_log(&self) -> Option<&dyn a2a_protocol_server::store::EventLog> {
+        self.inner.event_log()
     }
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> Fut<'a, ()> {
-        self.inner.append_event(task_id, seq, event)
+    fn idempotency_store(&self) -> Option<&dyn a2a_protocol_server::store::IdempotencyStore> {
+        self.inner.idempotency_store()
     }
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> Fut<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(task_id, after_seq, limit)
-    }
-    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(task_id)
-    }
-    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.inner.earliest_event_seq(task_id)
-    }
-    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<EventHold> {
-        self.inner.hold_events(task_id, after)
+    fn event_bus(&self) -> Option<&dyn a2a_protocol_server::store::EventBus> {
+        self.inner.event_bus()
     }
 }
 

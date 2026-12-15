@@ -35,7 +35,7 @@ use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::interceptor::{ServerInterceptor, ServerInterceptorChain};
 use a2a_protocol_server::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
 use a2a_protocol_server::request_context::RequestContext;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore, TaskStoreConfig};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository as _, TaskStoreConfig};
 use a2a_protocol_server::streaming::{EventQueueManager, EventQueueReader, EventQueueWriter};
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

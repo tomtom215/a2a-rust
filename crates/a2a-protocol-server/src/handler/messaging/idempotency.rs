@@ -116,9 +116,17 @@ impl RequestHandler {
             return Ok(SendKey::Absent);
         };
 
+        let Some(idem) = self.task_store.idempotency_store() else {
+            return Err(ServerError::Protocol(
+                a2a_protocol_extensions::idempotency::keys_unsupported(format!(
+                    "this server's task store cannot honour `{IDEMPOTENCY_METADATA_KEY}`, so the \
+                     send was refused rather than executed without deduplication; the agent card \
+                     does not advertise `{IDEMPOTENCY_EXTENSION_URI}`"
+                )),
+            ));
+        };
         let fingerprint = fingerprint_of(params);
-        let claim = self
-            .task_store
+        let claim = idem
             .claim_idempotency_key_for(key, &message.id, task_id, &fingerprint)
             .await
             .map_err(|e| unavailable_or(&*self.metrics, e))?;
@@ -190,8 +198,10 @@ impl RequestHandler {
         let Some(key) = self.send_key_of(message)? else {
             return Ok(None);
         };
-        let holder = self
-            .task_store
+        let Some(idem) = self.task_store.idempotency_store() else {
+            return Ok(None);
+        };
+        let holder = idem
             .idempotency_holder(key)
             .await
             .map_err(|e| unavailable_or(&*self.metrics, e))?;
@@ -260,13 +270,15 @@ impl RequestHandler {
             return Ok(task);
         }
         let was_pending = known_pending
-            || self
-                .task_store
-                .idempotency_holder(key)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|h| h.pending);
+            || match self.task_store.idempotency_store() {
+                Some(idem) => idem
+                    .idempotency_holder(key)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|h| h.pending),
+                None => false,
+            };
         for _ in 1..ATTEMPTS {
             tokio::time::sleep(INTERVAL).await;
             if let Some(task) = self.task_store.get(existing).await? {
@@ -274,13 +286,15 @@ impl RequestHandler {
             }
         }
         if was_pending
-            || self
-                .task_store
-                .idempotency_holder(key)
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|h| h.pending)
+            || match self.task_store.idempotency_store() {
+                Some(idem) => idem
+                    .idempotency_holder(key)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|h| h.pending),
+                None => false,
+            }
         {
             return Err(ServerError::Overloaded(
                 "idempotency key claim is still pending commit; retry shortly".into(),
@@ -302,7 +316,10 @@ impl RequestHandler {
         continues: bool,
         registered: Option<TaskPushNotificationConfig>,
     ) -> ServerResult<()> {
-        let committed = match self.task_store.commit_idempotency_key(key, task_id).await {
+        let Some(idem) = self.task_store.idempotency_store() else {
+            return Ok(());
+        };
+        let committed = match idem.commit_idempotency_key(key, task_id).await {
             Ok(committed) => committed,
             Err(err) => {
                 self.rollback_uncommitted_turn(task_id, continues, registered)
@@ -340,11 +357,10 @@ impl RequestHandler {
     /// live claim (F-015). Best effort by design: the caller is already
     /// returning an error.
     pub(super) async fn release_send_key_for(&self, key: &str, task_id: &TaskId) {
-        if let Err(_err) = self
-            .task_store
-            .release_idempotency_key_for(key, task_id)
-            .await
-        {
+        let Some(idem) = self.task_store.idempotency_store() else {
+            return;
+        };
+        if let Err(_err) = idem.release_idempotency_key_for(key, task_id).await {
             trace_warn!(
                 error = %_err,
                 "failed to release an idempotency key after a failed send; a retry of \

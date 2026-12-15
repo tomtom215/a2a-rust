@@ -10,7 +10,7 @@
 use crate::list_proto;
 
 use a2a_protocol_server::push::{PushConfigStore, SqlitePushConfigStore};
-use a2a_protocol_server::store::{SqliteTaskStore, TaskStore};
+use a2a_protocol_server::store::{SqliteTaskStore, TaskRepository};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::push::TaskPushNotificationConfig;

@@ -46,7 +46,7 @@ use a2a_protocol_client::ClientResult;
 use a2a_protocol_client::interceptor::{CallInterceptor, ClientRequest, ClientResponse};
 use a2a_protocol_server::push::InMemoryPushConfigStore;
 use a2a_protocol_server::push::PushConfigStore;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore, TaskStoreConfig};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository, TaskStoreConfig};
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 use a2a_protocol_types::task::TaskId;
@@ -83,8 +83,7 @@ fn bench_multi_tenant_store(c: &mut Criterion) {
             BenchmarkId::new("concurrent_tenant_saves", n_tenants),
             &n_tenants,
             |b, &n_tenants| {
-                let store =
-                    Arc::new(a2a_protocol_server::store::TenantAwareInMemoryTaskStore::new());
+                let store = Arc::new(a2a_protocol_server::store::InMemoryTaskStore::new());
 
                 b.to_async(&runtime).iter(|| {
                     let store = Arc::clone(&store);
@@ -116,8 +115,7 @@ fn bench_multi_tenant_store(c: &mut Criterion) {
             BenchmarkId::new("tenant_isolation_check", n_tenants),
             &n_tenants,
             |b, &n_tenants| {
-                let store =
-                    Arc::new(a2a_protocol_server::store::TenantAwareInMemoryTaskStore::new());
+                let store = Arc::new(a2a_protocol_server::store::InMemoryTaskStore::new());
 
                 // Pre-populate: each tenant gets one task.
                 runtime.block_on(async {

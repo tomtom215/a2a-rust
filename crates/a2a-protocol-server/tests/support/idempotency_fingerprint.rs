@@ -22,6 +22,8 @@ pub async fn claim(
     fingerprint: &RequestFingerprint,
 ) -> IdempotencyClaim {
     store
+        .idempotency_store()
+        .expect("idempotency")
         .claim_idempotency_key_for(
             KEY,
             &MessageId::new(message),
@@ -39,7 +41,13 @@ pub async fn binds(store: &dyn TaskStore) {
         claim(store, "m1", "t1", &A).await,
         IdempotencyClaim::Claimed
     );
-    let holder = store.idempotency_holder(KEY).await.unwrap().expect("held");
+    let holder = store
+        .idempotency_store()
+        .expect("idempotency")
+        .idempotency_holder(KEY)
+        .await
+        .unwrap()
+        .expect("held");
     assert_eq!(holder.fingerprint, Some(A), "kept with the key");
     assert_eq!(
         claim(store, "m1", "t2", &A).await,
@@ -61,18 +69,37 @@ pub async fn binds(store: &dyn TaskStore) {
         },
         "another message id, whatever the fingerprint"
     );
-    let after = store.idempotency_holder(KEY).await.unwrap().expect("held");
+    let after = store
+        .idempotency_store()
+        .expect("idempotency")
+        .idempotency_holder(KEY)
+        .await
+        .unwrap()
+        .expect("held");
     assert_eq!(after, holder, "no answer moved the key");
-    store.release_idempotency_key(KEY).await.unwrap();
+    store
+        .idempotency_store()
+        .expect("idempotency")
+        .release_idempotency_key(KEY)
+        .await
+        .unwrap();
 }
 
 /// A key claimed without a fingerprint answers by message identity alone.
 async fn unbound_key(store: &dyn TaskStore) {
     store
+        .idempotency_store()
+        .expect("idempotency")
         .claim_idempotency_key(KEY, &MessageId::new("m1"), &TaskId::new("t1"))
         .await
         .unwrap();
-    let holder = store.idempotency_holder(KEY).await.unwrap().expect("held");
+    let holder = store
+        .idempotency_store()
+        .expect("idempotency")
+        .idempotency_holder(KEY)
+        .await
+        .unwrap()
+        .expect("held");
     assert_eq!(holder.fingerprint, None);
     assert_eq!(
         claim(store, "m1", "t2", &B).await,
@@ -85,11 +112,22 @@ async fn unbound_key(store: &dyn TaskStore) {
         }
     );
     assert_eq!(
-        store.idempotency_holder(KEY).await.unwrap().expect("held"),
+        store
+            .idempotency_store()
+            .expect("idempotency")
+            .idempotency_holder(KEY)
+            .await
+            .unwrap()
+            .expect("held"),
         holder,
         "never rebound: a later claim writes no fingerprint onto the key"
     );
-    store.release_idempotency_key(KEY).await.unwrap();
+    store
+        .idempotency_store()
+        .expect("idempotency")
+        .release_idempotency_key(KEY)
+        .await
+        .unwrap();
 }
 
 /// Racing claims of one key by one message id, alternating two fingerprints.
@@ -119,7 +157,13 @@ async fn racing(store: Arc<dyn TaskStore>) {
         .collect();
     assert_eq!(winners.len(), 1, "{answers:?}");
     let won_with = winners[0].0;
-    let holder = store.idempotency_holder(KEY).await.unwrap().expect("held");
+    let holder = store
+        .idempotency_store()
+        .expect("idempotency")
+        .idempotency_holder(KEY)
+        .await
+        .unwrap()
+        .expect("held");
     assert_eq!(
         holder.fingerprint,
         Some(won_with),
@@ -139,7 +183,12 @@ async fn racing(store: Arc<dyn TaskStore>) {
             other => panic!("one message id cannot be answered {other:?}"),
         }
     }
-    store.release_idempotency_key(KEY).await.unwrap();
+    store
+        .idempotency_store()
+        .expect("idempotency")
+        .release_idempotency_key(KEY)
+        .await
+        .unwrap();
 }
 
 pub async fn contract(store: Arc<dyn TaskStore>) {

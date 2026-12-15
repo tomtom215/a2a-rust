@@ -424,14 +424,14 @@ async fn a_required_log_refuses_calls_it_cannot_record_and_an_optional_one_does_
 
 #[tokio::test]
 async fn each_tenant_gets_its_own_chain() {
-    use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
-    use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+    use a2a_protocol_server::push::InMemoryPushConfigStore;
+    use a2a_protocol_server::store::InMemoryTaskStore;
 
     let log = Arc::new(AuditLog::new(Arc::new(InMemoryAuditStore::new())));
     let handler = RequestHandlerBuilder::new(Echo)
         .without_agent_card()
-        .with_task_store(TenantAwareInMemoryTaskStore::new())
-        .with_push_config_store(TenantAwareInMemoryPushConfigStore::new())
+        .with_task_store(InMemoryTaskStore::new())
+        .with_push_config_store(InMemoryPushConfigStore::new())
         .with_audit(Arc::clone(&log))
         .build()
         .unwrap();

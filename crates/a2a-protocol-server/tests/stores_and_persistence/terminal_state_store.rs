@@ -8,7 +8,7 @@ mod shared;
 
 use std::sync::Arc;
 
-use a2a_protocol_server::store::{InMemoryTaskStore, TenantAwareInMemoryTaskStore};
+use a2a_protocol_server::store::InMemoryTaskStore;
 use shared::{interrupted_is_not_sticky, racing_terminal_writers_agree, terminal_is_sticky};
 
 #[tokio::test]
@@ -28,18 +28,18 @@ async fn in_memory_racing_terminal_writers_agree() {
 
 #[tokio::test]
 async fn tenant_in_memory_terminal_is_sticky() {
-    terminal_is_sticky(&TenantAwareInMemoryTaskStore::new()).await;
+    terminal_is_sticky(&InMemoryTaskStore::new()).await;
 }
 
 #[tokio::test]
 async fn tenant_in_memory_interrupted_is_not_sticky() {
-    interrupted_is_not_sticky(&TenantAwareInMemoryTaskStore::new()).await;
+    interrupted_is_not_sticky(&InMemoryTaskStore::new()).await;
 }
 
 #[cfg(feature = "sqlite")]
 mod sqlite {
     use super::*;
-    use a2a_protocol_server::store::{SqliteTaskStore, TenantAwareSqliteTaskStore};
+    use a2a_protocol_server::store::SqliteTaskStore;
 
     struct TempDb(std::path::PathBuf);
 
@@ -91,22 +91,12 @@ mod sqlite {
     #[tokio::test]
     async fn tenant_sqlite_terminal_is_sticky() {
         let db = TempDb::new("tenant-sticky");
-        terminal_is_sticky(
-            &TenantAwareSqliteTaskStore::new(&db.url())
-                .await
-                .expect("store"),
-        )
-        .await;
+        terminal_is_sticky(&SqliteTaskStore::new(&db.url()).await.expect("store")).await;
     }
 
     #[tokio::test]
     async fn tenant_sqlite_interrupted_is_not_sticky() {
         let db = TempDb::new("tenant-interrupted");
-        interrupted_is_not_sticky(
-            &TenantAwareSqliteTaskStore::new(&db.url())
-                .await
-                .expect("store"),
-        )
-        .await;
+        interrupted_is_not_sticky(&SqliteTaskStore::new(&db.url()).await.expect("store")).await;
     }
 }

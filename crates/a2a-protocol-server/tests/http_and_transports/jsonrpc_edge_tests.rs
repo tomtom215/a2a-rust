@@ -500,7 +500,7 @@ async fn a_positional_array_is_a_batch_and_not_one_request() {
 /// request batch cannot amplify response memory past the configured bound.
 #[tokio::test]
 async fn jsonrpc_batch_enforces_cumulative_response_byte_cap() {
-    use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+    use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository};
     use a2a_protocol_types::artifact::{Artifact, ArtifactId};
     use a2a_protocol_types::message::Part;
     use a2a_protocol_types::task::Task;

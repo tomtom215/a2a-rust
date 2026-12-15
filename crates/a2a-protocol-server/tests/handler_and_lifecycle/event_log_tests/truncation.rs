@@ -12,7 +12,7 @@
 //! wrong rather than merely short.
 
 use super::{drain_positions, handler_with, header, parked_task_with_log};
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{EventLog, InMemoryTaskStore};
 use a2a_protocol_types::params::TaskIdParams;
 use a2a_protocol_types::task::TaskId;
 use std::sync::Arc;

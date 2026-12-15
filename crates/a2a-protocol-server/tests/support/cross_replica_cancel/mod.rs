@@ -57,7 +57,7 @@ use std::time::Duration;
 
 use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::request_context::RequestContext;
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository, TaskStore};
 use a2a_protocol_server::streaming::{EventQueueReader as _, EventQueueWriter};
 use a2a_protocol_server::{RequestHandler, RequestHandlerBuilder, SendMessageResult};
 use a2a_protocol_types::error::A2aResult;

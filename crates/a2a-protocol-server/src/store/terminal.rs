@@ -183,7 +183,7 @@ pub(crate) use sql_write_allowed;
 /// [`sql_write_allowed!`] over `state`, cut open before the written value, for
 /// statements assembled at run time by a `QueryBuilder`: push this, bind the
 /// written state, then push the closing `)`.
-#[cfg(feature = "sqlite")]
+#[cfg(all(test, feature = "sqlite"))]
 pub(crate) const SQL_STATE_NOT_TERMINAL_OR_EQUALS: &str = "(state NOT IN \
      ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED') \
      OR state = ";

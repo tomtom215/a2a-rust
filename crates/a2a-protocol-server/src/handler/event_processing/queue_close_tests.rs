@@ -23,7 +23,7 @@ use super::ProcessorLinks;
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::handler::{HandlerLimits, RequestHandler};
-use crate::store::{InMemoryTaskStore, TaskStore};
+use crate::store::{EventLog, InMemoryTaskStore, TaskRepository, TaskStore};
 use crate::streaming::event_queue::{
     DEFAULT_MAX_EVENT_SIZE, DEFAULT_QUEUE_CAPACITY, DEFAULT_WRITE_TIMEOUT,
     new_in_memory_queue_with_shared_persistence,

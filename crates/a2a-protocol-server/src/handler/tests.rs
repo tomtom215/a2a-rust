@@ -120,7 +120,7 @@ fn headers_with(tenant: &str) -> HashMap<String, String> {
 async fn resolve_tenant_uses_resolver_when_client_omits_tenant() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_tenant_resolver(HeaderTenantResolver::default())
         .build()
         .unwrap();
@@ -154,7 +154,7 @@ async fn resolve_tenant_rejects_client_tenant_mismatch() {
 async fn resolve_tenant_accepts_matching_client_tenant() {
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_tenant_resolver(HeaderTenantResolver::default())
         .build()
         .unwrap();
@@ -207,7 +207,7 @@ async fn resolve_tenant_without_resolver_trusts_client_value() {
     // No resolver → single-tenant / trusted-caller mode: client value used.
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .build()
         .unwrap();
     let tenant = handler

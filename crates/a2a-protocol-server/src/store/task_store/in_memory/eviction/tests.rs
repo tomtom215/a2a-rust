@@ -3,6 +3,7 @@
 
 //! Tests of the TTL and capacity passes and their triggers.
 
+use super::PartitionStore as InMemoryTaskStore;
 use super::fixtures::{config, ids, store_of};
 use super::*;
 use a2a_protocol_types::task::TaskState;

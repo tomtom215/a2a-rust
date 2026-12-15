@@ -53,7 +53,7 @@ pub const SQLITE_PLAIN_CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_
         FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     ) WITHOUT ROWID";
 
-/// `SQLite` table for [`TenantAwareSqliteTaskStore`](super::TenantAwareSqliteTaskStore)
+/// `SQLite` table for unified [`SqliteTaskStore`](super::SqliteTaskStore)
 /// message history. Keyed `(tenant_id, task_id, seq)` for strict tenant
 /// isolation.
 #[cfg(feature = "sqlite")]
@@ -68,16 +68,6 @@ pub const SQLITE_TENANT_CREATE_TABLE_SQL: &str =
         PRIMARY KEY (tenant_id, task_id, seq),
         FOREIGN KEY (tenant_id, task_id) REFERENCES tenant_tasks(tenant_id, id) ON DELETE CASCADE
     ) WITHOUT ROWID";
-
-/// Batched orphan cleanup for `a2a_task_messages` on `SQLite` pools with
-/// `foreign_keys=OFF`. `?1` bounds the number of orphaned task IDs per batch.
-#[cfg(feature = "sqlite")]
-pub const SQLITE_PLAIN_DELETE_ORPHANS_SQL: &str = "DELETE FROM a2a_task_messages \
-     WHERE task_id IN ( \
-         SELECT DISTINCT task_id FROM a2a_task_messages \
-          WHERE task_id NOT IN (SELECT id FROM tasks) \
-          LIMIT ?1 \
-     )";
 
 /// Batched orphan cleanup for `a2a_tenant_task_messages` on `SQLite` pools
 /// with `foreign_keys=OFF`. `?1` bounds the number of orphaned task IDs per
@@ -111,7 +101,7 @@ pub const PG_PLAIN_CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_task
         FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     )";
 
-/// `PostgreSQL` table for [`TenantAwarePostgresTaskStore`](super::TenantAwarePostgresTaskStore)
+/// `PostgreSQL` table for unified [`PostgresTaskStore`](super::PostgresTaskStore)
 /// message history.
 #[cfg(feature = "postgres")]
 pub const PG_TENANT_CREATE_TABLE_SQL: &str =

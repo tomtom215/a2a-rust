@@ -102,11 +102,12 @@ mod sqlite {
     #[cfg(feature = "encryption")]
     #[tokio::test]
     async fn an_encrypted_record_stays_readable() {
+        use a2a_protocol_server::store::TaskRepository;
         use a2a_protocol_server::store::encrypted::{
             AES_256_KEY_LEN, Aes256GcmCipher, EncryptedTaskStore,
         };
         let file = File::new("sealed");
-        let cipher: Arc<dyn a2a_protocol_server::store::encrypted::ContentCipher> =
+        let cipher: Arc<dyn a2a_protocol_server::store::encrypted::AeadCipher> =
             Aes256GcmCipher::new("k1", [7; AES_256_KEY_LEN])
                 .expect("cipher")
                 .into_arc();

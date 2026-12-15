@@ -488,10 +488,10 @@ async fn p0_1_unauth_flood_without_throttle_is_bounded() {
 async fn p0_2_private_log_unencrypted_wal_compaction_writes_zero_plaintext_bytes() {
     use a2a_protocol_extensions::audit::Actor;
     use a2a_protocol_server::audit::AuditPrivacy;
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     let path = temp_wal("p0-2-priv-plain-compact");
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("p0-2-k", [77u8; 32]).expect("cipher"));
     let privacy = AuditPrivacy::new(cipher, "h1", [33u8; 32]).expect("privacy");
 
@@ -562,7 +562,7 @@ async fn p0_2_private_log_unencrypted_wal_compaction_writes_zero_plaintext_bytes
 #[cfg(feature = "encryption")]
 #[tokio::test]
 async fn p0_3_cancelled_spool_under_concurrency_limit_still_persists_and_enqueues() {
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     /// Wraps `Aes256GcmCipher` with a deterministic delay inside `seal()` so we
     /// can drop a caller future right in the middle of `wal.append_and_commit`.
@@ -570,7 +570,7 @@ async fn p0_3_cancelled_spool_under_concurrency_limit_still_persists_and_enqueue
         inner: Aes256GcmCipher,
         delay: Duration,
     }
-    impl ContentCipher for SlowCipher {
+    impl AeadCipher for SlowCipher {
         fn seal<'a>(
             &'a self,
             plaintext: Vec<u8>,
@@ -594,7 +594,7 @@ async fn p0_3_cancelled_spool_under_concurrency_limit_still_persists_and_enqueue
     }
 
     let path = temp_wal("p0-3-cancel-spool");
-    let cipher: Arc<dyn ContentCipher> = Arc::new(SlowCipher {
+    let cipher: Arc<dyn AeadCipher> = Arc::new(SlowCipher {
         inner: Aes256GcmCipher::new("k1", [12u8; 32]).expect("cipher"),
         delay: Duration::from_millis(60),
     });
@@ -1126,14 +1126,14 @@ async fn p0_6a_read_dead_letters_decrypts_encrypted_entries_roundtrip_and_checks
     use std::io::Write as _;
 
     use a2a_protocol_extensions::audit::Actor;
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     let dir = std::env::temp_dir().join(format!(
         "a2a-w1-02-nested-dir-{}/sub/dir",
         uuid::Uuid::new_v4()
     ));
     let enc_path = dir.join("wal.ndjson");
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("w1-02-dlq", [88u8; 32]).expect("cipher"));
 
     // Also verifies P0 #5c: `open_encrypted` creates nested parent directories via `spawn_blocking`.
@@ -2026,7 +2026,7 @@ async fn review_p0_4a_periodic_checkpoint_recovery_does_not_double_write_checkpo
 async fn review_p0_4b_concurrent_erasure_and_duplicate_wal_id_never_recreates_orphan_subject_key() {
     use a2a_protocol_extensions::audit::Actor;
     use a2a_protocol_server::audit::AuditPrivacy;
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     /// Simulates the TOCTOU race where Replica B's initial `find_by_wal_record_id`
     /// misses (before Replica A commits) and `alice`'s key is erased before
@@ -2147,7 +2147,7 @@ async fn review_p0_4b_concurrent_erasure_and_duplicate_wal_id_never_recreates_or
         miss_first_lookup: AtomicBool::new(false),
         force_key_gone_once: AtomicBool::new(false),
     });
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("race-k1", [42u8; 32]).expect("cipher"));
     let privacy = AuditPrivacy::new(cipher, "h1", [99u8; 32]).expect("privacy");
     let log = AuditLog::new(Arc::clone(&store) as Arc<dyn AuditStore>)
@@ -2183,7 +2183,7 @@ async fn review_p0_4b_concurrent_erasure_and_duplicate_wal_id_never_recreates_or
 async fn review_p0_4b_duplicate_wal_id_race_in_append_next_naming_never_resigns_checkpoint() {
     use a2a_protocol_extensions::audit::Actor;
     use a2a_protocol_server::audit::AuditPrivacy;
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     struct RaceCpStore {
         inner: InMemoryAuditStore,
@@ -2298,7 +2298,7 @@ async fn review_p0_4b_duplicate_wal_id_race_in_append_next_naming_never_resigns_
         fail_cp: AtomicBool::new(false),
         cp_calls: AtomicUsize::new(0),
     });
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("race-cp", [55u8; 32]).expect("cipher"));
     let privacy = AuditPrivacy::new(cipher, "h1", [66u8; 32]).expect("privacy");
     let log = AuditLog::new(Arc::clone(&store) as Arc<dyn AuditStore>)
@@ -2404,7 +2404,7 @@ async fn review_p0_4b_legacy_plaintext_wal_with_identical_records_never_drops_di
 async fn review_p0_2_private_log_unencrypted_wal_dead_letter_writes_zero_plaintext_bytes() {
     use a2a_protocol_extensions::audit::Actor;
     use a2a_protocol_server::audit::AuditPrivacy;
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     struct AlwaysRefuse(InMemoryAuditStore);
     impl AuditStore for AlwaysRefuse {
@@ -2503,7 +2503,7 @@ async fn review_p0_2_private_log_unencrypted_wal_dead_letter_writes_zero_plainte
     }
 
     let path = temp_wal("review-p0-2-dlq-plain");
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("dlq-priv", [11u8; 32]).expect("cipher"));
     let privacy = AuditPrivacy::new(cipher, "h1", [22u8; 32]).expect("privacy");
     let plain_wal = AuditWalSpool::open(&path, AuditWalConfig::default().with_fsync(false))
@@ -2546,7 +2546,7 @@ async fn review_p0_2_private_log_unencrypted_wal_dead_letter_writes_zero_plainte
 #[tokio::test]
 async fn review_p0_6a_read_dead_letters_escaped_json_wrong_key_and_oversized() {
     use a2a_protocol_extensions::audit::Actor;
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     struct EscapedReasonStore(InMemoryAuditStore);
     impl AuditStore for EscapedReasonStore {
@@ -2599,9 +2599,9 @@ async fn review_p0_6a_read_dead_letters_escaped_json_wrong_key_and_oversized() {
     }
 
     let path = temp_wal("review-p0-6a-edge");
-    let right_cipher: Arc<dyn ContentCipher> =
+    let right_cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("k-right", [1u8; 32]).expect("right"));
-    let wrong_cipher: Arc<dyn ContentCipher> =
+    let wrong_cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("k-wrong", [2u8; 32]).expect("wrong"));
 
     let wal = AuditWalSpool::open_encrypted(
@@ -2700,7 +2700,7 @@ async fn review_p0_6a_read_dead_letters_escaped_json_wrong_key_and_oversized() {
 async fn review_p0_4b_sqlite_privacy_duplicate_wal_id_race_and_erasure() {
     use a2a_protocol_extensions::audit::Actor;
     use a2a_protocol_server::audit::{AuditPrivacy, SqliteAuditStore};
-    use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AeadCipher, Aes256GcmCipher};
 
     struct RaceSqlite {
         inner: SqliteAuditStore,
@@ -2818,7 +2818,7 @@ async fn review_p0_4b_sqlite_privacy_duplicate_wal_id_race_and_erasure() {
         fail_cp: AtomicBool::new(false),
         cp_calls: AtomicUsize::new(0),
     });
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("sqlite-priv", [71u8; 32]).expect("cipher"));
     let privacy = AuditPrivacy::new(cipher, "h1", [72u8; 32]).expect("privacy");
     let log = AuditLog::new(Arc::clone(&store) as Arc<dyn AuditStore>)

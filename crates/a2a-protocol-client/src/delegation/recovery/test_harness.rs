@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use a2a_protocol_extensions::budget::Budget;
-use a2a_protocol_extensions::delegation_journal::JournalCipher;
+use a2a_protocol_extensions::delegation_journal::AeadCipher;
 use a2a_protocol_extensions::idempotency;
 use a2a_protocol_extensions::lease::{Lease, LeaseGroupGrant};
 use a2a_protocol_types::{
@@ -200,7 +200,7 @@ fn handle_send_stream(
 struct TestXorCipher;
 
 #[cfg(not(any(feature = "tls-rustls", feature = "webhook", feature = "grpc-tls")))]
-impl JournalCipher for TestXorCipher {
+impl AeadCipher for TestXorCipher {
     fn seal<'a>(
         &'a self,
         mut plaintext: Vec<u8>,
@@ -224,7 +224,7 @@ impl JournalCipher for TestXorCipher {
     }
 }
 
-pub(super) fn test_cipher() -> Arc<dyn JournalCipher> {
+pub(super) fn test_cipher() -> Arc<dyn AeadCipher> {
     #[cfg(any(feature = "tls-rustls", feature = "webhook", feature = "grpc-tls"))]
     {
         Arc::new(

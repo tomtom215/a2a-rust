@@ -218,7 +218,12 @@ async fn a_cross_replica_cancel_logs_its_end(db: &impl Db, shut_a_down: bool) {
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let log = store.read_events(&task.id, 0, 100).await.expect("log");
+        let log = store
+            .event_log()
+            .expect("event log")
+            .read_events(&task.id, 0, 100)
+            .await
+            .expect("log");
         let ended = log.iter().any(|e| match &e.event {
             a2a_protocol_types::events::StreamResponse::StatusUpdate(u) => {
                 u.status.state == TaskState::Canceled

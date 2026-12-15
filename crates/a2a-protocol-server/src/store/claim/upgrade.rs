@@ -276,13 +276,9 @@ END $$"
     };
 }
 
-/// The triggers on the plain store's tasks.
-pub const INSTALL_ON_TASKS_SQL: &str = install_triggers!("tasks", "id", "task");
-/// The triggers on the plain store's event log.
-pub const INSTALL_ON_TASK_EVENTS_SQL: &str = install_triggers!("task_events", "task_id", "event");
-/// The triggers on the tenant-aware store's tasks.
+/// The triggers on the unified `tenant_tasks` table.
 pub const INSTALL_ON_TENANT_TASKS_SQL: &str = install_triggers!("tenant_tasks", "id", "task");
-/// The triggers on the tenant-aware store's event log.
+/// The triggers on the unified `tenant_task_events` table.
 pub const INSTALL_ON_TENANT_TASK_EVENTS_SQL: &str =
     install_triggers!("tenant_task_events", "task_id", "event");
 

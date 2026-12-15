@@ -144,19 +144,20 @@ pub(super) async fn verdict_for(
     // The log is read only when the task reflects the position: a task that
     // has not reached it did not store the event, whatever the log holds.
     let logged = if position.is_some_and(|stored| stored >= log_seq) {
-        match tasks
-            .read_events(task_id, log_seq.saturating_sub(1), 1)
-            .await
-        {
-            Ok(events) => events
-                .into_iter()
-                .next()
-                .filter(|recorded| recorded.seq == log_seq)
-                .map(|recorded| recorded.event),
-            Err(_err) => {
-                trace_warn!(task_id = %task_id, error = %_err, "a held push reservation's event could not be looked up in its log; trying again");
-                return None;
+        if let Some(log) = tasks.event_log() {
+            match log.read_events(task_id, log_seq.saturating_sub(1), 1).await {
+                Ok(events) => events
+                    .into_iter()
+                    .next()
+                    .filter(|recorded| recorded.seq == log_seq)
+                    .map(|recorded| recorded.event),
+                Err(_err) => {
+                    trace_warn!(task_id = %task_id, error = %_err, "a held push reservation's event could not be looked up in its log; trying again");
+                    return None;
+                }
             }
+        } else {
+            None
         }
     } else {
         None

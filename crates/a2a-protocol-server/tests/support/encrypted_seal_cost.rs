@@ -10,9 +10,9 @@
 use std::sync::Arc;
 
 use a2a_protocol_server::store::encrypted::{
-    AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher, EncryptedTaskStore,
+    AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher, EncryptedTaskStore,
 };
-use a2a_protocol_server::store::{ArtifactDelta, TaskStore};
+use a2a_protocol_server::store::{ArtifactDelta, TaskRepository, TaskStore};
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::message::{Message, Part};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
@@ -83,7 +83,7 @@ pub async fn assert_every_chunk_reads_back(store: &dyn TaskStore) {
 /// history's one on each of the 100 writes.
 pub async fn appends_cost_one_seal_each(inner: Arc<dyn TaskStore>) {
     let cipher = cipher();
-    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&cipher) as Arc<dyn ContentCipher>);
+    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&cipher) as Arc<dyn AeadCipher>);
     let sealed = stream(&store, &cipher).await;
     assert_eq!(sealed, CHUNKS as u64, "one seal per appended part");
     assert_every_chunk_reads_back(&store).await;
@@ -92,7 +92,7 @@ pub async fn appends_cost_one_seal_each(inner: Arc<dyn TaskStore>) {
 /// A status write seals its message alone, not the task's other parts.
 pub async fn a_status_write_seals_only_its_message(inner: Arc<dyn TaskStore>) {
     let cipher = cipher();
-    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&cipher) as Arc<dyn ContentCipher>);
+    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&cipher) as Arc<dyn AeadCipher>);
     store.save(&task(50)).await.expect("first write");
     let before = cipher.seal_count();
     let mut next = task(50);
@@ -117,7 +117,7 @@ pub async fn a_status_write_seals_only_its_message(inner: Arc<dyn TaskStore>) {
 /// parts are not sealed again. Returns how many values were sealed.
 pub async fn seals_for_a_pushed_artifact(inner: Arc<dyn TaskStore>) -> u64 {
     let cipher = cipher();
-    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&cipher) as Arc<dyn ContentCipher>);
+    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&cipher) as Arc<dyn AeadCipher>);
     store.save(&task(5)).await.expect("first write");
     let before = cipher.seal_count();
     let mut next = task(5);
@@ -148,7 +148,7 @@ pub async fn verify_tenant_delta_edge_cases(inner: Arc<dyn TaskStore>) {
     use a2a_protocol_server::store::tenant::TenantContext;
 
     let c = cipher();
-    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&c) as Arc<dyn ContentCipher>);
+    let store = EncryptedTaskStore::from_arc(inner, Arc::clone(&c) as Arc<dyn AeadCipher>);
 
     // 1. Pushed { index: 0 } onto a task saved with `artifacts: None`.
     TenantContext::scope("edge-a", async {

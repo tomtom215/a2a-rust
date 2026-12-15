@@ -30,8 +30,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
 use a2a_protocol_extensions::delegation_journal::{
-    DelegationJournal, DelegationRecord, JournalCipher, journal_blob_aad,
+    DelegationJournal, DelegationRecord, journal_blob_aad,
 };
+use a2a_protocol_types::cipher::AeadCipher;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use serde::{Deserialize, Serialize};
 
@@ -44,8 +45,6 @@ use crate::store::caller_keys::{
     CallerErasure, ExportedLease, ExportedLeaseGroup, ExportedPushConfig, ExportedSteeringMessage,
     ExportedTask, ExportedTurnClaim,
 };
-#[cfg(all(feature = "tool-loop", feature = "encryption"))]
-use crate::store::encrypted::ContentCipher;
 use crate::store::halt::{HaltStore, StoredHalt};
 use crate::store::{LeaseStore, TaskStore, TurnClaimStore};
 #[cfg(feature = "tool-loop")]
@@ -214,7 +213,7 @@ impl From<CallerErasureError> for A2aError {
     }
 }
 
-/// Decoded (and decrypted when a [`JournalCipher`] is configured) payload
+/// Decoded (and decrypted when a [`AeadCipher`] is configured) payload
 /// snapshots belonging to one exported [`DelegationRecord`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -268,7 +267,7 @@ pub struct CallerDataExport {
     /// Pending / decodable webhook outbox deliveries for this caller.
     pub push_outbox: Vec<NewDelivery>,
     /// Delegation journal records for this caller (with `params_blob` and
-    /// `budget_blob` decrypted in place when a [`JournalCipher`] is attached).
+    /// `budget_blob` decrypted in place when a [`AeadCipher`] is attached).
     pub delegations: Vec<DelegationRecord>,
     /// Decoded delegation `params_blob` / `budget_blob` payloads for every
     /// exported delegation carrying binary or encrypted snapshots.
@@ -322,11 +321,11 @@ pub struct CallerDataController {
     push_config_store: Option<Arc<dyn PushConfigStore>>,
     push_outbox: Option<Arc<dyn PushOutbox>>,
     delegation_journal: Option<Arc<dyn DelegationJournal>>,
-    delegation_cipher: Option<Arc<dyn JournalCipher>>,
+    delegation_cipher: Option<Arc<dyn AeadCipher>>,
     #[cfg(feature = "tool-loop")]
     step_journal: Option<Arc<dyn StepJournal>>,
     #[cfg(all(feature = "tool-loop", feature = "encryption"))]
-    step_journal_cipher: Option<Arc<dyn ContentCipher>>,
+    step_journal_cipher: Option<Arc<dyn AeadCipher>>,
     lease_store: Option<Arc<dyn LeaseStore>>,
     turn_claims: Option<Arc<dyn TurnClaimStore>>,
     #[cfg(feature = "audit")]
@@ -473,7 +472,7 @@ impl CallerDataController {
     /// Attaches the AEAD cipher used to decrypt `DelegationRecord::params_blob`
     /// and `budget_blob` during [`export_caller`](Self::export_caller).
     #[must_use]
-    pub fn with_delegation_cipher(mut self, cipher: Arc<dyn JournalCipher>) -> Self {
+    pub fn with_delegation_cipher(mut self, cipher: Arc<dyn AeadCipher>) -> Self {
         self.delegation_cipher = Some(cipher);
         self
     }
@@ -490,7 +489,7 @@ impl CallerDataController {
     /// during [`export_caller`](Self::export_caller).
     #[cfg(all(feature = "tool-loop", feature = "encryption"))]
     #[must_use]
-    pub fn with_step_journal_cipher(mut self, cipher: Arc<dyn ContentCipher>) -> Self {
+    pub fn with_step_journal_cipher(mut self, cipher: Arc<dyn AeadCipher>) -> Self {
         self.step_journal_cipher = Some(cipher);
         self
     }
@@ -992,7 +991,7 @@ impl CallerDataController {
     ///
     /// Includes tasks, push configs, push outbox entries, delegation records
     /// (with `params_blob` and `budget_blob` decrypted when a
-    /// [`JournalCipher`] is attached), full decoded/decrypted step-journal
+    /// [`AeadCipher`] is attached), full decoded/decrypted step-journal
     /// checkpoint bodies (feature `tool-loop`), leases and lease groups, turn
     /// claims and steering messages, and (when `with_audit_export` under
     /// feature `audit` is enabled) caller-attributable audit records.
@@ -1172,7 +1171,7 @@ async fn open_delegation_blob(
     blob: Option<Vec<u8>>,
     record: &DelegationRecord,
     field: &str,
-    cipher: Option<&dyn JournalCipher>,
+    cipher: Option<&dyn AeadCipher>,
 ) -> A2aResult<Option<Vec<u8>>> {
     let Some(bytes) = blob else {
         return Ok(None);

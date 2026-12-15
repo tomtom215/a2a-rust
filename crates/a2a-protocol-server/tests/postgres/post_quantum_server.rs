@@ -130,7 +130,7 @@ async fn postgres_cnsa20_v2_sealed_audit_backfill_gc_and_erasure() {
     );
 
     // 2. Live AuditPrivacy::new_sha384 append, reveal, GC protection, and erasure on Postgres
-    let kek: Arc<dyn a2a_protocol_server::store::encrypted::ContentCipher> =
+    let kek: Arc<dyn a2a_protocol_server::store::encrypted::AeadCipher> =
         Arc::new(Aes256GcmCipher::new("pg-kek", [0x77; AES_256_KEY_LEN]).unwrap());
     let privacy = AuditPrivacy::new_sha384(kek, "pg-h384", [0x88; HMAC_SHA384_KEY_LEN]).unwrap();
     let pq_signer = CheckpointSigner::generate_ml_dsa_87("pg-cnsa-87").unwrap();

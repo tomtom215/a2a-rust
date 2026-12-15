@@ -326,7 +326,7 @@ async fn sustained_load_10_seconds() {
 /// when eviction is configured.
 #[tokio::test]
 async fn task_store_eviction_under_load() {
-    use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore, TaskStoreConfig};
+    use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository, TaskStoreConfig};
     use a2a_protocol_types::params::ListTasksParams;
     use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
@@ -360,12 +360,11 @@ async fn task_store_eviction_under_load() {
 /// tenants should not interfere.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_multi_tenant_isolation() {
-    use a2a_protocol_server::store::TaskStore;
-    use a2a_protocol_server::store::{TenantAwareInMemoryTaskStore, TenantContext};
+    use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository, TenantContext};
     use a2a_protocol_types::params::ListTasksParams;
     use a2a_protocol_types::task::{Task, TaskId, TaskState, TaskStatus};
 
-    let store = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let store = Arc::new(InMemoryTaskStore::new());
 
     // 10 tenants, each inserting 50 tasks concurrently.
     let mut handles = Vec::new();

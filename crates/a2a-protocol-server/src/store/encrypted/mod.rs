@@ -37,9 +37,9 @@
 //!   from the end of one, parts exchanged between two messages (or two
 //!   artifacts) with the same id, or a store rolled back to an earlier
 //!   record, all still open.
-//! - **Push-notification configs**, which live in their own store; with the
-//!   `sqlite` or `postgres` feature, [`Aes256GcmCipher`] is also a
-//!   `PushConfigCipher` for the SQL push-config stores' `with_cipher`.
+//! - **Push-notification configs**, which live in their own store;
+//!   [`Aes256GcmCipher`] implements the same [`AeadCipher`] trait for the SQL
+//!   push-config stores' `with_cipher`.
 //! - **The audit trail** (`with_audit`), which records a digest of each
 //!   event as written, before sealing: a reader of the audit store can
 //!   confirm a guess of a short event's content, unless the audit log
@@ -101,20 +101,22 @@ use std::sync::Arc;
 
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::StreamResponse;
-use a2a_protocol_types::message::{Message, MessageId};
+use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
 
 pub use cipher::{
-    AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher, DEFAULT_SEAL_LIMIT, MAX_KEY_ID_LEN,
+    AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher, DEFAULT_SEAL_LIMIT, MAX_KEY_ID_LEN,
 };
 pub use seal::SEALED_MEDIA_TYPE;
 
 pub(crate) use seal::Sealer;
 
 use super::tenant::TenantContext;
-use super::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent, TaskStore};
+use super::{
+    ArtifactDelta, EventBus, EventLog, IdempotencyStore, RecordedEvent, TaskRepository, TaskStore,
+};
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
@@ -135,7 +137,7 @@ type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 /// ```
 pub struct EncryptedTaskStore {
     inner: Arc<dyn TaskStore>,
-    cipher: Arc<dyn ContentCipher>,
+    cipher: Arc<dyn AeadCipher>,
     accept_unsealed: bool,
 }
 
@@ -149,12 +151,12 @@ impl std::fmt::Debug for EncryptedTaskStore {
 
 impl EncryptedTaskStore {
     /// Wraps `inner`, sealing with `cipher`.
-    pub fn new(inner: impl TaskStore, cipher: Arc<dyn ContentCipher>) -> Self {
+    pub fn new(inner: impl TaskStore, cipher: Arc<dyn AeadCipher>) -> Self {
         Self::from_arc(Arc::new(inner), cipher)
     }
 
     /// Wraps a shared `inner`, sealing with `cipher`.
-    pub fn from_arc(inner: Arc<dyn TaskStore>, cipher: Arc<dyn ContentCipher>) -> Self {
+    pub fn from_arc(inner: Arc<dyn TaskStore>, cipher: Arc<dyn AeadCipher>) -> Self {
         Self {
             inner,
             cipher,
@@ -183,7 +185,7 @@ impl EncryptedTaskStore {
     }
 }
 
-impl TaskStore for EncryptedTaskStore {
+impl TaskRepository for EncryptedTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
         self.inner.adopt_metrics(metrics);
     }
@@ -269,10 +271,6 @@ impl TaskStore for EncryptedTaskStore {
         self.inner.isolates_tenants()
     }
 
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-
     fn database(&self) -> Option<crate::store::StoreDatabase> {
         self.inner.database()
     }
@@ -287,46 +285,6 @@ impl TaskStore for EncryptedTaskStore {
 
     fn seals_content(&self) -> bool {
         true
-    }
-
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-
-    fn claim_idempotency_key_for<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-        fingerprint: &'a crate::store::RequestFingerprint,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner
-            .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
-    }
-
-    fn binds_request_content(&self) -> bool {
-        self.inner.binds_request_content()
-    }
-
-    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key(key)
-    }
-
-    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key_for(key, task_id)
-    }
-
-    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
-        self.inner.commit_idempotency_key(key, task_id)
-    }
-
-    fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
-        self.inner.idempotency_holder(key)
     }
 
     // A delta seals only what the inner store writes in place: the delta's
@@ -391,66 +349,6 @@ impl TaskStore for EncryptedTaskStore {
         })
     }
 
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
-    }
-
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> Fut<'a, ()> {
-        Box::pin(async move {
-            let sealed = self.sealer().seal_event(task_id, seq, event).await?;
-            self.inner.append_event(task_id, seq, &sealed).await
-        })
-    }
-
-    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(task_id)
-    }
-
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> Fut<'a, Vec<RecordedEvent>> {
-        Box::pin(async move {
-            let sealer = self.sealer();
-            let events = self.inner.read_events(task_id, after_seq, limit).await?;
-            let mut opened = Vec::with_capacity(events.len());
-            for mut recorded in events {
-                recorded.event = sealer
-                    .open_event(task_id, recorded.seq, recorded.event)
-                    .await?;
-                opened.push(recorded);
-            }
-            Ok(opened)
-        })
-    }
-
-    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<crate::store::EventHold> {
-        self.inner.hold_events(task_id, after)
-    }
-
-    fn watch_event_log(&self, task_id: &TaskId) -> Option<crate::store::LogWatch> {
-        self.inner.watch_event_log(task_id)
-    }
-
-    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.inner.earliest_event_seq(task_id)
-    }
-
-    fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
-        self.inner.event_log_covers(task_id, after_seq)
-    }
-
-    fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
-        self.inner.trim_event_log(task_id, below)
-    }
-
     fn erase_caller_partitions<'a>(
         &'a self,
         caller: &'a str,
@@ -481,5 +379,103 @@ impl TaskStore for EncryptedTaskStore {
             }
             Ok(opened)
         })
+    }
+}
+
+impl EventLog for EncryptedTaskStore {
+    fn append_event<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        seq: u64,
+        event: &'a StreamResponse,
+    ) -> Fut<'a, ()> {
+        Box::pin(async move {
+            let Some(log) = self.inner.event_log() else {
+                return Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ));
+            };
+            let sealed = self.sealer().seal_event(task_id, seq, event).await?;
+            log.append_event(task_id, seq, &sealed).await
+        })
+    }
+
+    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ))
+            });
+        };
+        log.last_event_seq(task_id)
+    }
+
+    fn read_events<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        after_seq: u64,
+        limit: usize,
+    ) -> Fut<'a, Vec<RecordedEvent>> {
+        Box::pin(async move {
+            let Some(log) = self.inner.event_log() else {
+                return Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ));
+            };
+            let sealer = self.sealer();
+            let events = log.read_events(task_id, after_seq, limit).await?;
+            let mut opened = Vec::with_capacity(events.len());
+            for mut recorded in events {
+                recorded.event = sealer
+                    .open_event(task_id, recorded.seq, recorded.event)
+                    .await?;
+                opened.push(recorded);
+            }
+            Ok(opened)
+        })
+    }
+
+    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<crate::store::EventHold> {
+        self.inner.event_log()?.hold_events(task_id, after)
+    }
+
+    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async { Ok(None) });
+        };
+        log.earliest_event_seq(task_id)
+    }
+
+    fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async { Ok(true) });
+        };
+        log.event_log_covers(task_id, after_seq)
+    }
+
+    fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store cannot trim its event log",
+                ))
+            });
+        };
+        log.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for EncryptedTaskStore {
+    fn event_log(&self) -> Option<&dyn EventLog> {
+        self.inner.event_log().map(|_| self as &dyn EventLog)
+    }
+
+    fn idempotency_store(&self) -> Option<&dyn IdempotencyStore> {
+        self.inner.idempotency_store()
+    }
+
+    fn event_bus(&self) -> Option<&dyn EventBus> {
+        self.inner.event_bus()
     }
 }

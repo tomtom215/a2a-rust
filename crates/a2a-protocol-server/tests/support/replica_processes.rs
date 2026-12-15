@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use a2a_protocol_server::executor::AgentExecutor;
 use a2a_protocol_server::request_context::RequestContext;
-use a2a_protocol_server::store::TaskStore;
+use a2a_protocol_server::store::{TaskRepository, TaskStore};
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_server::{EventEmitter, JsonRpcDispatcher, RequestHandlerBuilder};
 use a2a_protocol_types::error::A2aResult;

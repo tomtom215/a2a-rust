@@ -12,7 +12,7 @@ use super::*;
 async fn the_tenant_store_announces_its_partition() {
     let db = Scratch::new("logwake").await;
     let make = || async {
-        TenantAwarePostgresTaskStore::from_pool(db.pool(6).await)
+        PostgresTaskStore::from_pool(db.pool(6).await)
             .await
             .unwrap()
             .with_log_notifications(LogListen::Pool)
@@ -76,7 +76,7 @@ async fn the_tenant_stores_appends_that_wrote_nothing_are_not_announced() {
     let db = Scratch::new("logwake").await;
     let conflicts = Arc::new(Conflicts::default());
     let make = || async {
-        TenantAwarePostgresTaskStore::from_pool(db.pool(6).await)
+        PostgresTaskStore::from_pool(db.pool(6).await)
             .await
             .unwrap()
             .with_log_notifications(LogListen::Pool)

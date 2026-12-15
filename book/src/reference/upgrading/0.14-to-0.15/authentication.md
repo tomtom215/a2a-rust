@@ -167,10 +167,9 @@ in-memory stores keep nothing across a restart and need no migration:
 
 ```rust,no_run
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-use a2a_protocol_server::store::caller_keys;
-use a2a_protocol_server::store::tenant_sqlite_store::TenantAwareSqliteTaskStore;
+use a2a_protocol_server::store::{SqliteTaskStore, caller_keys};
 
-let tasks = TenantAwareSqliteTaskStore::new("sqlite:tasks.db").await?;
+let tasks = SqliteTaskStore::new("sqlite:tasks.db").await?;
 let moved = tasks.migrate_caller_keys(caller_keys::bearer_labels()).await?;
 println!("{} partitions, {} rows", moved.partitions, moved.rows);
 # Ok(())

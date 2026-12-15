@@ -21,13 +21,11 @@ use a2a_protocol_server::gdpr::CallerDataController;
 #[cfg(all(feature = "audit", feature = "encryption", feature = "tool-loop"))]
 use a2a_protocol_server::push::InMemoryPushOutbox;
 use a2a_protocol_server::push::outbox::{ClaimedDelivery, NewDelivery, OutboxFuture, PushOutbox};
-use a2a_protocol_server::push::{
-    InMemoryPushConfigStore, PushConfigStore, TenantAwareInMemoryPushConfigStore,
-};
+use a2a_protocol_server::push::{InMemoryPushConfigStore, PushConfigStore};
 use a2a_protocol_server::store::tenant::TenantContext;
 use a2a_protocol_server::store::{
     Handed, HeldClaim, InMemoryLeaseStore, InMemoryTaskStore, InMemoryTurnClaims, LeaseStore,
-    TaskStore, TenantAwareInMemoryTaskStore, TurnClaimStore,
+    TaskRepository as _, TaskStore, TurnClaimStore,
 };
 use a2a_protocol_types::error::{A2aResult, ErrorCode};
 #[cfg(any(
@@ -44,7 +42,7 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 // ── Minimal custom store stubs implementing ONLY required trait methods ───────
 
 struct MinimalTaskStore;
-impl TaskStore for MinimalTaskStore {
+impl a2a_protocol_server::store::TaskRepository for MinimalTaskStore {
     fn save<'a>(
         &'a self,
         _task: &'a Task,
@@ -76,6 +74,8 @@ impl TaskStore for MinimalTaskStore {
         Box::pin(async { Ok(()) })
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for MinimalTaskStore {}
 
 struct MinimalPushConfigStore;
 impl PushConfigStore for MinimalPushConfigStore {
@@ -362,40 +362,38 @@ async fn all_six_store_trait_gdpr_defaults_fail_closed() {
 async fn non_tenant_builtin_stores_and_controller_fail_closed_for_gdpr() {
     let caller = "bearer:alice";
 
+    // Unified built-in InMemoryTaskStore and InMemoryPushConfigStore are
+    // always tenant-isolated and support GDPR export/erasure cleanly.
     let mem_tasks = InMemoryTaskStore::new();
+    assert!(mem_tasks.isolates_tenants());
     assert_eq!(
-        mem_tasks
-            .erase_caller_partitions(caller)
+        a2a_protocol_server::store::TaskRepository::erase_caller_partitions(&mem_tasks, caller)
             .await
-            .expect_err("non-tenant InMemoryTaskStore must fail closed")
-            .code,
-        ErrorCode::UnsupportedOperation
+            .unwrap()
+            .rows,
+        0
     );
-    assert_eq!(
-        mem_tasks
-            .export_caller(caller)
+    assert!(
+        a2a_protocol_server::store::TaskRepository::export_caller(&mem_tasks, caller)
             .await
-            .expect_err("non-tenant InMemoryTaskStore export must fail closed")
-            .code,
-        ErrorCode::UnsupportedOperation
+            .unwrap()
+            .is_empty()
     );
 
     let mem_configs = InMemoryPushConfigStore::new();
+    assert!(mem_configs.isolates_tenants());
     assert_eq!(
-        mem_configs
-            .erase_caller_partitions(caller)
+        PushConfigStore::erase_caller_partitions(&mem_configs, caller)
             .await
-            .expect_err("non-tenant InMemoryPushConfigStore must fail closed")
-            .code,
-        ErrorCode::UnsupportedOperation
+            .unwrap()
+            .rows,
+        0
     );
-    assert_eq!(
-        mem_configs
-            .export_caller(caller)
+    assert!(
+        PushConfigStore::export_caller(&mem_configs, caller)
             .await
-            .expect_err("non-tenant InMemoryPushConfigStore export must fail closed")
-            .code,
-        ErrorCode::UnsupportedOperation
+            .unwrap()
+            .is_empty()
     );
 
     let controller = CallerDataController::new()
@@ -478,14 +476,14 @@ async fn in_memory_erase_caller_preserves_other_callers_orphaned_steering() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_erase_caller_preserves_other_callers_orphaned_steering() {
-    use a2a_protocol_server::store::TenantAwareSqliteTaskStore;
+    use a2a_protocol_server::store::SqliteTaskStore;
 
     let dir = std::env::temp_dir().join(format!("a2a-gdpr-steer-iso-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db_path = dir.join("steer.db");
     let url = format!("sqlite://{}?mode=rwc", db_path.display());
 
-    let tasks = TenantAwareSqliteTaskStore::new(&url).await.unwrap();
+    let tasks = SqliteTaskStore::new(&url).await.unwrap();
     let claims = tasks.turn_claims().expect("sqlite claims");
     let alice = "bearer:alice-sql-steer";
     let bob = "bearer:bob-sql-steer";
@@ -573,8 +571,8 @@ async fn active_legal_hold_on_any_subject_chain_preserves_all_operational_data()
     let alice = "bearer:alice-held";
     let p_alice = caller_partition("acme", alice);
 
-    let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
-    let configs = Arc::new(TenantAwareInMemoryPushConfigStore::new());
+    let tasks = Arc::new(InMemoryTaskStore::new());
+    let configs = Arc::new(InMemoryPushConfigStore::new());
     let outbox = Arc::new(InMemoryPushOutbox::new());
     let delegations = Arc::new(InMemoryDelegationJournal::new());
     let step_journal = Arc::new(InMemoryStepJournal::new());
@@ -858,7 +856,7 @@ async fn halt_scope_caller_coordination_drains_active_turns_and_fails_closed_on_
     // Case A: Active turn honours cancellation -> drains cleanly, caller stays halted, data erased.
     let started_a = Arc::new(Notify::new());
     let release_a = Arc::new(Notify::new());
-    let tasks_a = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tasks_a = Arc::new(InMemoryTaskStore::new());
     let halt_store_a = InMemoryHaltStore::new();
     let auth_a = BearerTokenAuthInterceptor::with_labelled_tokens([
         ("tok-alice", "alice-drain"),
@@ -947,7 +945,7 @@ async fn halt_scope_caller_coordination_drains_active_turns_and_fails_closed_on_
     // Case B: Active turn refuses to drain -> fails closed before mutating any store!
     let started_b = Arc::new(Notify::new());
     let release_b = Arc::new(Notify::new());
-    let tasks_b = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tasks_b = Arc::new(InMemoryTaskStore::new());
     let auth_b = BearerTokenAuthInterceptor::with_labelled_tokens([("tok-alice", "alice-drain")]);
     let handler_b = Arc::new(
         RequestHandlerBuilder::new(SlowCancelAwareExecutor {
@@ -1076,8 +1074,8 @@ async fn mid_flight_store_failure_returns_structured_partial_erasure_report() {
     let p_alice = caller_partition("acme", alice);
 
     let make_controller = || async {
-        let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
-        let configs = Arc::new(TenantAwareInMemoryPushConfigStore::new());
+        let tasks = Arc::new(InMemoryTaskStore::new());
+        let configs = Arc::new(InMemoryPushConfigStore::new());
         let delegations = Arc::new(InMemoryDelegationJournal::new());
         let leases = Arc::new(InMemoryLeaseStore::new());
         let claims = Arc::new(InMemoryTurnClaims::new());
@@ -1177,10 +1175,8 @@ async fn mid_flight_store_failure_returns_structured_partial_erasure_report() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_legacy_pre_migration_schema_upgrades_and_scopes_steering() {
-    use a2a_protocol_server::push::{SqlitePushOutbox, TenantAwareSqlitePushConfigStore};
-    use a2a_protocol_server::store::{
-        SqliteDelegationJournal, SqliteLeaseStore, TenantAwareSqliteTaskStore,
-    };
+    use a2a_protocol_server::push::{SqlitePushConfigStore, SqlitePushOutbox};
+    use a2a_protocol_server::store::{SqliteDelegationJournal, SqliteLeaseStore, SqliteTaskStore};
 
     let dir = std::env::temp_dir().join(format!("a2a-gdpr-legacy-sql-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1237,8 +1233,8 @@ async fn sqlite_legacy_pre_migration_schema_upgrades_and_scopes_steering() {
     raw_pool.close().await;
 
     // Open all new stores on the legacy DB (idempotent migration!).
-    let tasks = TenantAwareSqliteTaskStore::new(&url).await.unwrap();
-    let _configs = TenantAwareSqlitePushConfigStore::new(&url).await.unwrap();
+    let tasks = SqliteTaskStore::new(&url).await.unwrap();
+    let _configs = SqlitePushConfigStore::new(&url).await.unwrap();
     let _outbox = SqlitePushOutbox::new(&url).await.unwrap();
     let _delegations = SqliteDelegationJournal::new(&url).await.unwrap();
     let _leases = SqliteLeaseStore::new(&url).await.unwrap();
@@ -1297,17 +1293,15 @@ async fn sqlite_legacy_pre_migration_schema_upgrades_and_scopes_steering() {
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_utf8_multibyte_tenants_and_multipage_export_pagination() {
-    use a2a_protocol_server::push::{SqlitePushOutbox, TenantAwareSqlitePushConfigStore};
-    use a2a_protocol_server::store::{
-        SqliteDelegationJournal, SqliteLeaseStore, TenantAwareSqliteTaskStore,
-    };
+    use a2a_protocol_server::push::{SqlitePushConfigStore, SqlitePushOutbox};
+    use a2a_protocol_server::store::{SqliteDelegationJournal, SqliteLeaseStore, SqliteTaskStore};
 
     let dir = std::env::temp_dir().join(format!("a2a-gdpr-page-sql-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("sqlite://{}?mode=rwc", dir.join("paged.db").display());
 
-    let tasks = Arc::new(TenantAwareSqliteTaskStore::new(&url).await.unwrap());
-    let configs = Arc::new(TenantAwareSqlitePushConfigStore::new(&url).await.unwrap());
+    let tasks = Arc::new(SqliteTaskStore::new(&url).await.unwrap());
+    let configs = Arc::new(SqlitePushConfigStore::new(&url).await.unwrap());
     let outbox = Arc::new(SqlitePushOutbox::new(&url).await.unwrap());
     let delegations = Arc::new(SqliteDelegationJournal::new(&url).await.unwrap());
     let leases = Arc::new(SqliteLeaseStore::new(&url).await.unwrap());
@@ -1564,8 +1558,8 @@ async fn export_caller_includes_step_bodies_leases_and_steering_pii() {
 #[tokio::test]
 async fn export_caller_decrypts_delegation_blobs_and_step_checkpoints_and_fails_closed_on_wrong_key()
  {
-    use a2a_protocol_extensions::delegation_journal::{JournalCipher, journal_blob_aad};
-    use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_extensions::delegation_journal::journal_blob_aad;
+    use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher};
     use a2a_protocol_server::tool_loop::{
         CHECKPOINT_VERSION, ChatMessage, InMemoryStepJournal, JournalEntry, RunOwner,
         SEALED_CHECKPOINT_PREFIX, StepJournal,
@@ -1589,10 +1583,10 @@ async fn export_caller_decrypts_delegation_blobs_and_step_checkpoints_and_fails_
             .into_bytes();
     let params_aad = journal_blob_aad("del-enc-1", alice, Some(&p_alice), "params");
     let budget_aad = journal_blob_aad("del-enc-1", alice, Some(&p_alice), "budget");
-    let sealed_params = JournalCipher::seal(&*right_cipher, params_plain.clone(), &params_aad)
+    let sealed_params = AeadCipher::seal(&*right_cipher, params_plain.clone(), &params_aad)
         .await
         .unwrap();
-    let sealed_budget = JournalCipher::seal(&*right_cipher, budget_plain.clone(), &budget_aad)
+    let sealed_budget = AeadCipher::seal(&*right_cipher, budget_plain.clone(), &budget_aad)
         .await
         .unwrap();
     let del = DelegationRecord::new("del-enc-1", alice, "https://child.example", 500)
@@ -1626,7 +1620,7 @@ async fn export_caller_decrypts_delegation_blobs_and_step_checkpoints_and_fails_
     let cp_aad = serde_json::json!(["a2a-run-journal/v1", "run-sealed-1", 1u64])
         .to_string()
         .into_bytes();
-    let sealed_cp_bytes = ContentCipher::seal(&*right_cipher, cp_plain.into_bytes(), &cp_aad)
+    let sealed_cp_bytes = AeadCipher::seal(&*right_cipher, cp_plain.into_bytes(), &cp_aad)
         .await
         .unwrap();
     let sealed_body = format!(
@@ -1650,9 +1644,9 @@ async fn export_caller_decrypts_delegation_blobs_and_step_checkpoints_and_fails_
     // 1. Correct ciphers decrypt both DelegationRecord blobs and StepJournal checkpoint.
     let ok_controller = CallerDataController::new()
         .with_delegation_journal(Arc::clone(&delegations) as Arc<dyn DelegationJournal>)
-        .with_delegation_cipher(Arc::clone(&right_cipher) as Arc<dyn JournalCipher>)
+        .with_delegation_cipher(Arc::clone(&right_cipher) as Arc<dyn AeadCipher>)
         .with_step_journal(Arc::clone(&step_journal) as Arc<dyn StepJournal>)
-        .with_step_journal_cipher(Arc::clone(&right_cipher) as Arc<dyn ContentCipher>);
+        .with_step_journal_cipher(Arc::clone(&right_cipher) as Arc<dyn AeadCipher>);
     let exported = ok_controller.export_caller(alice).await.unwrap();
     assert_eq!(exported.delegations[0].params_blob, Some(params_plain));
     assert_eq!(exported.delegations[0].budget_blob, Some(budget_plain));
@@ -1666,7 +1660,7 @@ async fn export_caller_decrypts_delegation_blobs_and_step_checkpoints_and_fails_
     // 2. Wrong delegation cipher fails closed!
     let bad_del_controller = CallerDataController::new()
         .with_delegation_journal(Arc::clone(&delegations) as Arc<dyn DelegationJournal>)
-        .with_delegation_cipher(Arc::clone(&wrong_cipher) as Arc<dyn JournalCipher>);
+        .with_delegation_cipher(Arc::clone(&wrong_cipher) as Arc<dyn AeadCipher>);
     assert!(
         bad_del_controller.export_caller(alice).await.is_err(),
         "export_caller must fail closed when delegation cipher cannot open sealed blob"
@@ -1793,49 +1787,51 @@ async fn export_caller_optional_audit_entries_and_privacy_isolation() {
 #[tokio::test]
 async fn non_tenant_sqlite_and_wrapper_stores_enforce_gdpr_contract() {
     use a2a_protocol_server::push::SqlitePushConfigStore;
+    use a2a_protocol_server::store::SqliteTaskStore;
     use a2a_protocol_server::store::encrypted::{
-        AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher, EncryptedTaskStore,
+        AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher, EncryptedTaskStore,
     };
-    use a2a_protocol_server::store::{SqliteTaskStore, TenantAwareSqliteTaskStore};
 
     let caller = "bearer:alice-wrappers";
     let part = caller_partition("acme", caller);
 
-    // 1. Non-tenant SQLite stores fail closed.
+    // 1. Unified SQLite stores isolate tenants and support GDPR operations cleanly.
     let dir = std::env::temp_dir().join(format!("a2a-gdpr-nontenant-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("sqlite://{}?mode=rwc", dir.join("plain.db").display());
     let plain_tasks = SqliteTaskStore::new(&url).await.unwrap();
     let plain_configs = SqlitePushConfigStore::new(&url).await.unwrap();
+    assert!(plain_tasks.isolates_tenants());
     assert_eq!(
         plain_tasks
             .erase_caller_partitions(caller)
             .await
-            .unwrap_err()
-            .code,
-        ErrorCode::UnsupportedOperation
+            .unwrap()
+            .rows,
+        0
     );
-    assert_eq!(
-        plain_tasks.export_caller(caller).await.unwrap_err().code,
-        ErrorCode::UnsupportedOperation
-    );
+    assert!(plain_tasks.export_caller(caller).await.unwrap().is_empty());
+    assert!(plain_configs.isolates_tenants());
     assert_eq!(
         plain_configs
             .erase_caller_partitions(caller)
             .await
-            .unwrap_err()
-            .code,
-        ErrorCode::UnsupportedOperation
+            .unwrap()
+            .rows,
+        0
     );
-    assert_eq!(
-        plain_configs.export_caller(caller).await.unwrap_err().code,
-        ErrorCode::UnsupportedOperation
+    assert!(
+        plain_configs
+            .export_caller(caller)
+            .await
+            .unwrap()
+            .is_empty()
     );
 
-    // 2. EncryptedTaskStore wrapping non-tenant InMemoryTaskStore fails closed.
-    let cipher: Arc<dyn ContentCipher> =
+    // 2. EncryptedTaskStore wrapping an unisolated custom store fails closed.
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("enc-k1", [0x55; AES_256_KEY_LEN]).unwrap());
-    let enc_non_tenant = EncryptedTaskStore::new(InMemoryTaskStore::new(), Arc::clone(&cipher));
+    let enc_non_tenant = EncryptedTaskStore::new(MinimalTaskStore, Arc::clone(&cipher));
     assert_eq!(
         enc_non_tenant
             .erase_caller_partitions(caller)
@@ -1849,9 +1845,9 @@ async fn non_tenant_sqlite_and_wrapper_stores_enforce_gdpr_contract() {
         ErrorCode::UnsupportedOperation
     );
 
-    // 3. EncryptedTaskStore wrapping TenantAwareSqliteTaskStore decrypts on export & erases cleanly.
+    // 3. EncryptedTaskStore wrapping SqliteTaskStore decrypts on export & erases cleanly.
     let tenant_url = format!("sqlite://{}?mode=rwc", dir.join("tenant.db").display());
-    let inner_sql = TenantAwareSqliteTaskStore::new(&tenant_url).await.unwrap();
+    let inner_sql = SqliteTaskStore::new(&tenant_url).await.unwrap();
     let traced = Arc::new(EncryptedTaskStore::new(inner_sql, cipher));
 
     let mut task = Task::new(
@@ -1907,7 +1903,7 @@ async fn preflight_blocks_empty_default_audit_chain_hold_and_missing_or_unprivat
 
     // Case 1: Legal hold on the default un-tenanted audit chain `""` MUST block
     // `erase_caller(alice, "dpo", "")` even before Alice has any audit rows in `""`.
-    let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tasks = Arc::new(InMemoryTaskStore::new());
     TenantContext::scope(p_alice_default, async {
         tasks
             .save(&Task::new(
@@ -2014,7 +2010,7 @@ async fn failing_halt_store_aborts_erasure_before_mutating_stores() {
 
     let alice = "bearer:alice-halt-fail";
     let p_alice = caller_partition("acme", alice);
-    let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tasks = Arc::new(InMemoryTaskStore::new());
     TenantContext::scope(p_alice, async {
         tasks
             .save(&Task::new(
@@ -2075,10 +2071,8 @@ async fn failing_halt_store_aborts_erasure_before_mutating_stores() {
 #[cfg(all(feature = "sqlite", feature = "tool-loop"))]
 #[tokio::test]
 async fn sqlite_explain_query_plan_proves_index_scans_not_table_scans() {
-    use a2a_protocol_server::push::{SqlitePushOutbox, TenantAwareSqlitePushConfigStore};
-    use a2a_protocol_server::store::{
-        SqliteDelegationJournal, SqliteLeaseStore, TenantAwareSqliteTaskStore,
-    };
+    use a2a_protocol_server::push::{SqlitePushConfigStore, SqlitePushOutbox};
+    use a2a_protocol_server::store::{SqliteDelegationJournal, SqliteLeaseStore, SqliteTaskStore};
     use a2a_protocol_server::tool_loop::SqliteStepJournal;
     use sqlx::Row as _;
 
@@ -2086,8 +2080,8 @@ async fn sqlite_explain_query_plan_proves_index_scans_not_table_scans() {
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("sqlite://{}?mode=rwc", dir.join("eqp.db").display());
 
-    let tasks = TenantAwareSqliteTaskStore::new(&url).await.unwrap();
-    let _configs = TenantAwareSqlitePushConfigStore::new(&url).await.unwrap();
+    let tasks = SqliteTaskStore::new(&url).await.unwrap();
+    let _configs = SqlitePushConfigStore::new(&url).await.unwrap();
     let _outbox = SqlitePushOutbox::new(&url).await.unwrap();
     let _delegations = SqliteDelegationJournal::new(&url).await.unwrap();
     let _leases = SqliteLeaseStore::new(&url).await.unwrap();
@@ -2356,14 +2350,14 @@ async fn sqlite_sharded_audit_privacy_export_multipage_and_legal_hold() {
     use a2a_protocol_server::audit::{
         AuditLog, AuditPrivacy, HMAC_KEY_LEN, SEALED_PREFIX, SqliteAuditStore,
     };
-    use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher, ContentCipher};
+    use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher};
 
     let dir = std::env::temp_dir().join(format!("a2a-gdpr-aud-shard-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let url = format!("sqlite://{}?mode=rwc", dir.join("audit.db").display());
 
     let store = Arc::new(SqliteAuditStore::new(&url).await.unwrap());
-    let cipher: Arc<dyn ContentCipher> =
+    let cipher: Arc<dyn AeadCipher> =
         Arc::new(Aes256GcmCipher::new("sh-k1", [0x77; AES_256_KEY_LEN]).unwrap());
     let privacy =
         || AuditPrivacy::new(Arc::clone(&cipher), "hmac-sh", [0x88; HMAC_KEY_LEN]).unwrap();
@@ -2475,7 +2469,7 @@ async fn sqlite_sharded_audit_privacy_export_multipage_and_legal_hold() {
         .place_hold("acme", "sharded litigation hold", "counsel")
         .await
         .unwrap();
-    let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tasks = Arc::new(InMemoryTaskStore::new());
     TenantContext::scope(caller_partition("acme", alice), async {
         tasks
             .save(&Task::new(

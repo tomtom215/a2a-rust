@@ -16,7 +16,9 @@ use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use super::{LogWakers, key};
-use crate::store::{InMemoryTaskStore, LogWatch, TaskStore};
+use crate::store::{
+    EventBus, EventBusFuture, InMemoryTaskStore, LogWatch, TaskRepository, TaskStore,
+};
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
@@ -56,7 +58,7 @@ impl Watching {
     }
 }
 
-impl TaskStore for Watching {
+impl TaskRepository for Watching {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.inner.save(task)
     }
@@ -76,11 +78,32 @@ impl TaskStore for Watching {
     fn delete<'a>(&'a self, id: &'a TaskId) -> Fut<'a, ()> {
         self.inner.delete(id)
     }
-    fn watch_event_log(&self, task_id: &TaskId) -> Option<LogWatch> {
+}
+
+impl EventBus for Watching {
+    fn publish<'a>(
+        &'a self,
+        partition: &'a str,
+        task_id: &'a TaskId,
+        _seq: Option<u64>,
+    ) -> EventBusFuture<'a> {
+        if let Some(k) = key(partition, &task_id.0) {
+            self.wakers.notify(&k);
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn watch(&self, _partition: &str, task_id: &TaskId) -> Option<LogWatch> {
         self.watches.fetch_add(1, Ordering::SeqCst);
         if self.mute {
             return None;
         }
         Some(self.wakers.watch(key("", &task_id.0)?))
+    }
+}
+
+impl TaskStore for Watching {
+    fn event_bus(&self) -> Option<&dyn EventBus> {
+        Some(self)
     }
 }

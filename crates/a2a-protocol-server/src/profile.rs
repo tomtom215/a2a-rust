@@ -48,61 +48,54 @@ pub enum Profile {
     #[cfg(feature = "audit")]
     Auditable(Arc<AuditLog>),
 
-    /// For a deployment other agents delegate to, at scale (ADR 0025).
+    /// For a standard A2A v1.0 production deployment.
     ///
     /// Applies nothing: which stores to use is the deployment's choice. It
     /// makes `build()` refuse, naming what is missing, unless:
     /// * an interceptor that authenticates is installed: otherwise any
     ///   caller reaches every method, and tasks are not isolated by caller;
-    /// * a halt store is set
-    ///   ([`with_halt_store`](crate::RequestHandlerBuilder::with_halt_store)):
-    ///   otherwise a halt reaches only the process it was given to, and a
-    ///   restart forgets it (ADR 0019);
-    /// * a lease store is set
-    ///   ([`with_lease_store`](crate::RequestHandlerBuilder::with_lease_store)):
-    ///   otherwise a task delegated here runs on after the agent that
-    ///   delegated it has stopped (ADR 0020);
-    /// * a content signer or key provider is set (`with_content_signer` or
-    ///   `with_content_key_provider`, feature `signing`): accepts local
-    ///   [`ContentSigner`](a2a_protocol_extensions::provenance::ContentSigner),
-    ///   async KMS/HSM [`JwsSigner`](a2a_protocol_types::signing::JwsSigner),
-    ///   or rotating [`KeyProvider`](a2a_protocol_types::signing::KeyProvider)
-    ///   (classical or RFC 9964 ML-DSA). Otherwise nothing the agent sends says
-    ///   it made it, and an intermediary can alter it unseen (ADR 0027).
-    ///   Without the feature the profile cannot be met, and `build()` says to
-    ///   enable it;
-    /// * the lease store says it serves the claim reaper
-    ///   ([`LeaseStore::serves_the_reaper`](crate::store::LeaseStore::serves_the_reaper)):
-    ///   otherwise a parked child whose parent stopped is never ended;
-    /// * the handler has turn claims, from its task store or
-    ///   [`with_turn_claims`](crate::RequestHandlerBuilder::with_turn_claims):
-    ///   otherwise it runs no reaper, and neither a lapsed lease nor a halt
-    ///   ends a parked task;
-    /// * a task store that is set says it lists its parked tasks
-    ///   ([`TaskStore::lists_parked_tasks`](crate::store::TaskStore::lists_parked_tasks)):
-    ///   otherwise a halt cannot find them;
     /// * a task store that is set says its `health` reaches its backend
-    ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified)):
-    ///   otherwise readiness can answer ready over a backend that is down.
+    ///   ([`TaskRepository::health_verified`](crate::store::TaskRepository::health_verified)):
+    ///   otherwise readiness can answer ready over a backend that is down;
+    /// * a task store that honours idempotency keys binds request content
+    ///   fingerprints ([`IdempotencyStore::binds_request_content`](crate::store::IdempotencyStore::binds_request_content));
+    /// * over a task store several processes share (one that hands out turn
+    ///   claims, as the SQL stores do, and is not process-local), any
+    ///   configured push-config (when the card declares push notifications),
+    ///   halt, lease, or audit store has [`Durability::Persistent`](crate::store::Durability::Persistent)
+    ///   unless [`allow_process_local_stores`](crate::RequestHandlerBuilder::allow_process_local_stores)
+    ///   is set;
+    /// * if a [`LeaseStore`](crate::store::LeaseStore) is configured, it serves
+    ///   the claim reaper, fences grants, checks the handler's turn claims, and
+    ///   parked tasks are reaped;
+    /// * if a [`HaltStore`](crate::store::HaltStore) is configured, turn claims
+    ///   and parked-task listing are active so halts reach parked tasks.
     ///
-    /// Over a task store several processes share (one that hands out turn
-    /// claims, as the SQL stores do, and is not known to be process-local),
-    /// `build()` also refuses a halt, lease, push-config (when the card
-    /// declares push notifications) or audit store whose
-    /// [`durability`](crate::store::Durability) is not `Persistent`, naming
-    /// the store to use: a halt given to one replica would not reach the tasks
-    /// another runs. A store of your own that keeps the trait's defaults is
-    /// `Unknown`, and refused (ENG-02).
-    /// [`allow_process_local_stores`](crate::RequestHandlerBuilder::allow_process_local_stores)
-    /// accepts them for a deployment that routes every request for a task to
-    /// one replica (ADR 0025, amended 2026-11-01).
+    /// Standard A2A deployments do **not** require a halt store, lease store,
+    /// or outbound content signer. For multi-agent delegation fleets that also
+    /// require those governance controls, combine with or use
+    /// [`Profile::DelegatedFleet`].
     ///
     /// The listener has its own half,
     /// [`ServeConfig::production`](crate::serve::ServeConfig::production),
     /// which refuses plaintext beyond loopback and a binding the agent card
-    /// does not declare. A handler built without this profile keeps the
-    /// defaults it always had.
+    /// does not declare.
     Production,
+
+    /// For a multi-agent delegation fleet requiring distributed halts, work
+    /// leases, parked-task reaping, and signed outbound content provenance.
+    ///
+    /// Enforces every requirement of [`Profile::Production`] plus:
+    /// * a [`HaltStore`](crate::store::HaltStore) is set (`with_halt_store`);
+    /// * a [`LeaseStore`](crate::store::LeaseStore) is set (`with_lease_store`);
+    /// * turn claims and parked-task listing are enabled so the reaper ends
+    ///   lapsed or halted parked tasks;
+    /// * an outbound content signer or key provider is set (`with_content_signer`
+    ///   or `with_content_key_provider`, feature `signing`) supporting local
+    ///   keys, async KMS/HSM [`JwsSigner`](a2a_protocol_types::signing::JwsSigner),
+    ///   or rotating [`KeyProvider`](a2a_protocol_types::signing::KeyProvider)
+    ///   (classical or RFC 9964 ML-DSA).
+    DelegatedFleet,
 
     /// For a deployment that serves several tenants and must not let one reach
     /// another's work, or take its capacity (adversarial review, 2026-11-12).
@@ -164,9 +157,9 @@ pub enum Profile {
     /// * a task store is set
     ///   ([`with_task_store`](crate::RequestHandlerBuilder::with_task_store))
     ///   whose state outlives this process
-    ///   ([`TaskStore::durability`](crate::store::TaskStore::durability) is
+    ///   ([`TaskRepository::durability`](crate::store::TaskRepository::durability) is
     ///   `Persistent`), and whose `health` reaches its backend
-    ///   ([`TaskStore::health_verified`](crate::store::TaskStore::health_verified));
+    ///   ([`TaskRepository::health_verified`](crate::store::TaskRepository::health_verified));
     /// * when the agent card declares push notifications, a push-config store
     ///   and a push outbox are set and both are `Persistent`: otherwise a
     ///   webhook registered, or a delivery owed, is lost with the process;
@@ -210,7 +203,7 @@ pub enum Profile {
     ///   and seals what records say about people (`AuditLog::with_privacy`):
     ///   it needs the `audit` and `encryption` features;
     /// * the task store seals task content
-    ///   ([`TaskStore::seals_content`](crate::store::TaskStore::seals_content),
+    ///   ([`TaskRepository::seals_content`](crate::store::TaskRepository::seals_content),
     ///   as `EncryptedTaskStore` does), or the deployment declared
     ///   [`ExternalControl::EncryptionAtRest`];
     /// * file URLs naming a private address are refused
@@ -243,6 +236,7 @@ pub(crate) enum ProfileKind {
     #[cfg(feature = "audit")]
     Auditable,
     Production,
+    DelegatedFleet,
     MultiTenant,
     LocalDevelopment,
     DurableProduction,
@@ -358,32 +352,56 @@ mod production_tests {
 
     #[test]
     fn each_missing_piece_is_named() {
-        let anonymous = base()
-            .with_halt_store(InMemoryHaltStore::new())
-            .with_lease_store(InMemoryLeaseStore::new());
+        // Profile::Production requires authentication (and checks halt/lease
+        // invariants when halt/lease stores are configured), without forcing
+        // HaltStore / LeaseStore / ContentSigner on ordinary stateless agents.
+        let anonymous = base();
         assert!(refusal(anonymous).contains("authenticating interceptor"));
 
-        let unhaltable = base()
+        base()
+            .with_interceptor(authenticated())
+            .build()
+            .expect("Profile::Production builds with auth and unified task store");
+
+        // Profile::DelegatedFleet enforces HaltStore, LeaseStore, turn claims,
+        // and outbound content signing.
+        let fleet = || {
+            RequestHandlerBuilder::new(Idle)
+                .without_agent_card()
+                .with_profile(Profile::DelegatedFleet)
+        };
+
+        let unhaltable = fleet()
             .with_interceptor(authenticated())
             .with_lease_store(InMemoryLeaseStore::new());
         assert!(refusal(unhaltable).contains("with_halt_store"));
 
-        let unleased = base()
+        let unleased = fleet()
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new());
         assert!(refusal(unleased).contains("with_lease_store"));
 
         // No turn claims: no reaper ends a parked task (2026-11-28 review).
         // The in-memory task store hands out none; nor does one turned off.
-        let unreaped = base()
+        let unreaped = fleet()
             .with_interceptor(authenticated())
             .with_halt_store(InMemoryHaltStore::new())
             .with_lease_store(InMemoryLeaseStore::new());
         assert!(refusal(unreaped).contains("needs turn claims"));
-        let off = unsigned().without_turn_claims();
+        let off = fleet()
+            .with_interceptor(authenticated())
+            .with_halt_store(InMemoryHaltStore::new())
+            .with_lease_store(InMemoryLeaseStore::new())
+            .with_turn_claims(InMemoryTurnClaims::new())
+            .without_turn_claims();
         assert!(refusal(off).contains("needs turn claims"));
 
-        let why = refusal(unsigned());
+        let unsigned_fleet = fleet()
+            .with_interceptor(authenticated())
+            .with_halt_store(InMemoryHaltStore::new())
+            .with_lease_store(InMemoryLeaseStore::new())
+            .with_turn_claims(InMemoryTurnClaims::new());
+        let why = refusal(unsigned_fleet);
         assert!(why.contains("content signer"), "{why}");
         // Without the feature, the refusal says how to get one.
         assert_eq!(
@@ -563,10 +581,10 @@ mod tests {
             .with_lease_store(InMemoryLeaseStore::new())
             .share_tasks_across_callers();
         assert!(refusal(unsigned).contains("with_signer"));
-        // And Auditable applied after Production keeps Production's.
+        // And Auditable applied after DelegatedFleet keeps DelegatedFleet's.
         let unleased = RequestHandlerBuilder::new(Idle)
             .without_agent_card()
-            .with_profile(Profile::Production)
+            .with_profile(Profile::DelegatedFleet)
             .with_profile(Profile::Auditable(log(true, true)))
             .allow_ephemeral_audit_store()
             .with_interceptor(authenticated())

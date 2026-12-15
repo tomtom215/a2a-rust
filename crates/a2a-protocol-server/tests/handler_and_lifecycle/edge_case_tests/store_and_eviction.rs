@@ -26,16 +26,18 @@ async fn task_store_eviction_on_write() {
                 TaskStatus::new(TaskState::Working)
             },
         );
-        a2a_protocol_server::TaskStore::save(&store, &task)
+        a2a_protocol_server::TaskRepository::save(&store, &task)
             .await
             .unwrap();
     }
 
     // The oldest completed task should have been evicted
-    let list =
-        a2a_protocol_server::TaskStore::list(&store, &ListTasksParams::new().with_page_size(50))
-            .await
-            .unwrap();
+    let list = a2a_protocol_server::TaskRepository::list(
+        &store,
+        &ListTasksParams::new().with_page_size(50),
+    )
+    .await
+    .unwrap();
     assert_eq!(list.tasks.len(), 2, "should have evicted one task");
 }
 
@@ -67,7 +69,7 @@ async fn task_store_background_eviction() {
         ContextId::new("ctx"),
         TaskStatus::new(TaskState::Completed),
     );
-    a2a_protocol_server::TaskStore::save(&store, &task)
+    a2a_protocol_server::TaskRepository::save(&store, &task)
         .await
         .unwrap();
 
@@ -78,7 +80,7 @@ async fn task_store_background_eviction() {
     store.run_eviction().await;
 
     // Task should be evicted
-    let result = a2a_protocol_server::TaskStore::get(&store, &TaskId::new("evict-me"))
+    let result = a2a_protocol_server::TaskRepository::get(&store, &TaskId::new("evict-me"))
         .await
         .unwrap();
     assert!(result.is_none(), "expired task should have been evicted");

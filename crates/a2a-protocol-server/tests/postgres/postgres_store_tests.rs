@@ -23,14 +23,12 @@ use crate::aes_gcm;
 
 use crate::list_proto;
 
-use a2a_protocol_server::push::{
-    PostgresPushConfigStore, PushConfigStore, TenantAwarePostgresPushConfigStore,
-};
+use a2a_protocol_server::push::{PostgresPushConfigStore, PushConfigStore};
 use a2a_protocol_server::store::ArtifactDelta;
 use a2a_protocol_server::store::tenant::TenantContext;
 use a2a_protocol_server::store::{
-    BUILTIN_PG_MIGRATIONS, PgMigrationRunner, PostgresTaskStore, RecordedEvent, RetentionPolicy,
-    TaskStore, TenantAwarePostgresTaskStore,
+    BUILTIN_PG_MIGRATIONS, EventLog, IdempotencyStore, PgMigrationRunner, PostgresTaskStore,
+    RecordedEvent, RetentionPolicy, TaskRepository, TaskStore,
 };
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
@@ -140,7 +138,7 @@ fn make_push_config(task_id: &str) -> TaskPushNotificationConfig {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_store_advertises_idempotency_support() {
     let db = TestDb::create("tenant_idem_support").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -160,18 +158,23 @@ async fn tenant_postgres_store_advertises_idempotency_support() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn only_the_tenant_aware_postgres_stores_isolate_tenants() {
     let db = TestDb::create("isolates_tenants").await;
-    let tasks = TenantAwarePostgresTaskStore::new(&db.url)
+    let tasks = PostgresTaskStore::new(&db.url)
         .await
         .expect("tenant task store");
-    let configs = TenantAwarePostgresPushConfigStore::new(&db.url)
+    let configs = PostgresPushConfigStore::new(&db.url)
         .await
         .expect("tenant push store");
     assert!(tasks.isolates_tenants() && configs.isolates_tenants());
-    let plain_tasks = PostgresTaskStore::new(&db.url).await.expect("task store");
-    let plain_configs = PostgresPushConfigStore::new(&db.url)
-        .await
-        .expect("push store");
-    assert!(!plain_tasks.isolates_tenants() && !plain_configs.isolates_tenants());
+    // Default partition ("") is isolated from named tenants on the unified store.
+    let t = make_task("iso-shared", "ctx");
+    tasks.save(&t).await.expect("save default");
+    assert!(
+        TenantContext::scope("tenant-other", tasks.get(&t.id))
+            .await
+            .expect("get other")
+            .is_none(),
+        "default partition must not leak into a named tenant"
+    );
     db.drop_db().await;
 }
 
@@ -230,7 +233,7 @@ async fn postgres_push_store_seals_its_configs() {
         .with_cipher(std::sync::Arc::new(aes_gcm::Aes256Gcm::new(&[42; 32])));
     store.set(secret_push_config()).await.expect("set");
 
-    assert_sealed(&only_stored_value(&db.url, "push_configs").await);
+    assert_sealed(&only_stored_value(&db.url, "tenant_push_configs").await);
     let read = store
         .get("task-1", "cfg-1")
         .await
@@ -244,7 +247,7 @@ async fn postgres_push_store_seals_its_configs() {
         .connect(&db.url)
         .await
         .expect("connect");
-    sqlx::query("UPDATE push_configs SET task_id = 'task-2'")
+    sqlx::query("UPDATE tenant_push_configs SET task_id = 'task-2'")
         .execute(&pool)
         .await
         .expect("move");
@@ -260,7 +263,7 @@ async fn postgres_push_store_seals_its_configs() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_push_store_seals_each_config_to_its_tenant() {
     let db = TestDb::create("tenant_push_sealed").await;
-    let store = TenantAwarePostgresPushConfigStore::new(&db.url)
+    let store = PostgresPushConfigStore::new(&db.url)
         .await
         .expect("push store")
         .with_cipher(std::sync::Arc::new(aes_gcm::Aes256Gcm::new(&[42; 32])));
@@ -498,7 +501,7 @@ async fn a_malformed_page_token_is_invalid_params_and_a_deleted_tasks_token_resu
     let plain = PostgresTaskStore::with_migrations(&db.url)
         .await
         .expect("open postgres store");
-    let tenants = TenantAwarePostgresTaskStore::new(&db.url)
+    let tenants = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -559,7 +562,7 @@ async fn a_status_timestamp_in_year_zero_pages_and_filters_like_any_other() -> A
     let plain = PostgresTaskStore::with_migrations(&db.url)
         .await
         .expect("open postgres store");
-    let tenants = TenantAwarePostgresTaskStore::new(&db.url)
+    let tenants = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -845,7 +848,7 @@ async fn push_count_spans_tasks() -> A2aResult<()> {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_push_count_is_per_tenant() -> A2aResult<()> {
     let db = TestDb::create("tenant_push_count").await;
-    let store = TenantAwarePostgresPushConfigStore::new(&db.url)
+    let store = PostgresPushConfigStore::new(&db.url)
         .await
         .expect("open tenant postgres push store");
     TenantContext::scope("acme", async {
@@ -892,7 +895,7 @@ async fn push_upsert() -> A2aResult<()> {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_task_store_isolates_tenants() {
     let db = TestDb::create("tenant_tasks").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant postgres store");
 
@@ -935,7 +938,7 @@ async fn tenant_task_store_isolates_tenants() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_task_insert_if_absent_reports_insertion_and_is_tenant_scoped() {
     // Kills all three survivors on `result.rows_affected() > 0` in
-    // TenantAwarePostgresTaskStore::insert_if_absent — `> 0` mutated to `< 0`,
+    // PostgresTaskStore::insert_if_absent — `> 0` mutated to `< 0`,
     // `== 0` and `>= 0`.
     //
     // `rows_affected()` is a u64, so `< 0` is never true and `>= 0` is always
@@ -949,7 +952,7 @@ async fn tenant_task_insert_if_absent_reports_insertion_and_is_tenant_scoped() {
     // tenant one but only through save/get/list. The method was reachable by
     // neither.
     let db = TestDb::create("tenant_insert_if_absent").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant postgres store");
 
@@ -994,7 +997,7 @@ async fn tenant_task_insert_if_absent_reports_insertion_and_is_tenant_scoped() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_push_store_isolates_tenants() {
     let db = TestDb::create("tenant_push").await;
-    let store = TenantAwarePostgresPushConfigStore::new(&db.url)
+    let store = PostgresPushConfigStore::new(&db.url)
         .await
         .expect("open tenant postgres push store");
 
@@ -1046,7 +1049,7 @@ async fn tenant_push_store_isolates_tenants() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_task_store_filters_paginates_deletes_and_counts() -> A2aResult<()> {
     let db = TestDb::create("tenant_list").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant postgres store");
 
@@ -1162,7 +1165,7 @@ async fn tenant_task_store_filters_paginates_deletes_and_counts() -> A2aResult<(
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn push_config_stores_list_delete_and_count() -> A2aResult<()> {
     let db = TestDb::create("push_list_count").await;
-    let tenant_store = TenantAwarePostgresPushConfigStore::new(&db.url)
+    let tenant_store = PostgresPushConfigStore::new(&db.url)
         .await
         .expect("open tenant postgres push store");
 
@@ -1616,7 +1619,7 @@ async fn retention_deletes_only_aged_terminal_tasks() -> A2aResult<()> {
     }
     let mut fresh = make_task("done-new", "ctx");
     fresh.status = TaskStatus::new(TaskState::Completed);
-    backdate(&db.url, "tasks", 7_200, None).await;
+    backdate(&db.url, "tenant_tasks", 7_200, None).await;
     store.save(&fresh).await?; // saved after the backdate, so it stays young
 
     let report = store
@@ -1659,7 +1662,7 @@ async fn retention_batches_and_reports_an_incomplete_sweep() -> A2aResult<()> {
         t.status = TaskStatus::new(TaskState::Completed);
         store.save(&t).await?;
     }
-    backdate(&db.url, "tasks", 7_200, None).await;
+    backdate(&db.url, "tenant_tasks", 7_200, None).await;
 
     let policy = RetentionPolicy::new(Duration::from_secs(3_600))
         .with_batch_size(2)
@@ -1685,7 +1688,7 @@ async fn retention_batches_and_reports_an_incomplete_sweep() -> A2aResult<()> {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn retention_does_not_cross_tenants() -> A2aResult<()> {
     let db = TestDb::create("retention_tenant").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant store");
 
@@ -1837,7 +1840,7 @@ async fn tenant_idempotency_holder_is_read_in_its_own_tenant() {
     use a2a_protocol_types::message::MessageId;
 
     let db = TestDb::create("tenant_idem_holder").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -2062,7 +2065,7 @@ async fn idempotency_keys_are_scoped_per_tenant() {
     // the second tenant's identical key replay to the first tenant's task — a
     // cross-tenant read, not merely a missed deduplication.
     let db = TestDb::create("idem_tenant").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant store");
 
@@ -2415,7 +2418,7 @@ async fn postgres_migration_runner_creates_the_event_table_too() -> A2aResult<()
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_store_advertises_event_log_support() {
     let db = TestDb::create("t_evlog_support").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -2439,7 +2442,7 @@ async fn tenant_postgres_release_frees_the_key_in_its_own_tenant_only() {
     use a2a_protocol_types::message::MessageId;
 
     let db = TestDb::create("t_idem_release").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -2489,7 +2492,7 @@ async fn tenant_postgres_release_frees_the_key_in_its_own_tenant_only() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_the_log_reports_its_earliest_position_per_tenant() {
     let db = TestDb::create("t_evlog_earliest").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
     let id = TaskId("shared".into());
@@ -2541,7 +2544,7 @@ async fn tenant_postgres_the_log_reports_its_earliest_position_per_tenant() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_event_log_is_scoped_per_tenant() {
     let db = TestDb::create("t_evlog_scope").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -2614,7 +2617,7 @@ async fn tenant_postgres_event_log_is_scoped_per_tenant() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_events_round_trip_and_delete_is_tenant_scoped() {
     let db = TestDb::create("t_evlog_rt").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -2684,7 +2687,7 @@ async fn tenant_postgres_events_round_trip_and_delete_is_tenant_scoped() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_retention_takes_the_event_log_with_it() {
     let db = TestDb::create("t_evlog_retention").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware postgres store");
 
@@ -2792,7 +2795,7 @@ async fn postgres_a_non_positive_position_is_refused_by_the_schema() {
 
     for bad in [0_i64, -1] {
         let err = sqlx::query(
-            "INSERT INTO task_events (task_id, seq, payload) VALUES ($1, $2, $3::jsonb)",
+            "INSERT INTO tenant_task_events (tenant_id, task_id, seq, payload) VALUES ('', $1, $2, $3::jsonb)",
         )
         .bind("t1")
         .bind(bad)
@@ -2815,7 +2818,9 @@ async fn postgres_a_non_positive_position_is_refused_by_the_schema() {
     }
 
     // The counter-test: 1 is the first legitimate position and must be taken.
-    sqlx::query("INSERT INTO task_events (task_id, seq, payload) VALUES ($1, $2, $3::jsonb)")
+    sqlx::query(
+        "INSERT INTO tenant_task_events (tenant_id, task_id, seq, payload) VALUES ('', $1, $2, $3::jsonb)",
+    )
         .bind("t1")
         .bind(1_i64)
         .bind("{}")
@@ -2938,7 +2943,7 @@ async fn postgres_a_replay_is_not_reported_but_a_second_writer_is() -> A2aResult
 async fn tenant_postgres_a_replay_is_not_reported_but_a_second_writer_is() {
     let db = TestDb::create("tenant_evlog_classify").await;
     let recorder = std::sync::Arc::new(RecordingMetrics::default());
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant postgres store")
         .with_metrics(a2a_protocol_server::metrics::MetricsHandle::from_arc(
@@ -3022,7 +3027,8 @@ async fn postgres_the_sweep_expires_old_keys_and_keeps_recent_ones() {
         .await
         .expect("connect");
     sqlx::query(
-        "UPDATE idempotency_keys SET created_at = now() - interval '2 hours' WHERE key = $1",
+        "UPDATE tenant_idempotency_keys SET created_at = now() - interval '2 hours' \
+         WHERE tenant_id = '' AND key = $1",
     )
     .bind(OLD_KEY)
     .execute(&pool)
@@ -3055,11 +3061,12 @@ async fn postgres_the_sweep_expires_old_keys_and_keeps_recent_ones() {
         report.batches, 1,
         "the one key pass that deleted a row is charged for"
     );
-    let remaining: Vec<String> =
-        sqlx::query_scalar::<_, String>("SELECT key FROM idempotency_keys")
-            .fetch_all(&pool)
-            .await
-            .expect("remaining");
+    let remaining: Vec<String> = sqlx::query_scalar::<_, String>(
+        "SELECT key FROM tenant_idempotency_keys WHERE tenant_id = ''",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("remaining");
     assert_eq!(
         remaining,
         vec![NEW_KEY.to_owned()],
@@ -3079,7 +3086,7 @@ async fn tenant_postgres_key_expiry_is_scoped_to_age_not_tenant() {
     const KEY: &str = "8f14e45fceea167a5a36dedd4bea2543";
 
     let db = TestDb::create("tenant_key_expiry").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant postgres store");
 
@@ -3202,15 +3209,18 @@ async fn postgres_sweep_skips_rows_another_sweep_holds() {
             .await
             .expect("claim");
     }
-    backdate(&db.url, "tasks", 7_200, None).await;
-    backdate_keys(&db.url, "idempotency_keys", None).await;
+    backdate(&db.url, "tenant_tasks", 7_200, None).await;
+    backdate_keys(&db.url, "tenant_idempotency_keys", None).await;
 
     let holder = hold_row_locks(
         &db.url,
         &[
-            ("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE", "t2"),
             (
-                "SELECT 1 FROM idempotency_keys WHERE key = $1 FOR UPDATE",
+                "SELECT 1 FROM tenant_tasks WHERE tenant_id = '' AND id = $1 FOR UPDATE",
+                "t2",
+            ),
+            (
+                "SELECT 1 FROM tenant_idempotency_keys WHERE tenant_id = '' AND key = $1 FOR UPDATE",
                 "key-2",
             ),
         ],
@@ -3251,7 +3261,7 @@ async fn postgres_sweep_skips_rows_another_sweep_holds() {
 #[ignore = "requires a live PostgreSQL server (set A2A_TEST_POSTGRES_URL)"]
 async fn tenant_postgres_sweep_skips_rows_another_sweep_holds() {
     let db = TestDb::create("tenant_sweep_skips_locked").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
+    let store = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant postgres store");
     for i in 0..5 {
@@ -3456,9 +3466,9 @@ async fn start_everything_at_once(url: &str, per_kind: usize) -> Vec<StartResult
         });
         let u = url.to_owned();
         set.spawn(async move {
-            let r = TenantAwarePostgresTaskStore::new(&u).await;
+            let r = PostgresTaskStore::new(&u).await;
             (
-                "TenantAwarePostgresTaskStore::new",
+                "PostgresTaskStore::new",
                 r.map(drop).map_err(|e| e.to_string()),
             )
         });
@@ -3472,9 +3482,9 @@ async fn start_everything_at_once(url: &str, per_kind: usize) -> Vec<StartResult
         });
         let u = url.to_owned();
         set.spawn(async move {
-            let r = TenantAwarePostgresPushConfigStore::new(&u).await;
+            let r = PostgresPushConfigStore::new(&u).await;
             (
-                "TenantAwarePostgresPushConfigStore::new",
+                "PostgresPushConfigStore::new",
                 r.map(drop).map_err(|e| e.to_string()),
             )
         });
@@ -3567,12 +3577,12 @@ async fn caller_isolation_holds_on_the_tenant_postgres_stores() {
     let handler = RequestHandlerBuilder::new(IsolationWorker)
         .without_agent_card()
         .with_task_store(
-            TenantAwarePostgresTaskStore::new(&db.url)
+            PostgresTaskStore::new(&db.url)
                 .await
                 .expect("tenant task store"),
         )
         .with_push_config_store(
-            TenantAwarePostgresPushConfigStore::new(&db.url)
+            PostgresPushConfigStore::new(&db.url)
                 .await
                 .expect("tenant push store"),
         )
@@ -3629,7 +3639,7 @@ async fn postgres_list_follows_the_proto() {
     let db = TestDb::create("list_proto").await;
     let plain = PostgresTaskStore::new(&db.url).await.expect("open store");
     list_proto::list_follows_the_proto(&plain).await;
-    let tenant = TenantAwarePostgresTaskStore::new(&db.url)
+    let tenant = PostgresTaskStore::new(&db.url)
         .await
         .expect("open tenant-aware store");
     list_proto::list_follows_the_proto(&tenant).await;
@@ -3646,9 +3656,7 @@ async fn postgres_list_follows_the_proto() {
 async fn tenant_pg_task_store_moves_a_callers_partition_whole() {
     use a2a_protocol_server::store::{IdempotencyClaim, caller_keys};
     let db = TestDb::create("caller_keys_tasks").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
-        .await
-        .expect("open store");
+    let store = PostgresTaskStore::new(&db.url).await.expect("open store");
     let msg = MessageId::new("m-1");
     TenantContext::scope("acme\u{1f}alice", async {
         store.save(&make_task("t-1", "c-1")).await.unwrap();
@@ -3732,7 +3740,7 @@ async fn tenant_pg_task_store_moves_a_callers_partition_whole() {
 async fn tenant_pg_push_store_seals_a_moved_config_again() {
     use a2a_protocol_server::store::caller_keys;
     let db = TestDb::create("caller_keys_push").await;
-    let store = TenantAwarePostgresPushConfigStore::new(&db.url)
+    let store = PostgresPushConfigStore::new(&db.url)
         .await
         .expect("open store")
         .with_cipher(std::sync::Arc::new(aes_gcm::Aes256Gcm::new(&[42; 32])));

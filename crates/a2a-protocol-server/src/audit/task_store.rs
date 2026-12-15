@@ -12,7 +12,7 @@ use std::sync::Arc;
 use a2a_protocol_extensions::audit::{AuditRecord, digest_of, kind};
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::StreamResponse;
-use a2a_protocol_types::message::{Message, MessageId};
+use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
@@ -21,7 +21,9 @@ use super::interceptor::append_or_report;
 use super::log::AuditLog;
 use crate::metrics::Metrics;
 use crate::store::tenant::TenantContext;
-use crate::store::{ArtifactDelta, IdempotencyClaim, IdempotencyHolder, RecordedEvent, TaskStore};
+use crate::store::{
+    ArtifactDelta, EventBus, EventLog, IdempotencyStore, RecordedEvent, TaskRepository, TaskStore,
+};
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
@@ -103,7 +105,7 @@ impl AuditedTaskStore {
     }
 }
 
-impl TaskStore for AuditedTaskStore {
+impl TaskRepository for AuditedTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
         self.inner.adopt_metrics(metrics);
     }
@@ -178,10 +180,6 @@ impl TaskStore for AuditedTaskStore {
         self.inner.isolates_tenants()
     }
 
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-
     fn database(&self) -> Option<crate::store::StoreDatabase> {
         self.inner.database()
     }
@@ -196,46 +194,6 @@ impl TaskStore for AuditedTaskStore {
 
     fn seals_content(&self) -> bool {
         self.inner.seals_content()
-    }
-
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-
-    fn claim_idempotency_key_for<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-        fingerprint: &'a crate::store::RequestFingerprint,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner
-            .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
-    }
-
-    fn binds_request_content(&self) -> bool {
-        self.inner.binds_request_content()
-    }
-
-    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key(key)
-    }
-
-    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key_for(key, task_id)
-    }
-
-    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
-        self.inner.commit_idempotency_key(key, task_id)
-    }
-
-    fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
-        self.inner.idempotency_holder(key)
     }
 
     fn save_artifact_delta<'a>(&'a self, task: &'a Task, delta: ArtifactDelta) -> Fut<'a, ()> {
@@ -267,56 +225,6 @@ impl TaskStore for AuditedTaskStore {
         self.inner.save_appending_history(task, messages, limit)
     }
 
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
-    }
-
-    fn append_event<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        seq: u64,
-        event: &'a StreamResponse,
-    ) -> Fut<'a, ()> {
-        Box::pin(async move {
-            self.inner.append_event(task_id, seq, event).await?;
-            self.record_event(task_id, seq, event).await;
-            Ok(())
-        })
-    }
-
-    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(task_id)
-    }
-
-    fn read_events<'a>(
-        &'a self,
-        task_id: &'a TaskId,
-        after_seq: u64,
-        limit: usize,
-    ) -> Fut<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(task_id, after_seq, limit)
-    }
-
-    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<crate::store::EventHold> {
-        self.inner.hold_events(task_id, after)
-    }
-
-    fn watch_event_log(&self, task_id: &TaskId) -> Option<crate::store::LogWatch> {
-        self.inner.watch_event_log(task_id)
-    }
-
-    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.inner.earliest_event_seq(task_id)
-    }
-
-    fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
-        self.inner.event_log_covers(task_id, after_seq)
-    }
-
-    fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
-        self.inner.trim_event_log(task_id, below)
-    }
-
     fn erase_caller_partitions<'a>(
         &'a self,
         caller: &'a str,
@@ -329,6 +237,96 @@ impl TaskStore for AuditedTaskStore {
         caller: &'a str,
     ) -> Fut<'a, Vec<crate::store::caller_keys::ExportedTask>> {
         self.inner.export_caller(caller)
+    }
+}
+
+impl EventLog for AuditedTaskStore {
+    fn append_event<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        seq: u64,
+        event: &'a StreamResponse,
+    ) -> Fut<'a, ()> {
+        Box::pin(async move {
+            let Some(log) = self.inner.event_log() else {
+                return Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ));
+            };
+            log.append_event(task_id, seq, event).await?;
+            self.record_event(task_id, seq, event).await;
+            Ok(())
+        })
+    }
+
+    fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ))
+            });
+        };
+        log.last_event_seq(task_id)
+    }
+
+    fn read_events<'a>(
+        &'a self,
+        task_id: &'a TaskId,
+        after_seq: u64,
+        limit: usize,
+    ) -> Fut<'a, Vec<RecordedEvent>> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store keeps no event log",
+                ))
+            });
+        };
+        log.read_events(task_id, after_seq, limit)
+    }
+
+    fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<crate::store::EventHold> {
+        self.inner.event_log()?.hold_events(task_id, after)
+    }
+
+    fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async { Ok(None) });
+        };
+        log.earliest_event_seq(task_id)
+    }
+
+    fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async { Ok(true) });
+        };
+        log.event_log_covers(task_id, after_seq)
+    }
+
+    fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
+        let Some(log) = self.inner.event_log() else {
+            return Box::pin(async {
+                Err(a2a_protocol_types::error::A2aError::unsupported_operation(
+                    "this task store cannot trim its event log",
+                ))
+            });
+        };
+        log.trim_event_log(task_id, below)
+    }
+}
+
+impl TaskStore for AuditedTaskStore {
+    fn event_log(&self) -> Option<&dyn EventLog> {
+        self.inner.event_log().map(|_| self as &dyn EventLog)
+    }
+
+    fn idempotency_store(&self) -> Option<&dyn IdempotencyStore> {
+        self.inner.idempotency_store()
+    }
+
+    fn event_bus(&self) -> Option<&dyn EventBus> {
+        self.inner.event_bus()
     }
 }
 

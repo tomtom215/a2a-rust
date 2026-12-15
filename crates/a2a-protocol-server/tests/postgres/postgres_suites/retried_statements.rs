@@ -10,9 +10,7 @@ mod shared;
 
 use std::time::Duration;
 
-use a2a_protocol_server::store::{
-    PostgresTaskStore, TaskStore, TenantAwarePostgresTaskStore, TenantContext,
-};
+use a2a_protocol_server::store::{PostgresTaskStore, TaskRepository, TenantContext};
 use shared::every_write_twice;
 
 const URL_ENV: &str = "A2A_TEST_POSTGRES_URL";
@@ -65,9 +63,7 @@ async fn every_retried_task_store_write_run_twice_leaves_what_one_run_leaves() {
 #[ignore = "needs a live PostgreSQL (see the module docs)"]
 async fn the_tenant_postgres_store_too() {
     let db = Scratch::create("tenant_store").await;
-    let store = TenantAwarePostgresTaskStore::new(&db.url)
-        .await
-        .expect("store");
+    let store = PostgresTaskStore::new(&db.url).await.expect("store");
     TenantContext::scope("tenant-a", every_write_twice(&store)).await;
     db.drop_db().await;
 }

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_sdk::server::CancellationToken;
-use a2a_protocol_sdk::server::store::{RetentionPolicy, TenantAwarePostgresTaskStore};
+use a2a_protocol_sdk::server::store::{RetentionPolicy, PostgresTaskStore};
 
 /// How long a finished task is kept unless `TASK_RETENTION_HOURS` says otherwise.
 pub const DEFAULT_RETENTION_HOURS: u64 = 168;
@@ -58,7 +58,7 @@ pub fn from_hours(raw: Option<&str>) -> Result<Option<Duration>, String> {
 /// One sweep: deletes the terminal tasks last updated more than `max_age` ago
 /// (and the idempotency keys that outlived them), in bounded batches. How many
 /// tasks it deleted.
-pub async fn sweep(store: &TenantAwarePostgresTaskStore, max_age: Duration) -> Result<u64, String> {
+pub async fn sweep(store: &PostgresTaskStore, max_age: Duration) -> Result<u64, String> {
     let policy = RetentionPolicy::new(max_age)
         .with_batch_size(BATCH_SIZE)
         .with_max_batches(MAX_BATCHES);
@@ -73,7 +73,7 @@ pub async fn sweep(store: &TenantAwarePostgresTaskStore, max_age: Duration) -> R
 /// is logged and tried again next time; the earlier batches of a sweep that
 /// failed part way stay deleted.
 pub async fn run(
-    store: Arc<TenantAwarePostgresTaskStore>,
+    store: Arc<PostgresTaskStore>,
     max_age: Duration,
     shutdown: CancellationToken,
 ) {

@@ -16,7 +16,7 @@ use std::task::{Context, Poll, Waker};
 
 use a2a_protocol_types::message::Part;
 
-use crate::store::encrypted::{Aes256GcmCipher, ContentCipher, Sealer};
+use crate::store::encrypted::{AeadCipher, Aes256GcmCipher, Sealer};
 
 /// The key the fuzz ring seals with, under the id `"k"`.
 pub const FUZZ_KEY: [u8; 32] = [0x5a; 32];
@@ -48,13 +48,13 @@ fn ring() -> Option<&'static Arc<Aes256GcmCipher>> {
 /// `Aes256GcmCipher::seal` under the fuzz ring.
 #[must_use]
 pub fn ring_seal(plaintext: &[u8], context: &[u8]) -> Option<Vec<u8>> {
-    block_on(ContentCipher::seal(&**ring()?, plaintext.to_vec(), context)).ok()
+    block_on(AeadCipher::seal(&**ring()?, plaintext.to_vec(), context)).ok()
 }
 
 /// `Aes256GcmCipher::open` under the fuzz ring.
 #[must_use]
 pub fn ring_open(sealed: &[u8], context: &[u8]) -> Option<Vec<u8>> {
-    block_on(ContentCipher::open(&**ring()?, sealed.to_vec(), context)).ok()
+    block_on(AeadCipher::open(&**ring()?, sealed.to_vec(), context)).ok()
 }
 
 fn sealer(accept_unsealed: bool) -> Option<Sealer<'static>> {
@@ -79,7 +79,7 @@ pub fn part_open(part: Part, context: &[u8], accept_unsealed: bool) -> Option<Pa
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 fn sealing(accept_unsealed: bool) -> Option<crate::push::cipher::Sealing> {
-    let cipher: Arc<dyn crate::push::PushConfigCipher> = ring()?.clone();
+    let cipher: Arc<dyn crate::push::AeadCipher> = ring()?.clone();
     let sealing = crate::push::cipher::Sealing::default().with_cipher(cipher);
     Some(if accept_unsealed {
         sealing.accepting_unsealed()

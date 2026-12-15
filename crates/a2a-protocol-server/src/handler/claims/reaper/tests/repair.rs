@@ -38,7 +38,7 @@ use tokio_util::task::TaskTracker;
 use super::{remove_sqlite, sqlite_url, task};
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
 use crate::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
-use crate::store::{RecordedEvent, SqliteTaskStore, TaskStore, TurnClaimStore};
+use crate::store::{RecordedEvent, SqliteTaskStore, TaskRepository, TaskStore, TurnClaimStore};
 
 mod faulty;
 pub(super) use faulty::{Fault, Faulty};
@@ -274,6 +274,8 @@ impl Rig {
     pub(super) async fn ending(&self) -> Vec<RecordedEvent> {
         self.store
             .inner
+            .event_log()
+            .expect("event log")
             .read_events(&TaskId::new(self.id.as_str()), 0, 10)
             .await
             .unwrap()

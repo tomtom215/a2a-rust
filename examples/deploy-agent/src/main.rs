@@ -52,11 +52,11 @@ use a2a_protocol_sdk::server::CancellationToken;
 use a2a_protocol_sdk::server::dispatch::CombinedDispatcher;
 use a2a_protocol_sdk::server::otel::OtelMetricsBuilder;
 use a2a_protocol_sdk::server::profile::Profile;
-use a2a_protocol_sdk::server::push::TenantAwarePostgresPushConfigStore;
+use a2a_protocol_sdk::server::push::PostgresPushConfigStore;
 use a2a_protocol_sdk::server::serve::ServeConfig;
 use a2a_protocol_sdk::server::store::{
     InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims, PostgresHaltStore,
-    PostgresLeaseStore, TenantAwarePostgresTaskStore,
+    PostgresLeaseStore, PostgresTaskStore,
 };
 
 // ── The agent ───────────────────────────────────────────────────────────────
@@ -569,7 +569,7 @@ async fn handler_with_shutdown(
     shutdown: CancellationToken,
 ) -> Result<WiredHandler, Box<dyn std::error::Error>> {
     let mut builder = RequestHandlerBuilder::new(DeployAgent).with_agent_card(card(config));
-    let mut retention_target: Option<(Arc<TenantAwarePostgresTaskStore>, Duration)> = None;
+    let mut retention_target: Option<(Arc<PostgresTaskStore>, Duration)> = None;
 
     // Register authentication before rate limiting so `RateLimitInterceptor`
     // keys buckets by verified `CallContext::caller_identity` rather than
@@ -615,8 +615,8 @@ async fn handler_with_shutdown(
             // Tenant-aware stores isolate each authenticated caller's tasks
             // and push configs (spec §13.1), matching `Profile::Production`.
             let (tasks, push) = tokio::join!(
-                TenantAwarePostgresTaskStore::new_with_pool_size(url, config.pool_size),
-                TenantAwarePostgresPushConfigStore::new_with_pool_size(url, config.push_pool_size),
+                PostgresTaskStore::new_with_pool_size(url, config.pool_size),
+                PostgresPushConfigStore::new_with_pool_size(url, config.push_pool_size),
             );
             let tasks = Arc::new(
                 tasks
@@ -659,7 +659,7 @@ async fn handler_with_shutdown(
                 }
                 None => tracing::warn!(
                     "TASK_RETENTION_HOURS=0: finished tasks are kept for ever, so schedule your \
-                     own purge (TenantAwarePostgresTaskStore::purge_expired) or the tables grow \
+                     own purge (PostgresTaskStore::purge_expired) or the tables grow \
                      without bound"
                 ),
             }

@@ -7,7 +7,7 @@
 //! that it survives the snapshot writes happening beside it.
 
 use super::{NoLog, handler_with, send_and_settle, states};
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{EventLog, InMemoryTaskStore, TaskRepository, TaskStore};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 use std::sync::Arc;
@@ -163,13 +163,10 @@ async fn the_log_survives_a_snapshot_rewrite() {
 async fn a_store_without_a_log_says_so_rather_than_pretending() {
     let store = NoLog(Arc::new(InMemoryTaskStore::new()));
     assert!(!store.supports_event_log());
-
-    let id = TaskId::new("t-1");
     assert!(
-        store.last_event_seq(&id).await.is_err(),
-        "the default must refuse rather than report an empty log"
+        store.event_log().is_none(),
+        "a store without a log must expose None rather than a no-op log"
     );
-    assert!(store.read_events(&id, 0, 10).await.is_err());
 }
 
 /// A store that leaves `get_with_position` at its default still finds its

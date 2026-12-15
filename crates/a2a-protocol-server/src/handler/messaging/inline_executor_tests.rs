@@ -288,7 +288,7 @@ struct LockedStore {
     lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-impl crate::store::TaskStore for LockedStore {
+impl crate::store::TaskRepository for LockedStore {
     fn save<'a>(&'a self, task: &'a a2a_protocol_types::task::Task) -> ExecFuture<'a> {
         Box::pin(async move {
             let _held = self.lock.lock().await;
@@ -330,6 +330,8 @@ impl crate::store::TaskStore for LockedStore {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for LockedStore {}
 
 /// Holds `lock` while it writes `Working` and waits a moment, then lets it
 /// go and completes.

@@ -48,12 +48,10 @@ impl LogWake {
 /// the wait is not lost.
 pub type LogWatch = Pin<Box<dyn Future<Output = LogWake> + Send>>;
 
-#[cfg(any(feature = "postgres", test))]
 pub use registry::{LogWakers, key};
 #[cfg(feature = "postgres")]
 pub use registry::{SHARD_COUNT, shard_for_key};
 
-#[cfg(any(feature = "postgres", test))]
 mod registry {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -236,7 +234,6 @@ mod registry {
         }
 
         /// Bitmask of shards (`0..64`) that currently have at least one active waiter.
-        #[cfg(any(feature = "postgres", test))]
         #[allow(dead_code)]
         pub(crate) fn active_mask(&self) -> u64 {
             self.inner.active_mask.load(Ordering::Acquire)
@@ -256,7 +253,6 @@ mod registry {
         }
 
         /// Wakes every waiter on `shard`.
-        #[cfg(any(feature = "postgres", test))]
         #[allow(dead_code)]
         pub(crate) fn resync_shard(&self, shard: u8) {
             self.inner.shard_resync[usize::from(shard) % SHARD_COUNT]

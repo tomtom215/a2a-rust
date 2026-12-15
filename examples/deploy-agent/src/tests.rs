@@ -504,10 +504,10 @@ fn task_retention_is_read_and_refused_like_the_other_configuration() {
 #[ignore = "needs a live PostgreSQL (A2A_TEST_POSTGRES_URL)"]
 async fn the_sweep_deletes_finished_tasks_and_keeps_running_ones() {
     use a2a_protocol_sdk::prelude::{Task, TaskState, TaskStatus};
-    use a2a_protocol_sdk::server::store::{TaskStore, TenantAwarePostgresTaskStore};
+    use a2a_protocol_sdk::server::store::{TaskStore, PostgresTaskStore, TaskRepository};
 
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
-    let store = TenantAwarePostgresTaskStore::new_with_pool_size(&url, 2)
+    let store = PostgresTaskStore::new_with_pool_size(&url, 2)
         .await
         .expect("store");
     let run = std::time::SystemTime::now()
@@ -545,8 +545,8 @@ async fn the_sweep_deletes_finished_tasks_and_keeps_running_ones() {
 }
 
 /// Full production startup over real PostgreSQL: `Profile::Production` with
-/// `BearerTokenAuthInterceptor`, `TenantAwarePostgresTaskStore`,
-/// `TenantAwarePostgresPushConfigStore`, `PostgresHaltStore`, and
+/// `BearerTokenAuthInterceptor`, `PostgresTaskStore`,
+/// `PostgresPushConfigStore`, `PostgresHaltStore`, and
 /// `PostgresLeaseStore` starts cleanly, serves authenticated requests, rejects
 /// unauthenticated ones, and isolates callers' tasks.
 #[tokio::test]

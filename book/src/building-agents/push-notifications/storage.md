@@ -51,21 +51,22 @@ RequestHandlerBuilder::new(executor)
 A push config carries secrets: the client's `token`, and the `credentials` the
 agent presents to the webhook. The SQL push-config stores keep each config as
 JSON, so without more they hold both in the clear (spec §13.2: agents SHOULD
-store them securely). Give a store a `PushConfigCipher` and it writes each
+store them securely). Give a store an `AeadCipher` and it writes each
 config sealed, as `a2a-sealed:v1:<base64>`, and opens it on read:
 
 ```rust,no_run
 # use std::future::Future;
 # use std::pin::Pin;
 # use std::sync::Arc;
-use a2a_protocol_server::push::{PushConfigCipher, SqlitePushConfigStore};
+use a2a_protocol_server::push::SqlitePushConfigStore;
+use a2a_protocol_types::cipher::AeadCipher;
 use a2a_protocol_types::error::A2aResult;
 
 /// An AEAD (AES-256-GCM, ChaCha20-Poly1305) whose key your KMS holds,
 /// authenticating `context` as associated data.
 struct KmsCipher;
 
-impl PushConfigCipher for KmsCipher {
+impl AeadCipher for KmsCipher {
     fn seal<'a>(
         &'a self,
         plaintext: Vec<u8>,
@@ -96,10 +97,10 @@ let store = SqlitePushConfigStore::new("sqlite:push.db?mode=rwc")
 ### Built-in AES-256-GCM cipher
 
 With the `encryption` feature (plus `sqlite` or `postgres`), the server crate
-ships `a2a_protocol_server::store::encrypted::Aes256GcmCipher` — a `ring`-backed
-AES-256-GCM keyring that implements both `ContentCipher` (for
-`EncryptedTaskStore`) and `PushConfigCipher` (for SQL push-config stores and
-push outboxes):
+ships `a2a_protocol_server::store::encrypted::Aes256GcmCipher` — an audited
+AES-256-GCM keyring that implements the unified `AeadCipher` trait across
+`EncryptedTaskStore`, SQL push-config stores, push outboxes, delegation
+journals, and turn checkpoint stores:
 
 ```rust,no_run
 # async fn f(key: [u8; 32], old_key: [u8; 32]) -> Result<(), Box<dyn std::error::Error>> {
@@ -122,7 +123,7 @@ let store = SqlitePushConfigStore::new("sqlite:push.db?mode=rwc")
 copies after expansion, supports seamless key rotation via `with_key`, and
 enforces NIST SP 800-38D's 2^32 random-nonce seal budget by default (adjustable
 per replica via `with_seal_limit` and observable via `seal_count()`). For keys
-held in an external KMS or HSM, implement `PushConfigCipher` directly as shown
+held in an external KMS or HSM, implement `AeadCipher` directly as shown
 with `KmsCipher` above.
 
 - **The context binds a config to its row**: the JSON array

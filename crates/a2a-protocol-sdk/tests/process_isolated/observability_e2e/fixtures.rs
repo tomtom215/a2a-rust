@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use a2a_protocol_sdk::server::store::InMemoryTaskStore;
-use a2a_protocol_sdk::server::{EventEmitter, TaskStore, agent_executor};
+use a2a_protocol_sdk::server::{EventEmitter, agent_executor};
 use a2a_protocol_sdk::types::params::ListTasksParams;
 use a2a_protocol_sdk::types::responses::TaskListResponse;
 use a2a_protocol_sdk::types::{
@@ -55,7 +55,7 @@ pub const STORE_DOWN: &str = "store-down";
 
 pub type Fut<'a, T> = Pin<Box<dyn std::future::Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for FailingStore {
+impl a2a_protocol_sdk::server::store::TaskRepository for FailingStore {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         if task.context_id.0 == "persist-fail" && task.status.state != TaskState::Submitted {
             return Box::pin(async { Err(A2aError::internal("injected persistence failure")) });
@@ -87,6 +87,8 @@ impl TaskStore for FailingStore {
         Some(a2a_protocol_sdk::server::store::StoreDatabase::new("e2e"))
     }
 }
+
+impl a2a_protocol_sdk::server::store::TaskStore for FailingStore {}
 
 /// `ManualReader` is not `Clone`, and the provider takes its reader by value.
 #[derive(Clone, Debug)]

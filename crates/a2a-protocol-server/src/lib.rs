@@ -250,7 +250,6 @@ pub use metrics::{ConnectionPoolStats, Metrics, RpcCall};
 pub use otel::OtelMetrics;
 pub use push::{
     HttpPushSender, InMemoryPushConfigStore, PushConfigStore, PushRetryPolicy, PushSender,
-    TenantAwareInMemoryPushConfigStore,
 };
 #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
 pub use push::{WebhookSigningAlg, WebhookSigningConfig};
@@ -270,8 +269,10 @@ pub use serve::{Dispatcher, ServeConfig, ServeReport, Server, shutdown_signal};
 pub use serve::{serve, serve_with_addr};
 pub use steering::{Inbox, Steered, SteeringConfig};
 pub use store::{
-    InMemoryTaskStore, TaskStore, TaskStoreConfig, TenantAwareInMemoryTaskStore, TenantContext,
-    TenantStoreConfig,
+    ArtifactBlobStore, ArtifactOffloadPolicy, BlobRef, CompositeTaskStore, EventBus, EventLog,
+    IdempotencyStore, InMemoryArtifactBlobStore, InMemoryEventBus, InMemoryTaskStore,
+    InMemoryTurnCheckpointStore, PutBlobRequest, TaskRepository, TaskStore, TaskStoreConfig,
+    TenantContext, TenantStoreConfig, TurnCheckpoint, TurnCheckpointStore,
 };
 /// The type of [`RequestContext::cancellation_token`], re-exported so an
 /// executor can name it — to store it, or create one in a test — without its
@@ -279,17 +280,16 @@ pub use store::{
 /// (N16).
 pub use tokio_util::sync::CancellationToken;
 
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub use push::PushConfigCipher;
+pub use a2a_protocol_types::cipher::AeadCipher;
 #[cfg(feature = "sqlite")]
-pub use push::{SqlitePushConfigStore, TenantAwareSqlitePushConfigStore};
+pub use push::SqlitePushConfigStore;
 #[cfg(feature = "sqlite")]
-pub use store::{Migration, MigrationRunner, SqliteTaskStore, TenantAwareSqliteTaskStore};
+pub use store::{Migration, MigrationRunner, SqliteTaskStore};
 
 #[cfg(feature = "postgres")]
-pub use push::{PostgresPushConfigStore, TenantAwarePostgresPushConfigStore};
+pub use push::PostgresPushConfigStore;
 #[cfg(feature = "postgres")]
-pub use store::{PgMigration, PgMigrationRunner, PostgresTaskStore, TenantAwarePostgresTaskStore};
+pub use store::{PgMigration, PgMigrationRunner, PostgresEventBus, PostgresTaskStore};
 pub use streaming::{
     EventQueueManager, EventQueueReader, EventQueueWriter, InMemoryQueueReader,
     InMemoryQueueWriter, StreamEvent, Subscriber,

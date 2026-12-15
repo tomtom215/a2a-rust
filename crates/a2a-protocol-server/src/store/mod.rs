@@ -8,13 +8,16 @@
 #[cfg(test)]
 mod adopt_metrics_tests;
 pub mod applied;
+pub mod blob_store;
 pub mod capability;
+pub mod checkpoint;
 pub mod claim;
 pub(crate) mod database;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod delegation_journal;
 #[cfg(feature = "encryption")]
 pub mod encrypted;
+pub mod event_bus;
 pub mod halt;
 pub mod holds;
 pub mod lease;
@@ -29,6 +32,7 @@ pub mod terminal;
 pub(crate) mod tests;
 #[cfg(feature = "tracing")]
 pub(crate) mod traced;
+pub mod traits;
 
 /// Shared opaque pagination cursor for the SQL-backed stores.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -42,8 +46,6 @@ pub mod caller_keys;
 pub mod migration;
 #[cfg(feature = "sqlite")]
 pub mod sqlite_store;
-#[cfg(feature = "sqlite")]
-pub mod tenant_sqlite_store;
 
 /// How many connections a PostgreSQL store's own pool opens, unless given
 /// another size (`new_with_pool_size`).
@@ -58,8 +60,6 @@ pub(crate) mod pg_retry;
 pub(crate) mod pg_schema;
 #[cfg(feature = "postgres")]
 pub mod postgres_store;
-#[cfg(feature = "postgres")]
-pub mod tenant_postgres_store;
 
 // Shared by both tenant-aware SQL stores, so it is present when either is.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -77,18 +77,32 @@ pub(crate) mod task_messages;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod tenant_event_log;
 
+pub use a2a_protocol_types::cipher::AeadCipher;
 pub use applied::AppliedPosition;
+pub use blob_store::{
+    ArtifactBlobStore, ArtifactOffloadPolicy, BLOB_BYTES_METADATA, BLOB_KEY_METADATA,
+    BLOB_SHA256_METADATA, BlobRef, BlobStoreFuture, DEFAULT_MIN_INLINE_BYTES, DEFAULT_PRESIGN_TTL,
+    InMemoryArtifactBlobStore, PutBlobRequest, offload_artifact_raw_parts,
+    offload_stream_response_raw_parts,
+};
 pub use caller_keys::{
     CallerErasure, CallerKeyMigration, CallerLeaseExport, CallerTurnClaimExport, ExportedLease,
     ExportedLeaseGroup, ExportedPushConfig, ExportedSteeringMessage, ExportedTask,
     ExportedTurnClaim,
 };
 pub use capability::Durability;
+pub use checkpoint::{
+    CheckpointFuture, InMemoryTurnCheckpointStore, TurnCheckpoint, TurnCheckpointStore,
+    checkpoint_aad,
+};
 pub use claim::{
     ClaimLost, ClaimRelease, ClaimedAbandoned, Handed, HeldClaim, InMemoryTurnClaims,
     PendingSteering, TurnClaimStore,
 };
 pub use database::StoreDatabase;
+#[cfg(feature = "postgres")]
+pub use event_bus::PostgresEventBus;
+pub use event_bus::{EventBus, EventBusFuture, InMemoryEventBus};
 pub use halt::{HaltSignal, HaltStore, InMemoryHaltStore, StoredHalt};
 pub use holds::{DEFAULT_MAX_HELD_EVENTS_FACTOR, EventHold, EventHolds};
 pub use lease::{InMemoryLeaseStore, LeaseStore};
@@ -96,19 +110,15 @@ pub use lease::{InMemoryLeaseStore, LeaseStore};
 pub use log_notify::{CHANNEL as LOG_NOTIFY_CHANNEL, LogListen};
 pub use log_wake::{LogWake, LogWatch};
 pub use retention::{PurgeReport, RetentionPolicy, terminal_states};
-// `IdempotencyClaim` is the return type of a `TaskStore` method, so an
-// out-of-tree store has to name it. It was reachable only at
-// `store::task_store::IdempotencyClaim` while its sibling `RecordedEvent` sat
-// here, which made the obvious import line fail to compile for exactly the
-// audience this module exists to serve.
 pub use task_store::{
     ArtifactDelta, DEFAULT_IDEMPOTENCY_KEY_TTL, DEFAULT_IDEMPOTENCY_PENDING_LEASE,
     DEFAULT_MAX_EVENTS_PER_TASK, DEFAULT_MAX_IDEMPOTENCY_KEYS, DEFAULT_MAX_PAGE_SIZE, HistoryLimit,
     IdempotencyClaim, IdempotencyHolder, InMemoryTaskStore, ParkedPage, ParkedTask, RecordedEvent,
-    RequestFingerprint, TaskStore, TaskStoreConfig,
+    RequestFingerprint, TaskStore, TaskStoreConfig, TenantStoreConfig,
 };
-pub use tenant::{TenantAwareInMemoryTaskStore, TenantContext, TenantStoreConfig};
+pub use tenant::TenantContext;
 pub use terminal::{TERMINAL_STATE_CONFLICT_MARKER, TerminalStateConflict, refuses_write};
+pub use traits::{CompositeTaskStore, EventLog, IdempotencyStore, StoreFuture, TaskRepository};
 
 /// Normalizes a status timestamp to the `SQLite` `updated_at` column shape,
 /// or `None` when the value is missing/unparseable (the SQL then falls back
@@ -177,8 +187,6 @@ pub use lease::SqliteLeaseStore;
 pub use migration::{Migration, MigrationRunner};
 #[cfg(feature = "sqlite")]
 pub use sqlite_store::SqliteTaskStore;
-#[cfg(feature = "sqlite")]
-pub use tenant_sqlite_store::TenantAwareSqliteTaskStore;
 
 #[cfg(feature = "postgres")]
 pub use delegation_journal::PostgresDelegationJournal;
@@ -190,8 +198,6 @@ pub use lease::PostgresLeaseStore;
 pub use pg_migration::{BUILTIN_PG_MIGRATIONS, PgMigration, PgMigrationRunner};
 #[cfg(feature = "postgres")]
 pub use postgres_store::PostgresTaskStore;
-#[cfg(feature = "postgres")]
-pub use tenant_postgres_store::TenantAwarePostgresTaskStore;
 
 #[cfg(test)]
 mod status_timestamp_tests {

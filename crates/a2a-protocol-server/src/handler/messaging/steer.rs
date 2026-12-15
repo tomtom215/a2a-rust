@@ -115,8 +115,10 @@ impl RequestHandler {
                 return Err(refusal);
             }
         };
-        if let Some(ref key) = key {
-            let _ = self.task_store.commit_idempotency_key(key, task_id).await;
+        if let Some(ref key) = key
+            && let Some(idem) = self.task_store.idempotency_store()
+        {
+            let _ = idem.commit_idempotency_key(key, task_id).await;
         }
         let delivery = match placed {
             Placed::Inbox => Delivery::Inbox,

@@ -297,12 +297,12 @@ async fn transient_and_config_mismatch_decode_errors_release_lease_immediately(u
 
     use a2a_protocol_types::error::{A2aError, A2aResult};
 
-    use crate::push::PushConfigCipher;
+    use crate::push::AeadCipher;
 
     struct ToggleKms {
         fail_open: AtomicBool,
     }
-    impl PushConfigCipher for ToggleKms {
+    impl AeadCipher for ToggleKms {
         fn seal<'a>(
             &'a self,
             plain: Vec<u8>,
@@ -331,7 +331,7 @@ async fn transient_and_config_mismatch_decode_errors_release_lease_immediately(u
     });
     let outbox = emptied(url)
         .await
-        .with_cipher(Arc::clone(&kms) as Arc<dyn PushConfigCipher>);
+        .with_cipher(Arc::clone(&kms) as Arc<dyn AeadCipher>);
     let d1 = delivery("t1", "wh-kms", TaskState::Working);
     let id1 = d1.delivery_id.clone();
     outbox.record(vec![d1], 10).await.unwrap();

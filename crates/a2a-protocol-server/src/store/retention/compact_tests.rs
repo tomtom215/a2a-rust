@@ -11,7 +11,7 @@ use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::compact::*;
-use crate::store::{AppliedPosition, InMemoryTaskStore, TaskStore};
+use crate::store::{AppliedPosition, EventLog, InMemoryTaskStore, TaskStore};
 
 /// The newest `keep`; never past the snapshot; never the last event.
 #[test]
@@ -64,6 +64,8 @@ async fn grow<S: TaskStore + ?Sized>(
     .unwrap();
     for seq in events {
         store
+            .event_log()
+            .expect("event log")
             .append_event(&TaskId::new(id), seq, &status(id, TaskState::Working))
             .await
             .unwrap();
@@ -72,6 +74,8 @@ async fn grow<S: TaskStore + ?Sized>(
 
 async fn positions<S: TaskStore + ?Sized>(store: &S, id: &str) -> Vec<u64> {
     let events = store
+        .event_log()
+        .expect("event log")
         .read_events(&TaskId::new(id), 0, usize::MAX)
         .await
         .unwrap();
@@ -114,10 +118,11 @@ where
     // The resume contract: from before the cut the log does not cover the
     // reader, who is answered with the snapshot; from the cut it does.
     let live = TaskId::new("live");
-    assert_eq!(store.earliest_event_seq(&live).await.unwrap(), Some(91));
-    assert_eq!(store.last_event_seq(&live).await.unwrap(), 100);
-    assert!(!store.event_log_covers(&live, 89).await.unwrap());
-    assert!(store.event_log_covers(&live, 90).await.unwrap());
+    let log = store.event_log().expect("event log");
+    assert_eq!(log.earliest_event_seq(&live).await.unwrap(), Some(91));
+    assert_eq!(log.last_event_seq(&live).await.unwrap(), 100);
+    assert!(!log.event_log_covers(&live, 89).await.unwrap());
+    assert!(log.event_log_covers(&live, 90).await.unwrap());
 
     // A task that keeps producing events keeps a bounded log: after every
     // sweep it holds the newest ten, however many it has written.
@@ -137,7 +142,7 @@ where
 #[tokio::test]
 async fn the_tenant_in_memory_store_keeps_the_compaction_contract() {
     use crate::store::tenant::TenantContext;
-    let store = crate::store::TenantAwareInMemoryTaskStore::new();
+    let store = crate::store::InMemoryTaskStore::new();
     TenantContext::scope(
         "acme",
         check_compaction(&store, || async {
@@ -186,9 +191,9 @@ mod sqlite {
     use std::time::Duration;
 
     use super::check_compaction;
+    use crate::store::SqliteTaskStore;
     use crate::store::retention::RetentionPolicy;
     use crate::store::tenant::TenantContext;
-    use crate::store::{SqliteTaskStore, TenantAwareSqliteTaskStore};
 
     const fn policy() -> RetentionPolicy {
         RetentionPolicy::new(Duration::from_hours(365 * 24)).with_max_events_per_live_task(Some(10))
@@ -209,9 +214,7 @@ mod sqlite {
     /// itself.
     #[tokio::test]
     async fn the_tenant_sqlite_store_compacts_each_partition() {
-        let store = TenantAwareSqliteTaskStore::new("sqlite::memory:")
-            .await
-            .unwrap();
+        let store = SqliteTaskStore::new("sqlite::memory:").await.unwrap();
         // The sweep runs from another tenant's scope: it must find each
         // task's partition itself.
         TenantContext::scope(
@@ -232,9 +235,9 @@ mod postgres {
     use std::time::Duration;
 
     use super::check_compaction;
+    use crate::store::PostgresTaskStore;
     use crate::store::retention::RetentionPolicy;
     use crate::store::tenant::TenantContext;
-    use crate::store::{PostgresTaskStore, TenantAwarePostgresTaskStore};
 
     const fn policy() -> RetentionPolicy {
         RetentionPolicy::new(Duration::from_hours(365 * 24)).with_max_events_per_live_task(Some(10))
@@ -268,9 +271,7 @@ mod postgres {
     #[tokio::test]
     #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
     async fn the_tenant_postgres_store_compacts_each_partition() {
-        let store = TenantAwarePostgresTaskStore::new(&own_schema().await)
-            .await
-            .unwrap();
+        let store = PostgresTaskStore::new(&own_schema().await).await.unwrap();
         // The sweep runs from another tenant's scope: it must find each
         // task's partition itself.
         TenantContext::scope(

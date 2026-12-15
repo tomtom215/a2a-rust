@@ -77,7 +77,7 @@ impl ToolLoop {
     #[must_use]
     pub fn with_journal_cipher(
         mut self,
-        cipher: std::sync::Arc<dyn crate::store::encrypted::ContentCipher>,
+        cipher: std::sync::Arc<dyn crate::store::encrypted::AeadCipher>,
     ) -> Self {
         self.journal.cipher = Some(cipher);
         self

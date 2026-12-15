@@ -49,6 +49,8 @@ async fn append_for_a_missing_task(builder: RequestHandlerBuilder, recorder: &Ar
         .expect("handler");
     handler
         .task_store
+        .event_log()
+        .expect("event log")
         .append_event(
             &TaskId::new("gone"),
             1,

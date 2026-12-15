@@ -9,8 +9,8 @@ use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::capacity::EVICTION_SCAN_WINDOW;
 use super::fixtures::{config, ids, store_of, task};
-use super::{EvictionPasses, InMemoryTaskStore, StoreData};
-use crate::store::TaskStore;
+use super::{EvictionPasses, PartitionStore as InMemoryTaskStore, StoreData};
+use crate::store::TaskRepository as _;
 
 use TaskState::{AuthRequired, Completed, InputRequired, Working};
 

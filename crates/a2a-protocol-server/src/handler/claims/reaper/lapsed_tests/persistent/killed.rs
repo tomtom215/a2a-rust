@@ -13,15 +13,14 @@
 
 use std::sync::atomic::AtomicBool;
 
-use a2a_protocol_types::message::{Message, MessageId};
+use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use tokio::sync::Notify;
 
 use super::*;
 use crate::store::{
-    ArtifactDelta, EventHold, HeldClaim, HistoryLimit, IdempotencyClaim, IdempotencyHolder,
-    RecordedEvent, StoreDatabase,
+    ArtifactDelta, EventHold, HeldClaim, HistoryLimit, RecordedEvent, StoreDatabase,
 };
 
 /// Where the killed replica stops.
@@ -57,7 +56,7 @@ impl Dies {
     }
 }
 
-impl TaskStore for Dies {
+impl crate::store::TaskRepository for Dies {
     fn durability(&self) -> crate::store::Durability {
         self.inner.durability()
     }
@@ -95,9 +94,6 @@ impl TaskStore for Dies {
     fn isolates_tenants(&self) -> bool {
         self.inner.isolates_tenants()
     }
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
     fn database(&self) -> Option<StoreDatabase> {
         self.inner.database()
     }
@@ -109,39 +105,6 @@ impl TaskStore for Dies {
     }
     fn seals_content(&self) -> bool {
         self.inner.seals_content()
-    }
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-    fn release_idempotency_key<'a>(&'a self, key: &'a str) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key(key)
-    }
-    fn release_idempotency_key_for<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, ()> {
-        self.inner.release_idempotency_key_for(key, task_id)
-    }
-    fn commit_idempotency_key<'a>(&'a self, key: &'a str, task_id: &'a TaskId) -> Fut<'a, bool> {
-        self.inner.commit_idempotency_key(key, task_id)
-    }
-    fn claim_idempotency_key_for<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-        fingerprint: &'a crate::store::RequestFingerprint,
-    ) -> Fut<'a, IdempotencyClaim> {
-        self.inner
-            .claim_idempotency_key_for(key, message_id, task_id, fingerprint)
-    }
-    fn binds_request_content(&self) -> bool {
-        self.inner.binds_request_content()
-    }
-    fn idempotency_holder<'a>(&'a self, key: &'a str) -> Fut<'a, Option<IdempotencyHolder>> {
-        self.inner.idempotency_holder(key)
     }
     fn save_artifact_delta<'a>(&'a self, task: &'a Task, delta: ArtifactDelta) -> Fut<'a, ()> {
         self.inner.save_artifact_delta(task, delta)
@@ -174,9 +137,9 @@ impl TaskStore for Dies {
     ) -> Fut<'a, ()> {
         self.inner.save_appending_history(task, messages, limit)
     }
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
-    }
+}
+
+impl crate::store::EventLog for Dies {
     fn append_event<'a>(
         &'a self,
         task_id: &'a TaskId,
@@ -186,10 +149,16 @@ impl TaskStore for Dies {
         if self.at == Point::BeforeLogEnding {
             return self.stop();
         }
-        self.inner.append_event(task_id, seq, event)
+        match self.inner.event_log() {
+            Some(log) => log.append_event(task_id, seq, event),
+            None => Box::pin(async { Ok(()) }),
+        }
     }
     fn last_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, u64> {
-        self.inner.last_event_seq(task_id)
+        match self.inner.event_log() {
+            Some(log) => log.last_event_seq(task_id),
+            None => Box::pin(async { Ok(0) }),
+        }
     }
     fn read_events<'a>(
         &'a self,
@@ -197,22 +166,45 @@ impl TaskStore for Dies {
         after_seq: u64,
         limit: usize,
     ) -> Fut<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(task_id, after_seq, limit)
+        match self.inner.event_log() {
+            Some(log) => log.read_events(task_id, after_seq, limit),
+            None => Box::pin(async { Ok(Vec::new()) }),
+        }
     }
     fn hold_events(&self, task_id: &TaskId, after: u64) -> Option<EventHold> {
-        self.inner.hold_events(task_id, after)
-    }
-    fn watch_event_log(&self, task_id: &TaskId) -> Option<crate::store::LogWatch> {
-        self.inner.watch_event_log(task_id)
+        self.inner.event_log()?.hold_events(task_id, after)
     }
     fn earliest_event_seq<'a>(&'a self, task_id: &'a TaskId) -> Fut<'a, Option<u64>> {
-        self.inner.earliest_event_seq(task_id)
+        match self.inner.event_log() {
+            Some(log) => log.earliest_event_seq(task_id),
+            None => Box::pin(async { Ok(None) }),
+        }
     }
     fn event_log_covers<'a>(&'a self, task_id: &'a TaskId, after_seq: u64) -> Fut<'a, bool> {
-        self.inner.event_log_covers(task_id, after_seq)
+        match self.inner.event_log() {
+            Some(log) => log.event_log_covers(task_id, after_seq),
+            None => Box::pin(async { Ok(false) }),
+        }
     }
     fn trim_event_log<'a>(&'a self, task_id: &'a TaskId, below: u64) -> Fut<'a, u64> {
-        self.inner.trim_event_log(task_id, below)
+        match self.inner.event_log() {
+            Some(log) => log.trim_event_log(task_id, below),
+            None => Box::pin(async { Ok(0) }),
+        }
+    }
+}
+
+impl TaskStore for Dies {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        self.inner
+            .supports_event_log()
+            .then_some(self as &dyn crate::store::EventLog)
+    }
+    fn idempotency_store(&self) -> Option<&dyn crate::store::IdempotencyStore> {
+        self.inner.idempotency_store()
+    }
+    fn event_bus(&self) -> Option<&dyn crate::store::EventBus> {
+        self.inner.event_bus()
     }
 }
 

@@ -18,7 +18,7 @@ use a2a_protocol_client::{ClientBuilder, ClientError};
 use a2a_protocol_extensions::lineage::{LINEAGE_EXTENSION_URI, Lineage};
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::dispatch::JsonRpcDispatcher;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_server::{
     AgentExecutor, Dispatcher, EventEmitter, HaltScope, RequestContext, RequestHandler,
@@ -60,7 +60,7 @@ async fn serve() -> (Arc<RequestHandler>, SocketAddr, UnboundedReceiver<Lineage>
     let handler = Arc::new(
         RequestHandlerBuilder::new(Worker(tx))
             .without_agent_card()
-            .with_task_store(TenantAwareInMemoryTaskStore::new())
+            .with_task_store(InMemoryTaskStore::new())
             .build()
             .expect("handler"),
     );

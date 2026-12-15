@@ -36,7 +36,7 @@ struct Unhealthy(InMemoryTaskStore);
 
 type Fut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;
 
-impl TaskStore for Unhealthy {
+impl a2a_protocol_server::store::TaskRepository for Unhealthy {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.0.save(task)
     }
@@ -56,6 +56,8 @@ impl TaskStore for Unhealthy {
         Box::pin(async { Err(A2aError::unavailable("connection refused to db.internal")) })
     }
 }
+
+impl a2a_protocol_server::store::TaskStore for Unhealthy {}
 
 fn handler(store: impl TaskStore) -> Arc<RequestHandler> {
     Arc::new(
@@ -180,7 +182,7 @@ async fn the_drain_delay_keeps_serving_while_not_ready() {
 #[tokio::test]
 async fn ready_answers_within_its_timeout_when_the_store_hangs() {
     struct Hangs(InMemoryTaskStore);
-    impl TaskStore for Hangs {
+    impl a2a_protocol_server::store::TaskRepository for Hangs {
         fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
             self.0.save(task)
         }
@@ -200,6 +202,8 @@ async fn ready_answers_within_its_timeout_when_the_store_hangs() {
             Box::pin(std::future::pending())
         }
     }
+
+    impl a2a_protocol_server::store::TaskStore for Hangs {}
     let port = serve_rest(handler(Hangs(InMemoryTaskStore::new()))).await;
     let started = std::time::Instant::now();
     let (status, body) = get(port, "/ready").await;

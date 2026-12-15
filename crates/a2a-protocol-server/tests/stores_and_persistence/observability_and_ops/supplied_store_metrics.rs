@@ -62,10 +62,14 @@ async fn conflicts_reported(store: SqliteTaskStore, handler_metrics: &Arc<Record
         .unwrap();
     let id = TaskId::new("t");
     store
+        .event_log()
+        .expect("event log")
         .append_event(&id, 1, &status(TaskState::Working))
         .await
         .unwrap();
     store
+        .event_log()
+        .expect("event log")
         .append_event(&id, 1, &status(TaskState::Completed))
         .await
         .unwrap();
@@ -123,10 +127,14 @@ async fn a_shared_store_keeps_the_first_handlers_metrics() {
         .unwrap();
     let id = TaskId::new("t");
     store
+        .event_log()
+        .expect("event log")
         .append_event(&id, 1, &status(TaskState::Working))
         .await
         .unwrap();
     store
+        .event_log()
+        .expect("event log")
         .append_event(&id, 1, &status(TaskState::Completed))
         .await
         .unwrap();

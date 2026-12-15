@@ -68,7 +68,7 @@ fn config_with(tenant: &str, limits: TenantLimits) -> PerTenantConfig {
 async fn a_tenant_executor_timeout_overrides_the_handlers() {
     let handler = RequestHandlerBuilder::new(SleepyExecutor(Duration::from_secs(60)))
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_executor_timeout(Duration::from_secs(30))
         .with_tenant_config(config_with(
             "impatient",
@@ -99,7 +99,7 @@ async fn a_tenant_without_an_override_keeps_the_handlers_timeout() {
     // the tenant has always meant "use the handler's", and must still.
     let handler = RequestHandlerBuilder::new(SleepyExecutor(Duration::from_secs(60)))
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_executor_timeout(Duration::from_millis(50))
         .with_tenant_config(config_with(
             "quiet",
@@ -140,7 +140,7 @@ fn capped_handler(tenant: &str, cap: usize) -> Arc<RequestHandler> {
     Arc::new(
         RequestHandlerBuilder::new(SleepyExecutor(Duration::from_secs(60)))
             .without_agent_card()
-            .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(crate::store::InMemoryTaskStore::new())
             .with_tenant_config(config_with(
                 tenant,
                 TenantLimits::builder()
@@ -193,7 +193,7 @@ async fn the_slot_is_released_when_the_executor_finishes() {
     let handler = Arc::new(
         RequestHandlerBuilder::new(SleepyExecutor(Duration::from_millis(10)))
             .without_agent_card()
-            .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(crate::store::InMemoryTaskStore::new())
             .with_tenant_config(config_with(
                 "serial",
                 TenantLimits::builder().with_max_concurrent_tasks(1).build(),
@@ -215,7 +215,7 @@ async fn the_concurrency_limit_is_per_tenant_not_global() {
     let handler = Arc::new(
         RequestHandlerBuilder::new(SleepyExecutor(Duration::from_secs(60)))
             .without_agent_card()
-            .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(crate::store::InMemoryTaskStore::new())
             .with_tenant_config(
                 PerTenantConfig::builder()
                     .with_override(
@@ -259,7 +259,7 @@ async fn no_limit_configured_means_no_ceiling() {
     let handler = Arc::new(
         RequestHandlerBuilder::new(SleepyExecutor(Duration::from_secs(60)))
             .without_agent_card()
-            .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(crate::store::InMemoryTaskStore::new())
             .build()
             .expect("build"),
     );

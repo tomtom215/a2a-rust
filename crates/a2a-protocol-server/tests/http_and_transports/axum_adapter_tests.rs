@@ -705,7 +705,7 @@ async fn axum_tenant_prefixed_paths_route_with_isolation() {
     let handler = Arc::new(
         RequestHandlerBuilder::new(EchoExecutor)
             .with_agent_card(test_card())
-            .with_task_store(a2a_protocol_server::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(a2a_protocol_server::InMemoryTaskStore::new())
             .build()
             .expect("build handler"),
     );
@@ -771,7 +771,7 @@ async fn axum_bare_tenants_prefix_without_tenant_name_returns_404() {
             .with_agent_card(card.clone())
             .with_extended_agent_card(card)
             .allow_unauthenticated_extended_card()
-            .with_task_store(a2a_protocol_server::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(a2a_protocol_server::InMemoryTaskStore::new())
             .build()
             .expect("build handler"),
     );
@@ -938,7 +938,7 @@ async fn axum_get_requests_read_the_tenant_from_the_query() {
     let handler = Arc::new(
         RequestHandlerBuilder::new(EchoExecutor)
             .with_agent_card(test_card())
-            .with_task_store(a2a_protocol_server::TenantAwareInMemoryTaskStore::new())
+            .with_task_store(a2a_protocol_server::InMemoryTaskStore::new())
             .build()
             .expect("build handler"),
     );
@@ -979,10 +979,8 @@ async fn axum_push_config_and_subscribe_routes_read_the_tenant_from_the_query() 
     let handler = Arc::new(
         RequestHandlerBuilder::new(EchoExecutor)
             .with_agent_card(card)
-            .with_task_store(a2a_protocol_server::TenantAwareInMemoryTaskStore::new())
-            .with_push_config_store(
-                a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore::new(),
-            )
+            .with_task_store(a2a_protocol_server::InMemoryTaskStore::new())
+            .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new())
             .with_push_sender(a2a_protocol_server::push::HttpPushSender::new())
             .build()
             .expect("build handler"),

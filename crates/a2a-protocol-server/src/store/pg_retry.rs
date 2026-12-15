@@ -294,7 +294,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a live PostgreSQL (A2A_TEST_POSTGRES_URL)"]
     async fn a_write_refused_as_read_only_runs_again_on_a_new_connection() {
-        use crate::store::{PostgresTaskStore, TaskStore};
+        use crate::store::{PostgresTaskStore, TaskRepository};
         use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
         let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
@@ -324,11 +324,12 @@ mod tests {
                 .expect("demote");
             demoted.push(conn);
         }
-        let refused = sqlx::query("UPDATE tasks SET state = state WHERE id = $1")
-            .bind(&id.0)
-            .execute(&mut *demoted[0])
-            .await
-            .expect_err("a demoted connection refuses writes");
+        let refused =
+            sqlx::query("UPDATE tenant_tasks SET state = state WHERE tenant_id = '' AND id = $1")
+                .bind(&id.0)
+                .execute(&mut *demoted[0])
+                .await
+                .expect_err("a demoted connection refuses writes");
         assert!(read_only(&refused), "{refused}");
         drop(demoted);
 

@@ -12,12 +12,18 @@
 //! same reason.
 
 use super::*;
+use a2a_protocol_types::error::A2aResult;
+use a2a_protocol_types::params::ListTasksParams;
+use a2a_protocol_types::responses::TaskListResponse;
+use a2a_protocol_types::task::Task;
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 /// A minimal `TaskStore` that only implements required methods.
 struct MinimalStore;
 
-impl TaskStore for MinimalStore {
+impl TaskRepository for MinimalStore {
     fn save<'a>(
         &'a self,
         _task: &'a Task,
@@ -55,6 +61,8 @@ impl TaskStore for MinimalStore {
     // Note: count() is NOT overridden, so the default impl is used.
 }
 
+impl TaskStore for MinimalStore {}
+
 /// Covers lines 139-141: default `count()` returns 0.
 #[tokio::test]
 async fn default_count_returns_zero() {
@@ -64,36 +72,19 @@ async fn default_count_returns_zero() {
 }
 
 /// A store that has not implemented the event log or idempotency keys says
-/// so rather than pretending. The defaults are load-bearing: a resuming
-/// subscriber is refused on `append_event`'s error, and told no position is
-/// retained by `earliest_event_seq`'s `None`; a store that claimed success
-/// would silently lose events or double-execute a retried send (audit N11,
-/// whose survivors these were).
+/// so explicitly via `None` capabilities rather than silently degrading.
 #[tokio::test]
 async fn defaults_a_store_has_not_implemented_refuse_rather_than_pretend() {
-    use a2a_protocol_types::error::ErrorCode;
-
-    let store = MinimalStore;
+    let store: &dyn TaskStore = &MinimalStore;
     let id = TaskId::new("t");
-    let task = Task::new(
-        id.clone(),
-        a2a_protocol_types::task::ContextId::new("ctx"),
-        a2a_protocol_types::task::TaskStatus::new(a2a_protocol_types::task::TaskState::Submitted),
-    );
 
-    let appended = store
-        .append_event(&id, 1, &StreamResponse::Task(task))
-        .await;
-    assert_eq!(
-        appended.map_err(|e| e.code),
-        Err(ErrorCode::UnsupportedOperation)
-    );
-    let released = store.release_idempotency_key("k").await;
-    assert_eq!(
-        released.map_err(|e| e.code),
-        Err(ErrorCode::UnsupportedOperation)
-    );
-    assert_eq!(store.earliest_event_seq(&id).await.unwrap(), None);
+    assert!(store.event_log().is_none());
+    assert!(store.idempotency_store().is_none());
+    assert!(store.event_bus().is_none());
+    assert!(!store.supports_event_log());
+    assert!(!store.supports_idempotency());
+    assert!(!store.binds_request_content());
+    assert!(store.watch_event_log(&id).is_none());
 }
 
 /// Covers `TaskStoreConfig::default()` (lines 222-231).
@@ -257,17 +248,9 @@ fn the_held_events_ceiling_is_a_multiple_of_the_bound() {
     assert_eq!(ceiling(Some(usize::MAX), Some(2)), Some(usize::MAX));
 }
 
-/// The default `trim_event_log` (ADR 0047): a store that cannot trim says so,
-/// rather than reporting that nothing needed trimming.
+/// A store that keeps no log exposes `event_log() == None` rather than
+/// pretending compaction succeeded.
 #[tokio::test]
 async fn a_store_that_keeps_no_log_cannot_trim_it() {
-    let refused = MinimalStore
-        .trim_event_log(&TaskId::new("t"), 5)
-        .await
-        .unwrap_err();
-    assert!(
-        refused.message.contains("cannot trim"),
-        "{}",
-        refused.message
-    );
+    assert!(MinimalStore.event_log().is_none());
 }

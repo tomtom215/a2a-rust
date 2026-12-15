@@ -154,7 +154,7 @@ pub(super) async fn tenant_sqlite() -> Check {
 #[cfg(feature = "sqlite")]
 async fn tenant_round_trip(db_url: &str) -> Result<String, String> {
     use a2a_protocol_client::A2aClient;
-    use a2a_protocol_server::store::TenantAwareSqliteTaskStore;
+    use a2a_protocol_server::store::SqliteTaskStore;
     use a2a_protocol_server::tenant_resolver::HeaderTenantResolver;
     use a2a_protocol_types::responses::SendMessageResponse;
 
@@ -169,7 +169,7 @@ async fn tenant_round_trip(db_url: &str) -> Result<String, String> {
         name: &'static str,
     ) -> Result<(Vec<A2aClient>, Served), String> {
         let (listener, url) = bind().await;
-        let store = TenantAwareSqliteTaskStore::new(db_url)
+        let store = SqliteTaskStore::new(db_url)
             .await
             .map_err(|e| format!("{name}: opening {db_url}: {e}"))?;
         let handler = RequestHandlerBuilder::new(LogSearchExecutor)

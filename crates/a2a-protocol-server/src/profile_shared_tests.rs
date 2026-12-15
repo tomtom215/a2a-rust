@@ -118,7 +118,7 @@ async fn shared() -> RequestHandlerBuilder {
 /// turn claims in: what a lease store whose grants check them declares.
 async fn shared_with_authority() -> (RequestHandlerBuilder, std::sync::Arc<str>) {
     let store = SqliteTaskStore::new(&shared_db()).await.unwrap();
-    let authority = crate::store::TaskStore::turn_claims(&store)
+    let authority = crate::store::TaskRepository::turn_claims(&store)
         .and_then(|claims| claims.authority())
         .expect("the SQLite store's claims name their database");
     let builder = RequestHandlerBuilder::new(Idle)
@@ -335,7 +335,7 @@ async fn the_tenant_aware_push_config_store_in_memory_is_refused_too() {
     let b = with_stores(shared_with_authority().await).await;
     let why = refusal(
         b.with_agent_card(pushing_card())
-            .with_push_config_store(crate::push::TenantAwareInMemoryPushConfigStore::new()),
+            .with_push_config_store(crate::push::InMemoryPushConfigStore::new()),
     );
     assert!(why.contains("the push-config store"), "{why}");
 }

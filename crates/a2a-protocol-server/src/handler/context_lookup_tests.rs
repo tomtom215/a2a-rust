@@ -21,7 +21,7 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
-use crate::store::{InMemoryTaskStore, TaskStore};
+use crate::store::InMemoryTaskStore;
 
 struct Idle;
 agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });
@@ -44,7 +44,7 @@ struct Counting {
     seen: Arc<Seen>,
 }
 
-impl TaskStore for Counting {
+impl crate::store::TaskRepository for Counting {
     fn save<'a>(
         &'a self,
         task: &'a Task,
@@ -84,6 +84,8 @@ impl TaskStore for Counting {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for Counting {}
 
 fn task(id: &str, state: TaskState, messages: usize) -> Task {
     {
