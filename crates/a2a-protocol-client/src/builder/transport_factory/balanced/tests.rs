@@ -19,7 +19,7 @@ fn addr() -> SocketAddr {
 /// A URL with no host has nothing to pin an address to.
 #[test]
 fn a_url_without_a_host_cannot_be_pinned() {
-    let err = pinned_client(&ClientConfig::default(), None, "not a url", addr())
+    let err = pinned_client(&ClientConfig::default(), None, None, "not a url", addr())
         .expect_err("no host to pin");
     assert!(
         matches!(&err, ClientError::InvalidEndpoint(m) if m.contains("has no host")),
@@ -35,13 +35,13 @@ fn https_with_tls_disabled_is_refused_and_http_is_not() {
         tls: TlsConfig::Disabled,
         ..ClientConfig::default()
     };
-    let err = pinned_client(&config, None, "https://agent.example/", addr())
+    let err = pinned_client(&config, None, None, "https://agent.example/", addr())
         .expect_err("https needs TLS");
     assert!(
         matches!(&err, ClientError::InvalidEndpoint(m) if m.contains("TLS is disabled")),
         "{err}"
     );
-    assert!(pinned_client(&config, None, "http://agent.example/", addr()).is_ok());
+    assert!(pinned_client(&config, None, None, "http://agent.example/", addr()).is_ok());
 }
 
 /// The per-origin state a builder gives its client is its pool's, and a

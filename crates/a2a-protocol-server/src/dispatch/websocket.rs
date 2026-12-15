@@ -399,20 +399,15 @@ impl WebSocketDispatcher {
     }
 
     /// Closes a connection that carries no traffic in either direction for
-    /// `timeout`. Default: **off**.
+    /// `timeout`. Default: [`DEFAULT_WS_IDLE_TIMEOUT`] (75 s).
     ///
     /// [`with_handshake_timeout`](Self::with_handshake_timeout) bounds a peer
-    /// that connects and never upgrades. Nothing bounded the peer that
-    /// *completes* the handshake and then goes silent, so one that did held a
-    /// task, a socket and a file descriptor for the life of the process —
-    /// measured, a connection idle for 12 seconds was still being served, and
-    /// the read loop has no bound at all.
+    /// that connects and never upgrades. This bound closes a peer that
+    /// *completes* the handshake and then becomes unresponsive instead of
+    /// holding a task, socket, and file descriptor indefinitely.
+    /// [`without_idle_timeout`](Self::without_idle_timeout) disables it.
     ///
-    /// # Why this is off by default when the HTTP one is on
-    ///
-    /// Default: [`DEFAULT_WS_IDLE_TIMEOUT`] (75 s) since 0.16.0; it was off
-    /// until then (audit D-20, ADR 0042).
-    /// [`without_idle_timeout`](Self::without_idle_timeout) turns it off.
+    /// # How keepalive interacts with quiet subscriptions
     ///
     /// On HTTP, silence means nothing is happening. On a WebSocket it may mean
     /// a subscription is waiting for its next event, which is a legitimate
@@ -654,17 +649,23 @@ impl WebSocketDispatcher {
         // small text frames JSON-RPC produces.
         let _ = stream.set_nodelay(true);
         let peer = stream.peer_addr().ok();
+        // Share ONE handshake deadline across TLS, card-request peek, and
+        // WebSocket upgrade so a stalling peer cannot stretch the timeout to
+        // 2x (`ws://`) or 3x (`wss://`).
+        let deadline = crate::deadline::tokio_from_now(self.handshake_timeout);
 
         #[cfg(feature = "tls-rustls")]
         if let Some(tls) = &self.tls {
+            let tls_budget = remaining_handshake(deadline)?;
             let mut session = tls
-                .handshake(stream, Some(self.handshake_timeout))
+                .handshake(stream, Some(tls_budget))
                 .await
                 .map_err(WsError::Tls)?;
             let certificate = crate::tls::peer_certificate(session.get_ref().1);
+            let _ = remaining_handshake(deadline)?;
             // Spec §8.1 under TLS: the card request is read, not peeked, and
             // the bytes are replayed to whichever side takes the connection.
-            let (card, seen) = card::read_card_request(&mut session, self.handshake_timeout).await;
+            let (card, seen) = card::read_card_request(&mut session, deadline).await;
             let io = WsIo::Tls(Box::new(io::Replay::new(seen, session)));
             if card {
                 card::serve(
@@ -672,28 +673,29 @@ impl WebSocketDispatcher {
                     super::well_known::card_handler(&self.handler, self.agent_card_max_age),
                     self.handler.inbound_trace_policy,
                     crate::rpc_span::CardConnection { peer, tls: true },
-                    self.handshake_timeout,
+                    deadline,
                 )
                 .await;
                 return Ok(());
             }
-            return self.upgrade(io, peer, certificate, closing).await;
+            return self.upgrade(io, peer, certificate, closing, deadline).await;
         }
 
         // Spec §8.1: the agent card, at its well-known path, on this listener
         // too. Anything else is the WebSocket handshake.
-        if card::asks_for_card(&stream, self.handshake_timeout).await {
+        if card::asks_for_card(&stream, deadline).await {
             card::serve(
                 stream,
                 super::well_known::card_handler(&self.handler, self.agent_card_max_age),
                 self.handler.inbound_trace_policy,
                 crate::rpc_span::CardConnection { peer, tls: false },
-                self.handshake_timeout,
+                deadline,
             )
             .await;
             return Ok(());
         }
-        self.upgrade(WsIo::Plain(stream), peer, None, closing).await
+        self.upgrade(WsIo::Plain(stream), peer, None, closing, deadline)
+            .await
     }
 
     /// Runs the WebSocket handshake on `io`, then serves the connection;
@@ -702,7 +704,7 @@ impl WebSocketDispatcher {
     /// Uses hyper's HTTP/1.1 upgrade pipeline so the async interceptor chain
     /// (`handler.admit_upgrade`) rejects unauthenticated/forbidden callers
     /// *before* `101 Switching Protocols` and immediately releases the
-    /// connection slot (`AUD-P1-36`).
+    /// connection slot.
     #[allow(clippy::result_large_err, clippy::too_many_lines)]
     async fn upgrade(
         &self,
@@ -710,8 +712,10 @@ impl WebSocketDispatcher {
         peer: Option<SocketAddr>,
         certificate: Option<crate::PeerCertificate>,
         closing: &tokio_util::sync::CancellationToken,
+        deadline: tokio::time::Instant,
     ) -> Result<(), WsError> {
         type AdmittedUpgrade = Option<(hyper::upgrade::OnUpgrade, HashMap<String, String>)>;
+        let remaining = remaining_handshake(deadline)?;
         let admitted: Arc<std::sync::Mutex<AdmittedUpgrade>> =
             Arc::new(std::sync::Mutex::new(None));
         let admitted_slot = Arc::clone(&admitted);
@@ -791,15 +795,13 @@ impl WebSocketDispatcher {
 
         let conn = hyper::server::conn::http1::Builder::new()
             .timer(hyper_util::rt::TokioTimer::new())
-            .header_read_timeout(self.handshake_timeout)
+            .header_read_timeout(remaining)
             .keep_alive(false)
             .serve_connection(hyper_util::rt::TokioIo::new(io), service)
             .with_upgrades();
 
         // Bound the entire upgrade handshake (HTTP request read, `admit_upgrade`,
-        // and upgrade handoff) under one shared deadline so a stalling peer
-        // cannot stretch the budget across phases or pin this task forever.
-        let deadline = crate::deadline::tokio_from_now(self.handshake_timeout);
+        // and upgrade handoff) under the shared connection handshake deadline.
         tokio::time::timeout_at(deadline, conn)
             .await
             .map_err(|_| WsError::HandshakeTimeout)?
@@ -1054,16 +1056,21 @@ impl WebSocketDispatcher {
                 // out — the same verdict as before.
                 if let Ok(mut w) = writer.sink.try_lock() {
                     let budget = idle.saturating_sub(writer.activity.idle_for());
-                    // A failed ping means the socket is already gone; let the
-                    // next read observe it rather than guessing here.
-                    let _ =
+                    if let Ok(Ok(())) =
                         tokio::time::timeout(budget, w.send(WsMessage::Ping(Vec::new().into())))
-                            .await;
-                    // Deliberately *not* a `touch()`: our own keepalive must
-                    // not be able to keep a dead peer's connection alive. Only
-                    // the peer's answer counts.
-                    pinged = true;
-                    continue;
+                            .await
+                    {
+                        // Deliberately *not* a `touch()`: our own keepalive must
+                        // not be able to keep a dead peer's connection alive. Only
+                        // the peer's answer counts.
+                        pinged = true;
+                        continue;
+                    }
+                    // A timed-out or failed ping leaves the write sink dead or
+                    // potentially half-flushed: mark the writer dead so in-flight
+                    // streams stop writing and close the connection immediately.
+                    writer.dead.cancel();
+                    return None;
                 }
                 retry.min(idle.saturating_sub(idle_for))
             };
@@ -1167,13 +1174,40 @@ fn check_a2a_version(
     Err(resp)
 }
 
+/// Maximum frame size parsed by [`best_effort_request_id`] when generating
+/// pre-dispatch overload errors. Keeps rejected frames bounded even when a
+/// busy connection is flooded with multi-megabyte JSON payloads.
+const MAX_BEST_EFFORT_ID_BYTES: usize = 64 * 1024;
+
+/// Returns the remaining duration until `deadline`, or [`WsError::HandshakeTimeout`]
+/// once the shared handshake budget is exhausted.
+fn remaining_handshake(deadline: tokio::time::Instant) -> Result<Duration, WsError> {
+    let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if rem.is_zero() {
+        Err(WsError::HandshakeTimeout)
+    } else {
+        Ok(rem)
+    }
+}
+
 /// Best-effort extraction of the JSON-RPC `id` from a raw message, for error
 /// responses produced before full request parsing (busy/oversize rejections).
-fn best_effort_request_id(text: &str) -> JsonRpcId {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    match v.get("id") {
+///
+/// Caps input at 64 KiB and skips all fields other than `"id"` without
+/// building a full `serde_json::Value` DOM tree.
+pub(crate) fn best_effort_request_id(text: &str) -> JsonRpcId {
+    #[derive(serde::Deserialize)]
+    struct IdOnly {
+        #[serde(default)]
+        id: Option<serde_json::Value>,
+    }
+    if text.len() > MAX_BEST_EFFORT_ID_BYTES {
+        return None;
+    }
+    let parsed: IdOnly = serde_json::from_str(text).ok()?;
+    match parsed.id {
         Some(serde_json::Value::Null) | None => None,
-        Some(id) => Some(id.clone()),
+        Some(id) => Some(id),
     }
 }
 
@@ -3491,5 +3525,109 @@ mod tests {
         assert!(!headers.contains_key("traceparent") && !headers.contains_key("tracestate"));
         assert_eq!(headers[UPGRADE_TRACEPARENT], req.headers()["traceparent"]);
         assert_eq!(headers[UPGRADE_TRACESTATE], "vendor=1");
+    }
+
+    #[test]
+    fn best_effort_request_id_caps_parse_size_at_64_kib() {
+        let small = r#"{"jsonrpc":"2.0","id":"req-1","method":"SendMessage","params":{}}"#;
+        assert_eq!(
+            best_effort_request_id(small),
+            Some(serde_json::Value::String("req-1".to_owned()))
+        );
+        let pad = "a".repeat(70 * 1024);
+        let oversized = format!(
+            r#"{{"jsonrpc":"2.0","id":"req-big","method":"SendMessage","params":{{"pad":"{pad}"}}}}"#
+        );
+        assert!(oversized.len() > 64 * 1024);
+        assert_eq!(
+            best_effort_request_id(&oversized),
+            None,
+            "frames larger than 64 KiB must skip best-effort id parsing"
+        );
+    }
+
+    #[tokio::test]
+    async fn handshake_timeout_is_shared_across_card_peek_and_upgrade() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        struct Idle;
+        agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });
+        let handler = Arc::new(
+            RequestHandlerBuilder::new(Idle)
+                .without_agent_card()
+                .build()
+                .unwrap(),
+        );
+        let budget = Duration::from_millis(250);
+        let dispatcher = Arc::new(WebSocketDispatcher::new(handler).with_handshake_timeout(budget));
+        let addr = loopback(dispatcher).await;
+
+        let started = std::time::Instant::now();
+        let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
+        // Send 1 byte so card::asks_for_card cannot decide yet and burns ~150 ms.
+        sock.write_all(b"G").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // Finish a non-card request line so card peek hands off to upgrade, then stall.
+        sock.write_all(b"ET / HTTP/1.1\r\nHost: localhost\r\n")
+            .await
+            .unwrap();
+
+        let mut buf = [0u8; 64];
+        let _ = tokio::time::timeout(Duration::from_secs(2), sock.read(&mut buf))
+            .await
+            .expect("server must close the stalled handshake");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(360),
+            "shared 250 ms handshake budget was stretched across phases: closed after {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn keepalive_ping_timeout_marks_writer_dead() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Client connects and NEVER reads from the socket, so filling the
+        // kernel send buffer forces the server's keepalive Ping send to block
+        // until the idle budget elapses.
+        let _silent_client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let (server_tcp, _) = listener.accept().await.unwrap();
+        let ws =
+            WebSocketStream::from_raw_socket(WsIo::Plain(server_tcp), Role::Server, None).await;
+        let (sink, mut reader) = ws.split();
+        let writer = Arc::new(Connection::new(sink, Duration::from_millis(50)));
+
+        // Fill kernel send buffer until a write blocks so the subsequent Ping times out.
+        let big = "x".repeat(64 * 1024);
+        for _ in 0..64 {
+            let mut s = writer.sink.lock().await;
+            if tokio::time::timeout(
+                Duration::from_millis(20),
+                s.send(WsMessage::Text(big.clone().into())),
+            )
+            .await
+            .is_err()
+            {
+                break;
+            }
+        }
+        assert!(
+            !writer.dead.is_cancelled(),
+            "precondition: writer.dead is not yet cancelled"
+        );
+
+        let frame =
+            WebSocketDispatcher::next_frame(&mut reader, &writer, Some(Duration::from_millis(120)))
+                .await;
+        assert!(
+            frame.is_none(),
+            "timed-out keepalive ping must end read loop"
+        );
+        assert!(
+            writer.dead.is_cancelled(),
+            "keepalive ping timeout must mark writer.dead cancelled"
+        );
     }
 }

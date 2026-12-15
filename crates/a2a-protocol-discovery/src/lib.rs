@@ -65,7 +65,9 @@ mod browse;
 mod discovered;
 
 pub use announce::{Advertisement, Announcer, Scheme};
-pub use browse::{Browser, DiscoveryEvent, discover, discover_with_options};
+pub use browse::{
+    Browser, DEFAULT_MAX_DISCOVERED_AGENTS, DiscoveryEvent, discover, discover_with_options,
+};
 pub use discovered::DiscoveredAgent;
 
 /// Options controlling how the underlying mDNS daemon binds and sends packets.
@@ -80,15 +82,18 @@ pub use discovered::DiscoveredAgent;
 pub struct DiscoveryOptions {
     port: Option<u16>,
     ipv4_only: bool,
+    max_agents: Option<usize>,
 }
 
 impl DiscoveryOptions {
-    /// Creates default mDNS options (standard port 5353, IPv4 and IPv6).
+    /// Creates default mDNS options (standard port 5353, IPv4 and IPv6,
+    /// maximum [`DEFAULT_MAX_DISCOVERED_AGENTS`] tracked agents).
     #[must_use]
     pub const fn new() -> Self {
         Self {
             port: None,
             ipv4_only: false,
+            max_agents: None,
         }
     }
 
@@ -108,6 +113,20 @@ impl DiscoveryOptions {
         self
     }
 
+    /// Caps the number of distinct agents retained by [`discover_with_options`]
+    /// to bound memory against mDNS announcement floods.
+    ///
+    /// Passing `0` resets to [`DEFAULT_MAX_DISCOVERED_AGENTS`].
+    #[must_use]
+    pub const fn with_max_agents(mut self, max_agents: usize) -> Self {
+        self.max_agents = if max_agents == 0 {
+            None
+        } else {
+            Some(max_agents)
+        };
+        self
+    }
+
     /// Configured custom UDP port, or `None` for the standard mDNS port `5353`.
     #[must_use]
     pub const fn port(&self) -> Option<u16> {
@@ -118,6 +137,15 @@ impl DiscoveryOptions {
     #[must_use]
     pub const fn ipv4_only(&self) -> bool {
         self.ipv4_only
+    }
+
+    /// Maximum distinct agents retained during discovery snapshots.
+    #[must_use]
+    pub const fn max_agents(&self) -> usize {
+        match self.max_agents {
+            Some(max) => max,
+            None => DEFAULT_MAX_DISCOVERED_AGENTS,
+        }
     }
 
     pub(crate) fn start_daemon(&self) -> Result<mdns_sd::ServiceDaemon, DiscoveryError> {
@@ -199,12 +227,18 @@ mod tests {
         assert_eq!(defaults, DiscoveryOptions::new());
         assert_eq!(defaults.port(), None);
         assert!(!defaults.ipv4_only());
+        assert_eq!(defaults.max_agents(), DEFAULT_MAX_DISCOVERED_AGENTS);
 
-        let custom = DiscoveryOptions::new().with_port(5354).with_ipv4_only(true);
+        let custom = DiscoveryOptions::new()
+            .with_port(5354)
+            .with_ipv4_only(true)
+            .with_max_agents(32);
         assert_eq!(custom.port(), Some(5354));
         assert!(custom.ipv4_only());
+        assert_eq!(custom.max_agents(), 32);
 
-        let reset = custom.with_port(0);
+        let reset = custom.with_port(0).with_max_agents(0);
         assert_eq!(reset.port(), None);
+        assert_eq!(reset.max_agents(), DEFAULT_MAX_DISCOVERED_AGENTS);
     }
 }

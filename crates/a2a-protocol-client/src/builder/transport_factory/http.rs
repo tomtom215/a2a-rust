@@ -22,11 +22,12 @@ use a2a_protocol_types::WEBSOCKET_BINDING_URI;
 pub(super) fn http_transport(
     config: &ClientConfig,
     pool: Option<&PoolHandle>,
+    http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     binding: &str,
     endpoint: &str,
 ) -> ClientResult<Box<dyn Transport>> {
     build_http_transport(config, binding, endpoint, None, || {
-        http_client(config, pool, endpoint)
+        http_client(config, pool, http2_keep_alive, endpoint)
     })
 }
 
@@ -88,6 +89,7 @@ pub(super) fn build_http_transport(
 pub(super) fn http_client(
     config: &ClientConfig,
     pool: Option<&PoolHandle>,
+    http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     endpoint: &str,
 ) -> ClientResult<crate::transport::HttpClient> {
     use crate::config::TlsConfig;
@@ -114,13 +116,15 @@ pub(super) fn http_client(
             TlsConfig::Custom(tls) => (**tls).clone(),
             _ => crate::tls::default_tls_config(),
         };
-        Ok(crate::tls::build_https_client_with_connect_timeout(
+        Ok(crate::https_client::build_https_client_with_options(
             tls,
             config.connection_timeout,
+            http2_keep_alive,
         ))
     }
     #[cfg(not(feature = "tls-rustls"))]
-    Ok(crate::transport::plain_http_client(
+    Ok(crate::transport::plain_http_client_with_keep_alive(
         config.connection_timeout,
+        http2_keep_alive,
     ))
 }

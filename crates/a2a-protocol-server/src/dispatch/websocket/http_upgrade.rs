@@ -150,8 +150,14 @@ impl WebSocketUpgrades {
             // Held for the life of the connection: the HTTP server's
             // connection permit, its idle timer suspended, and this cap's.
             let _held = (slot, permit);
-            let Ok(upgraded) = on_upgrade.await else {
-                return;
+            let handshake_timeout = this.inner.dispatcher.handshake_timeout;
+            let upgraded = tokio::select! {
+                biased;
+                () = closing.cancelled() => return,
+                res = tokio::time::timeout(handshake_timeout, on_upgrade) => match res {
+                    Ok(Ok(upgraded)) => upgraded,
+                    Ok(Err(_)) | Err(_) => return,
+                }
             };
             let io = WsIo::Upgraded(hyper_util::rt::TokioIo::new(upgraded));
             let stream =

@@ -115,8 +115,20 @@ pub fn build_https_client_with_connect_timeout(
     tls_config: ClientConfig,
     connection_timeout: Duration,
 ) -> HttpsClient {
+    build_https_client_with_options(tls_config, connection_timeout, None)
+}
+
+/// Builds an HTTPS-capable hyper client with explicit connect timeout and
+/// optional HTTP/2 PING keep-alive `(interval, timeout)`.
+#[must_use]
+pub(crate) fn build_https_client_with_options(
+    tls_config: ClientConfig,
+    connection_timeout: Duration,
+    http2_keep_alive: Option<(Duration, Duration)>,
+) -> HttpsClient {
     let settings = crate::pool::Settings {
         connect_timeout: connection_timeout,
+        http2_keep_alive,
         ..crate::pool::Settings::default()
     };
     let rules = Arc::new(crate::proxy::matcher_from_env());
@@ -135,13 +147,28 @@ fn pinned_settings(connection_timeout: Duration) -> crate::pool::Settings {
 }
 
 /// A client of its own whose connections to `host` go to `addr` (ADR 0050):
-/// the URL, `Host` header and certificate check keep the name.
-pub fn build_pinned_https_client(
+/// the URL, `Host` header and certificate check keep the name, with optional
+/// HTTP/2 PING keep-alive.
+pub(crate) fn build_pinned_https_client_with_options(
     tls_config: ClientConfig,
     connection_timeout: Duration,
+    http2_keep_alive: Option<(Duration, Duration)>,
     pin: &Pin,
 ) -> HttpsClient {
-    build_pinned_addrs_https_client(tls_config, connection_timeout, &pin.0, vec![pin.1])
+    let settings = crate::pool::Settings {
+        connect_timeout: connection_timeout,
+        http2_keep_alive,
+        ..crate::pool::Settings::default()
+    };
+    let rules = Arc::new(crate::proxy::matcher_from_env());
+    HttpsClient {
+        kind: Kind::Own(Arc::new(build_inner_with_addrs(
+            tls_config,
+            &settings,
+            rules,
+            Some((pin.0.as_str(), vec![pin.1])),
+        ))),
+    }
 }
 
 /// A client of its own whose connections to `host` go only to `addrs` (in

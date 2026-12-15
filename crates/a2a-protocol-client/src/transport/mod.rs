@@ -64,9 +64,29 @@ pub(crate) type HttpClient = hyper_util::client::legacy::Client<
 // not compile.
 #[cfg(not(feature = "tls-rustls"))]
 pub(crate) fn plain_http_client(connection_timeout: std::time::Duration) -> HttpClient {
-    hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+    plain_http_client_with_keep_alive(connection_timeout, None)
+}
+
+/// A plain-HTTP client with `connection_timeout`, an active Tokio timer for
+/// pool idle eviction, and optional HTTP/2 PING keep-alive.
+#[cfg(not(feature = "tls-rustls"))]
+pub(crate) fn plain_http_client_with_keep_alive(
+    connection_timeout: std::time::Duration,
+    http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
+) -> HttpClient {
+    let mut builder =
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new());
+    builder
         .pool_idle_timeout(std::time::Duration::from_secs(50))
-        .build(connector::http_connector(connection_timeout))
+        .pool_timer(hyper_util::rt::TokioTimer::new())
+        .timer(hyper_util::rt::TokioTimer::new());
+    if let Some((interval, timeout)) = http2_keep_alive {
+        builder
+            .http2_keep_alive_interval(interval)
+            .http2_keep_alive_timeout(timeout)
+            .http2_keep_alive_while_idle(true);
+    }
+    builder.build(connector::http_connector(connection_timeout))
 }
 
 /// How long a blocking `SendMessage` waits for the agent's turn to end, by

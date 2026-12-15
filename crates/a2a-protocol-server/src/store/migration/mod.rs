@@ -33,6 +33,7 @@
 //! | 11 | Add `pending_until` to `idempotency_keys` — lease expiry for uncommitted pre-save claims (F-015) |
 //! | 12 | Add `a2a_task_messages` — normalized per-task history table for O(1) continuation appends (F-014) |
 //! | 13 | Add retention, idempotency expiration, and turn-claim expiry indexes on `tasks`, `idempotency_keys`, and `a2a_task_claims` |
+//! | 14 | Add caller expression index on `a2a_task_claims` for caller-scoped turn-claim lookups |
 //!
 //! This table listed 1 to 3 while seven existed — the failure mode of a list
 //! maintained by hand beside one maintained by the compiler. The test below
@@ -195,6 +196,11 @@ ALTER TABLE task_artifact_appends ADD COLUMN applied_seq INTEGER;",
         sql: "CREATE INDEX IF NOT EXISTS idx_tasks_retention ON tasks(state, updated_at) WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED');
 CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at);
 CREATE INDEX IF NOT EXISTS idx_a2a_task_claims_expires ON a2a_task_claims(expires_at_ms);",
+    },
+    Migration {
+        version: 14,
+        description: "Add caller expression index on a2a_task_claims",
+        sql: super::claim::sqlite::CREATE_CALLER_INDEX_SQL,
     },
 ];
 

@@ -420,3 +420,111 @@ fn a_claim_is_swept_at_the_instant_its_grace_ends() {
     assert!(super::swept(t, grace, t + grace), "swept as the grace ends");
     assert!(super::swept(t, grace, t + Duration::from_millis(10_001)));
 }
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_renews_while_the_task_pool_is_exhausted() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use std::str::FromStr;
+
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(format!("{}-wal", self.0.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", self.0.display()));
+        }
+    }
+    let db_path =
+        std::env::temp_dir().join(format!("a2a-claims-renewal-{}.db", uuid::Uuid::new_v4()));
+    let _cleanup = Cleanup(db_path.clone());
+    let url = format!("sqlite://{}?mode=rwc", db_path.display());
+    let opts = SqliteConnectOptions::from_str(&url)
+        .unwrap()
+        .pragma("journal_mode", "WAL")
+        .pragma("busy_timeout", "5000")
+        .create_if_missing(true);
+    let main = SqlitePoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_millis(300))
+        .connect_with(opts)
+        .await
+        .unwrap();
+    let claims = super::sqlite::SqliteTurnClaims::from_pool(main.clone())
+        .await
+        .unwrap();
+
+    let token = uuid::Uuid::new_v4().to_string();
+    let owner = format!("owner-{token}");
+    assert!(
+        claims
+            .claim("", "task-renew", &owner, &token, TTL)
+            .await
+            .expect("claim on main pool")
+    );
+
+    let _only_connection = main.acquire().await.unwrap();
+    assert!(
+        main.acquire().await.is_err(),
+        "main pool must be exhausted for this test"
+    );
+    let report = claims
+        .renew(&owner, std::slice::from_ref(&token), TTL)
+        .await
+        .expect("renewal must use its dedicated pool rather than timing out behind main");
+    assert_eq!(report.len(), 1, "{report:?}");
+    assert_eq!(report[0].token, token);
+    claims
+        .sweep(Duration::from_secs(3600))
+        .await
+        .expect("sweep uses dedicated renewal pool");
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_claim_with_duration_max_does_not_overflow_expiry() {
+    let pool = crate::sqlite_pool::sqlite_pool("sqlite::memory:")
+        .await
+        .unwrap();
+    let claims = super::sqlite::SqliteTurnClaims::from_pool(pool.clone())
+        .await
+        .unwrap();
+    assert!(
+        claims
+            .claim("", "t-max", "owner-a", "tok-a", Duration::MAX)
+            .await
+            .expect("claim with Duration::MAX must not fail or overflow")
+    );
+    let col_type: String = sqlx::query_scalar(
+        "SELECT typeof(expires_at_ms) FROM a2a_task_claims WHERE task_id = 't-max'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        col_type, "integer",
+        "expires_at_ms must stay an SQLite integer rather than overflowing to REAL"
+    );
+    assert!(
+        !claims
+            .claim("", "t-max", "owner-b", "tok-b", Duration::from_secs(10))
+            .await
+            .expect("contended claim check"),
+        "a Duration::MAX claim must stay live and not wrap/overflow to an expired value"
+    );
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn sqlite_now_ms_is_monotonic() {
+    let mut prev = super::sqlite::now_ms();
+    assert!(prev > 0);
+    for _ in 0..100 {
+        let next = super::sqlite::now_ms();
+        assert!(
+            next >= prev,
+            "monotonic clock went backwards: {next} < {prev}"
+        );
+        prev = next;
+    }
+}

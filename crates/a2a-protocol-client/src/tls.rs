@@ -48,7 +48,7 @@ pub use a2a_protocol_net::roots::{crypto_provider, default_crypto_provider, ring
 pub use crate::https_client::{
     HttpsClient, build_https_client_with_config, build_https_client_with_connect_timeout,
 };
-pub(crate) use crate::https_client::{Inner, Pin, build_inner, build_pinned_https_client};
+pub(crate) use crate::https_client::{Inner, Pin, build_inner};
 // Used by the transports' own constructors and card discovery.
 pub(crate) use crate::https_client::build_https_client;
 

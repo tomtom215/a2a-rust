@@ -134,6 +134,9 @@ pub struct ClientBuilder {
     ///
     /// [`build_grpc`]: ClientBuilder::build_grpc
     pub(super) grpc_bare_address_scheme: crate::config::GrpcBareAddressScheme,
+    /// HTTP/2 PING interval and timeout for standalone JSON-RPC and HTTP+JSON
+    /// clients; `None` sends none.
+    pub(super) http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     /// HTTP/2 PING interval and timeout for [`build_grpc`]; `None` sends none.
     ///
     /// [`build_grpc`]: ClientBuilder::build_grpc
@@ -200,6 +203,7 @@ impl ClientBuilder {
             peer_honours_idempotency: false,
             content: crate::content::ContentKeys::default(),
             grpc_bare_address_scheme: crate::config::GrpcBareAddressScheme::default(),
+            http2_keep_alive: None,
             grpc_keep_alive: None,
             #[cfg(feature = "grpc-tls")]
             grpc_tls_config: None,
@@ -349,6 +353,7 @@ impl ClientBuilder {
             retry_policy: None,
             max_in_flight: None,
             grpc_bare_address_scheme: crate::config::GrpcBareAddressScheme::default(),
+            http2_keep_alive: None,
             grpc_keep_alive: None,
             #[cfg(feature = "grpc-tls")]
             grpc_tls_config: None,
@@ -623,6 +628,26 @@ impl ClientBuilder {
         scheme: crate::config::GrpcBareAddressScheme,
     ) -> Self {
         self.grpc_bare_address_scheme = scheme;
+        self
+    }
+
+    /// Configures HTTP/2 PING keep-alive on the JSON-RPC and HTTP+JSON
+    /// connection pool owned by this client: sends a PING every `interval`
+    /// (including while idle) and drops the connection if no answer arrives
+    /// within `timeout`.
+    ///
+    /// Off by default (`None`) because aggressive PING intervals trigger
+    /// `GOAWAY ENHANCE_YOUR_CALM` on strict servers (such as `grpc-go`'s
+    /// 5-minute default enforcement policy). When sharing an `HttpPool` via
+    /// `with_pool`, configure keep-alive on
+    /// `HttpPoolBuilder::with_http2_keep_alive` instead.
+    #[must_use]
+    pub const fn with_http2_keep_alive(
+        mut self,
+        interval: std::time::Duration,
+        timeout: std::time::Duration,
+    ) -> Self {
+        self.http2_keep_alive = Some((interval, timeout));
         self
     }
 
@@ -1740,5 +1765,36 @@ mod tests {
             post_only.config().subscribe_method,
             SubscribeMethod::PostOnly
         );
+    }
+
+    #[test]
+    fn builder_with_http2_keep_alive_validates_and_checks_pool_conflict() {
+        let ok = ClientBuilder::new("http://localhost:8080")
+            .with_http2_keep_alive(Duration::from_secs(30), Duration::from_secs(10))
+            .build();
+        assert!(ok.is_ok(), "valid keep-alive should build: {ok:?}");
+
+        let zero_interval = ClientBuilder::new("http://localhost:8080")
+            .with_http2_keep_alive(Duration::ZERO, Duration::from_secs(10))
+            .build()
+            .expect_err("zero interval must be rejected");
+        assert!(zero_interval.to_string().contains("interval"));
+
+        let zero_timeout = ClientBuilder::new("http://localhost:8080")
+            .with_http2_keep_alive(Duration::from_secs(30), Duration::ZERO)
+            .build()
+            .expect_err("zero timeout must be rejected");
+        assert!(zero_timeout.to_string().contains("timeout"));
+
+        #[cfg(feature = "tls-rustls")]
+        {
+            let pool = crate::HttpPool::builder().build().expect("pool");
+            let conflict = ClientBuilder::new("http://localhost:8080")
+                .with_pool(&pool)
+                .with_http2_keep_alive(Duration::from_secs(30), Duration::from_secs(10))
+                .build()
+                .expect_err("with_http2_keep_alive + with_pool must conflict");
+            assert!(conflict.to_string().contains("with_http2_keep_alive"));
+        }
     }
 }

@@ -56,7 +56,7 @@ pub const MIGRATION_SQL: &str = concat!(create_table!(), ";\n", create_owner_ind
 
 const CLAIM_SQL: &str = "INSERT INTO a2a_task_claims
         (scope, task_id, owner, token, cancel_requested, expires_at_ms)
-    VALUES (?1, ?2, ?3, ?4, 0, ?5 + ?6)
+    VALUES (?1, ?2, ?3, ?4, 0, ?6)
     ON CONFLICT (scope, task_id) DO UPDATE
     SET owner = excluded.owner, token = excluded.token,
         cancel_requested = 0, expires_at_ms = excluded.expires_at_ms
@@ -116,10 +116,36 @@ const RELEASE_UNLESS_ENDED_TENANT_SQL: &str = "DELETE FROM a2a_task_claims WHERE
           AND t.state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
                           'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'))";
 
+/// Connections kept for renewals, sweeps, and steering polls on file-backed
+/// SQLite databases so main-pool saturation cannot starve claim renewals.
+const RENEWAL_POOL_SIZE: u32 = 2;
+
+/// How long a renewal waits for a dedicated renewal connection before failing
+/// the attempt so the next renewal tick runs promptly.
+const RENEWAL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Opens a lazy dedicated pool over the same file-backed SQLite database as
+/// `main`. Returns `None` for in-memory databases (where a second pool would
+/// open a separate empty database) or outside a Tokio runtime.
+fn renewal_pool(main: &SqlitePool) -> Option<SqlitePool> {
+    if crate::sqlite_pool::is_in_memory(main) {
+        return None;
+    }
+    tokio::runtime::Handle::try_current().ok()?;
+    Some(
+        sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(RENEWAL_POOL_SIZE)
+            .acquire_timeout(RENEWAL_ACQUIRE_TIMEOUT)
+            .connect_lazy_with((*main.connect_options()).clone()),
+    )
+}
+
 /// Turn claims in a SQLite table, `a2a_task_claims`.
 #[derive(Debug, Clone)]
 pub struct SqliteTurnClaims {
     pool: SqlitePool,
+    /// Dedicated renewal/sweep pool for file-backed databases ([`renewal_pool`]).
+    renewals: Option<SqlitePool>,
     /// The task table beside it, when a task store made it.
     tasks: Option<super::ClaimedTasks>,
     /// Set once the steering table exists (`sqlite_steering`); a store that
@@ -152,6 +178,7 @@ impl SqliteTurnClaims {
             .await
             .map_err(|e| A2aError::internal(format!("turn claims migrate: {e}")))?;
         Ok(Self {
+            renewals: renewal_pool(&pool),
             pool,
             tasks: None,
             steering_ready: std::sync::Arc::default(),
@@ -167,11 +194,17 @@ impl SqliteTurnClaims {
         authority: std::sync::Arc<str>,
     ) -> Self {
         Self {
+            renewals: renewal_pool(&pool),
             pool,
             tasks: Some(tasks),
             steering_ready: std::sync::Arc::default(),
             authority,
         }
+    }
+
+    /// Pool used for claim renewals, expiry sweeps, and steering polls.
+    fn renewal_pool(&self) -> &SqlitePool {
+        self.renewals.as_ref().unwrap_or(&self.pool)
     }
 }
 
@@ -183,11 +216,24 @@ fn millis(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// The clock a claim's expiry is written and read by.
+/// Anchors the process-wide monotonic claim clock once to the host wall clock
+/// so [`now_ms`] stays compatible with cross-process timestamps on the same
+/// host while remaining strictly monotonic across NTP wall-clock steps.
+fn monotonic_anchor() -> &'static (i64, std::time::Instant) {
+    static ANCHOR: std::sync::OnceLock<(i64, std::time::Instant)> = std::sync::OnceLock::new();
+    ANCHOR.get_or_init(|| {
+        let wall_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, millis);
+        (wall_ms, std::time::Instant::now())
+    })
+}
+
+/// Monotonic millisecond clock used to write and evaluate SQLite claim
+/// expiries without drifting or stepping backward on NTP wall-clock jumps.
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, millis)
+    let &(base_ms, start) = monotonic_anchor();
+    base_ms.saturating_add(millis(start.elapsed()))
 }
 
 /// Whether `token` still holds the claim on `task_id`.
@@ -252,13 +298,15 @@ impl TurnClaimStore for SqliteTurnClaims {
         ttl: Duration,
     ) -> Fut<'a, bool> {
         Box::pin(async move {
+            let now = now_ms();
+            let expires_at = now.saturating_add(millis(ttl));
             let row: Option<(String,)> = sqlx::query_as(CLAIM_SQL)
                 .bind(scope)
                 .bind(task_id)
                 .bind(owner)
                 .bind(token)
-                .bind(now_ms())
-                .bind(millis(ttl))
+                .bind(now)
+                .bind(expires_at)
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|e| failed("claim", &e))?;
@@ -337,7 +385,7 @@ impl TurnClaimStore for SqliteTurnClaims {
             .bind(owner)
             .bind(now_ms().saturating_add(millis(ttl)))
             .bind(tokens)
-            .fetch_all(&self.pool)
+            .fetch_all(self.renewal_pool())
             .await
             .map_err(|e| failed("renew", &e))?;
             Ok(rows
@@ -370,12 +418,12 @@ impl TurnClaimStore for SqliteTurnClaims {
         Box::pin(async move {
             let done = sqlx::query("DELETE FROM a2a_task_claims WHERE expires_at_ms < ?1")
                 .bind(now_ms().saturating_sub(millis(older_than)))
-                .execute(&self.pool)
+                .execute(self.renewal_pool())
                 .await
                 .map_err(|e| failed("sweep", &e))?;
             let mut swept = done.rows_affected();
             if self.steering_ready.initialized() {
-                swept += steering::sweep(&self.pool).await?;
+                swept += steering::sweep(self.renewal_pool()).await?;
             }
             Ok(swept)
         })
@@ -401,13 +449,13 @@ impl TurnClaimStore for SqliteTurnClaims {
         limit: usize,
     ) -> Fut<'a, Vec<PendingSteering>> {
         Box::pin(async move {
-            steering::ensure(&self.pool, &self.steering_ready).await?;
-            steering::peek(&self.pool, owner, tokens, limit, now_ms()).await
+            steering::ensure(self.renewal_pool(), &self.steering_ready).await?;
+            steering::peek(self.renewal_pool(), owner, tokens, limit, now_ms()).await
         })
     }
 
     fn ack_steering<'a>(&'a self, seqs: &'a [i64]) -> Fut<'a, ()> {
-        Box::pin(async move { steering::ack(&self.pool, seqs).await })
+        Box::pin(async move { steering::ack(self.renewal_pool(), seqs).await })
     }
 
     fn ended_unreleased(&self, quiet: Duration, limit: usize) -> Fut<'_, Vec<(String, String)>> {

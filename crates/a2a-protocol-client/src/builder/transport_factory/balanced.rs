@@ -124,6 +124,7 @@ impl ClientBuilder {
             .unwrap_or_else(|| BINDING_JSONRPC.into());
         let scheme = scheme_of(&self.endpoint);
         let config = self.config.clone();
+        let http2_keep_alive = self.http2_keep_alive;
         #[cfg(feature = "tls-rustls")]
         let pool = self.pool.clone();
         // `Option<Infallible>` is `Copy`.
@@ -147,7 +148,7 @@ impl ClientBuilder {
             let origin = origins.get(&key);
             let transport =
                 build_http_transport(&config, &binding, url, Some(Arc::clone(&origin)), || {
-                    endpoint_client(&config, pool.as_ref(), endpoint)
+                    endpoint_client(&config, pool.as_ref(), http2_keep_alive, endpoint)
                 })?;
             Ok((transport, origin))
         });
@@ -165,18 +166,20 @@ impl ClientBuilder {
 fn endpoint_client(
     config: &ClientConfig,
     pool: Option<&PoolHandle>,
+    http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     endpoint: &Endpoint,
 ) -> ClientResult<HttpClient> {
     let Some(addr) = endpoint.addr() else {
-        return http_client(config, pool, endpoint.url());
+        return http_client(config, pool, http2_keep_alive, endpoint.url());
     };
-    pinned_client(config, pool, endpoint.url(), addr)
+    pinned_client(config, pool, http2_keep_alive, endpoint.url(), addr)
 }
 
 #[cfg(feature = "tls-rustls")]
 fn pinned_client(
     config: &ClientConfig,
     pool: Option<&PoolHandle>,
+    http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     url: &str,
     addr: std::net::SocketAddr,
 ) -> ClientResult<HttpClient> {
@@ -204,9 +207,10 @@ fn pinned_client(
         TlsConfig::Custom(tls) => (**tls).clone(),
         _ => crate::tls::default_tls_config(),
     };
-    Ok(crate::tls::build_pinned_https_client(
+    Ok(crate::https_client::build_pinned_https_client_with_options(
         tls,
         config.connection_timeout,
+        http2_keep_alive,
         &(host, addr),
     ))
 }
@@ -219,6 +223,7 @@ fn pinned_client(
 fn pinned_client(
     _config: &ClientConfig,
     _pool: Option<&PoolHandle>,
+    _http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     url: &str,
     _addr: std::net::SocketAddr,
 ) -> ClientResult<HttpClient> {

@@ -123,137 +123,33 @@ impl SqliteTaskStore {
 
     /// Opens a `SQLite` database with automatic schema migration.
     ///
-    /// Runs all pending migrations before returning the store. This is the
-    /// recommended constructor for production deployments because it ensures
-    /// the schema is always up to date without duplicating DDL statements.
+    /// Runs all pending migrations before returning the store. Delegates to
+    /// [`from_pool`](Self::from_pool) so every constructor shares one
+    /// canonical schema migration path.
     ///
     /// # Errors
     ///
     /// Returns an error if the database cannot be opened or any migration fails.
     pub async fn with_migrations(url: &str) -> Result<Self, sqlx::Error> {
         let pool = sqlite_pool(url).await?;
-
-        let runner = super::migration::MigrationRunner::new(pool.clone());
-        runner.run_pending().await?;
-
-        let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
-        Ok(Self {
-            pool,
-            claim_authority,
-            max_page_size: crate::store::DEFAULT_MAX_PAGE_SIZE,
-            metrics: MetricsHandle::default(),
-            pending_lease: crate::store::DEFAULT_IDEMPOTENCY_PENDING_LEASE,
-        })
+        Self::from_pool(pool).await
     }
 
-    /// Creates a store from an existing connection pool.
+    /// Creates a store from an existing connection pool, running all pending
+    /// built-in schema migrations via [`MigrationRunner`](super::migration::MigrationRunner).
     ///
     /// # Errors
     ///
-    /// Returns an error if the schema migration fails.
+    /// Returns an error if any schema migration fails.
     pub async fn from_pool(pool: SqlitePool) -> Result<Self, sqlx::Error> {
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS tasks (
-                id         TEXT PRIMARY KEY,
-                context_id TEXT NOT NULL,
-                state      TEXT NOT NULL,
-                data       TEXT NOT NULL,
-                updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
-            )",
-        )
-        .execute(&pool)
-        .await?;
-
-        // Added after the `tasks` table so the foreign key has something to
-        // point at on a database being created from scratch. Existing
-        // databases gain it here on first open; no data migration is needed,
-        // because a document written before this table existed is already
-        // complete.
-        sqlx::query(journal::CREATE_TABLE_SQL)
-            .execute(&pool)
-            .await?;
-
-        // The other half of migration 6. Unlike the journal this carries no
-        // foreign key, so its order relative to `tasks` does not matter — but
-        // it must exist here too, or a store built by `from_pool` refuses
-        // every keyed send.
-        sqlx::query(idempotency::CREATE_TABLE_SQL)
-            .execute(&pool)
-            .await?;
-        // The other half of migration 10 (X4-13) and migration 11 (F-015).
-        crate::store::key_claim::sqlite::add_fingerprint(&pool, "idempotency_keys").await?;
-        crate::store::key_claim::sqlite::add_pending_until(&pool, "idempotency_keys").await?;
-
-        // The other half of migration 7. After `tasks`, like the journal,
-        // because it carries the same foreign key.
-        sqlx::query(event_log::CREATE_TABLE_SQL)
-            .execute(&pool)
-            .await?;
-
-        // The other half of migration 12 (F-014): normalized per-task history.
-        sqlx::query(super::task_messages::SQLITE_PLAIN_CREATE_TABLE_SQL)
-            .execute(&pool)
-            .await?;
-
-        // The other half of migration 8: the log position each write stores
-        // (`TaskStore::get_with_position`, audit register R69). Added to a
-        // database an earlier version created, which `CREATE TABLE IF NOT
-        // EXISTS` leaves as it was.
+        let runner = super::migration::MigrationRunner::new(pool.clone());
+        runner.run_pending().await?;
+        // Self-heal additive columns if a pre-existing database had a column
+        // omitted or rolled back while `schema_versions` remained ahead.
         add_applied_seq(&pool, "tasks").await?;
         add_applied_seq(&pool, "task_artifact_appends").await?;
-
-        // Read by the fence in every task write (`crate::store::claim`); the
-        // other half of migration 9.
-        sqlx::query(crate::store::claim::sqlite::CREATE_TABLE_SQL)
-            .execute(&pool)
-            .await?;
-        sqlx::query(crate::store::claim::sqlite::CREATE_OWNER_INDEX_SQL)
-            .execute(&pool)
-            .await?;
-        sqlx::query(crate::store::claim::sqlite::CREATE_CALLER_INDEX_SQL)
-            .execute(&pool)
-            .await?;
-        sqlx::query(crate::store::claim::sqlite::CREATE_EXPIRES_INDEX_SQL)
-            .execute(&pool)
-            .await?;
-
-        sqlx::query("CREATE INDEX IF NOT EXISTS idx_tasks_context_id ON tasks(context_id)")
-            .execute(&pool)
-            .await?;
-
-        sqlx::query("CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state)")
-            .execute(&pool)
-            .await?;
-
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_tasks_context_id_state ON tasks(context_id, state)",
-        )
-        .execute(&pool)
-        .await?;
-
-        // Supports the most-recently-updated-first ordering and composite
-        // (updated_at, id) cursor used by list().
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_tasks_updated_at ON tasks(updated_at DESC, id DESC)",
-        )
-        .execute(&pool)
-        .await?;
-
-        // Supports batched terminal retention sweeps without scanning running tasks.
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_tasks_retention ON tasks(state, updated_at)
-             WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')",
-        )
-        .execute(&pool)
-        .await?;
-
-        // Supports batched expiration sweeps on idempotency_keys.
-        sqlx::query(
-            "CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created_at ON idempotency_keys(created_at)",
-        )
-        .execute(&pool)
-        .await?;
+        crate::store::key_claim::sqlite::add_fingerprint(&pool, "idempotency_keys").await?;
+        crate::store::key_claim::sqlite::add_pending_until(&pool, "idempotency_keys").await?;
 
         let claim_authority = crate::store::claim::authority::sqlite_establish(&pool).await?;
         Ok(Self {

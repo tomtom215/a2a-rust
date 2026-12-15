@@ -321,6 +321,7 @@ fn transport_with_a_full_write_queue(
             text: "stuck".into(),
         })
         .expect("room for one");
+    let (shutdown_tx, _shutdown_rx) = tokio::sync::watch::channel(false);
     let inner = Inner {
         write_tx,
         pending: Arc::default(),
@@ -328,6 +329,7 @@ fn transport_with_a_full_write_queue(
         request_timeout,
         send_timeout: request_timeout,
         max_pending_requests: 8,
+        shutdown_tx,
         reader_handle: tokio::spawn(async {}),
         writer_handle: tokio::spawn(async {}),
         trace_drop_warned: AtomicBool::new(false),

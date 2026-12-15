@@ -508,6 +508,8 @@ struct Inner {
     send_timeout: Duration,
     /// See [`WebSocketTransportConfig::max_pending_requests`].
     max_pending_requests: usize,
+    /// Signals both background tasks when either exits or `Inner` is dropped.
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
     /// Background reader task, aborted on drop.
     reader_handle: tokio::task::JoinHandle<()>,
     /// Background writer task, aborted on drop.
@@ -521,9 +523,9 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        // A tokio JoinHandle detaches on drop — without the explicit aborts,
-        // every dropped transport would leak its reader task (and the open
-        // TCP connection it holds) until the server closes the socket.
+        // Notify sibling loops and abort handles so every dropped transport
+        // releases its reader/writer tasks and TCP socket immediately.
+        let _ = self.shutdown_tx.send(true);
         self.reader_handle.abort();
         self.writer_handle.abort();
     }
@@ -783,6 +785,10 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
         let write_timeout = config.request_timeout;
         let ping_interval = config.ping_interval;
 
+        // Shared shutdown channel so whichever background task exits first
+        // immediately terminates its sibling and drops both halves of the socket.
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
         // Background writer task: receives write commands and sends frames to
         // the WebSocket. Registration is the caller's job (see
         // `PendingGuard::register`), and has already happened by the time a
@@ -790,7 +796,10 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
         let pending_for_writer = Arc::clone(&pending);
         let closed_for_writer = Arc::clone(&closed);
         let liveness_for_writer = Arc::clone(&liveness);
+        let writer_signal = SignalOnDrop(shutdown_tx.clone());
+        let mut writer_shutdown = shutdown_rx.clone();
         let writer_handle = tokio::spawn(async move {
+            let _notify_sibling = writer_signal;
             let mut ws_writer = ws_writer;
             let mut keepalive = ping_interval.map(|every| {
                 let mut tick =
@@ -801,6 +810,8 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
             let mut beats = Keepalive::default();
             loop {
                 let cmd = tokio::select! {
+                    biased;
+                    () = wait_shutdown(&mut writer_shutdown) => break,
                     cmd = write_rx.recv() => cmd,
                     () = next_keepalive(&mut keepalive) => {
                         match beats.beat(liveness_for_writer.take_heard()) {
@@ -815,11 +826,14 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
                             }
                             Beat::Ping => {
                                 // timeout-nesting: one write by the writer task, bounded alone; the frame write below bounds another write, and the two are not phases of one call (a call is bounded as a whole by its own deadline, queueing and reply together, in `execute_request`)
-                                let pinged = tokio::time::timeout(
-                                    write_timeout,
-                                    ws_writer.send(WsMessage::Ping(Vec::new().into())),
-                                )
-                                .await;
+                                let pinged = tokio::select! {
+                                    biased;
+                                    () = wait_shutdown(&mut writer_shutdown) => break,
+                                    res = tokio::time::timeout(
+                                        write_timeout,
+                                        ws_writer.send(WsMessage::Ping(Vec::new().into())),
+                                    ) => res,
+                                };
                                 if !matches!(pinged, Ok(Ok(()))) {
                                     fail_all_pending(&pending_for_writer, &closed_for_writer, None);
                                     break;
@@ -834,11 +848,14 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
                 // buffer, and an unbounded write then waited for it for ever
                 // while the 64-slot channel behind it filled (audit NEW-d-2).
                 // timeout-nesting: one frame's write by the writer task, bounded alone; see the ping above
-                let sent = tokio::time::timeout(
-                    write_timeout,
-                    ws_writer.send(WsMessage::Text(cmd.text.into())),
-                )
-                .await;
+                let sent = tokio::select! {
+                    biased;
+                    () = wait_shutdown(&mut writer_shutdown) => break,
+                    res = tokio::time::timeout(
+                        write_timeout,
+                        ws_writer.send(WsMessage::Text(cmd.text.into())),
+                    ) => res,
+                };
                 if !matches!(sent, Ok(Ok(()))) {
                     // The connection is dead: fail every pending request —
                     // including the one just registered — instead of leaving
@@ -854,14 +871,21 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
         let pending_for_reader = Arc::clone(&pending);
         let closed_for_reader = Arc::clone(&closed);
         let liveness_for_reader = Arc::clone(&liveness);
+        let reader_signal = SignalOnDrop(shutdown_tx.clone());
+        let mut reader_shutdown = shutdown_rx;
         let reader_handle = tokio::spawn(async move {
+            let _notify_sibling = reader_signal;
             let mut ws_reader = ws_reader;
             // Server closed, stream ended, or protocol/transport error — in
             // every case no pending request can ever be answered again, so
             // fail them all now (a Close frame previously left them hanging
             // until their timeouts).
             let refused = loop {
-                let frame = ws_reader.next().await;
+                let frame = tokio::select! {
+                    biased;
+                    () = wait_shutdown(&mut reader_shutdown) => break None,
+                    frame = ws_reader.next() => frame,
+                };
                 // Any frame is life, a pong included.
                 if matches!(frame, Some(Ok(_))) {
                     liveness_for_reader.touch();
@@ -886,6 +910,7 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
             request_timeout: config.request_timeout,
             send_timeout: config.send_timeout,
             max_pending_requests: config.max_pending_requests,
+            shutdown_tx,
             reader_handle,
             writer_handle,
             trace_drop_warned: AtomicBool::new(false),
@@ -1368,6 +1393,20 @@ impl Keepalive {
     }
 }
 
+/// Drop guard notifying the sibling reader/writer task when a task exits.
+struct SignalOnDrop(tokio::sync::watch::Sender<bool>);
+
+impl Drop for SignalOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
+/// Resolves once the sibling task or [`Inner::drop`] signals connection exit.
+async fn wait_shutdown(rx: &mut tokio::sync::watch::Receiver<bool>) {
+    let _ = rx.wait_for(|&stopped| stopped).await;
+}
+
 /// Waits for the keepalive's next tick; never, when pings are off.
 async fn next_keepalive(keepalive: &mut Option<tokio::time::Interval>) {
     match keepalive {
@@ -1416,15 +1455,389 @@ fn dropped_headers(extra_headers: &HashMap<String, String>) -> usize {
 
 // ── Frame routing ────────────────────────────────────────────────────────────
 
+/// Routing metadata extracted from an incoming WebSocket text frame in a
+/// single streaming serde pass without materializing a `serde_json::Value` DOM.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct FrameRouting {
+    id: Option<String>,
+    is_stream_complete_sentinel: bool,
+    is_stream_terminal: bool,
+}
+
+/// Parses `id`, `stream_complete` sentinel status, and terminal task state from
+/// `text` in one zero-DOM streaming pass. Returns `None` on invalid JSON.
+fn parse_frame_routing(text: &str) -> Option<FrameRouting> {
+    serde_json::from_str::<FrameRouting>(text).ok()
+}
+
+struct IdField(Option<String>);
+
+impl<'de> serde::Deserialize<'de> for IdField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = IdField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value for JSON-RPC id")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(IdField(Some(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(IdField(Some(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(IdField(Some(v.to_string())))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(IdField(Some(v.to_string())))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(IdField(
+                    serde_json::Number::from_f64(v).map(|n| n.to_string()),
+                ))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(IdField(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(IdField(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(IdField(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(IdField(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(IdField(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct StateField(Option<bool>);
+
+impl<'de> serde::Deserialize<'de> for StateField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StateField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value for task status state")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StateField(Some(task_state_str_is_terminal(v))))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(StateField(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(StateField(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(StateField(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(StateField(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(StateField(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(StateField(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(StateField(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(StateField(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct StatusField {
+    is_complete_sentinel: bool,
+    terminal_state: Option<bool>,
+}
+
+impl<'de> serde::Deserialize<'de> for StatusField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StatusField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value for status")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StatusField {
+                    is_complete_sentinel: v == "stream_complete",
+                    terminal_state: None,
+                })
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(StatusField::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(StatusField::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(StatusField::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(StatusField::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(StatusField::default())
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(StatusField::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(StatusField::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = StatusField::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key == "state" {
+                        out.terminal_state = map.next_value::<StateField>()?.0;
+                    } else {
+                        let _: IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct StatusUpdateField {
+    terminal_state: Option<bool>,
+}
+
+impl<'de> serde::Deserialize<'de> for StatusUpdateField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StatusUpdateField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value for statusUpdate")
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(StatusUpdateField::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = StatusUpdateField::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key == "status" {
+                        out.terminal_state = map.next_value::<StatusField>()?.terminal_state;
+                    } else {
+                        let _: IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct ResultField {
+    has_stream_complete_key: bool,
+    status: StatusField,
+    status_update: StatusUpdateField,
+}
+
+impl<'de> serde::Deserialize<'de> for ResultField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ResultField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value for result")
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(ResultField::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ResultField::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ResultField::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ResultField::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ResultField::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(ResultField::default())
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(ResultField::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(ResultField::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = ResultField::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "stream_complete" => {
+                            let _: IgnoredAny = map.next_value()?;
+                            out.has_stream_complete_key = true;
+                        }
+                        "status" => {
+                            out.status = map.next_value::<StatusField>()?;
+                        }
+                        "statusUpdate" => {
+                            out.status_update = map.next_value::<StatusUpdateField>()?;
+                        }
+                        _ => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FrameRouting {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = FrameRouting;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON WebSocket frame")
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(FrameRouting::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(FrameRouting::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(FrameRouting::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(FrameRouting::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(FrameRouting::default())
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(FrameRouting::default())
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(FrameRouting::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(FrameRouting::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut id = None;
+                let mut result: Option<ResultField> = None;
+                let mut top_status = StatusField::default();
+                let mut top_status_update = StatusUpdateField::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "id" => id = map.next_value::<IdField>()?.0,
+                        "result" => result = Some(map.next_value::<ResultField>()?),
+                        "status" => top_status = map.next_value::<StatusField>()?,
+                        "statusUpdate" => {
+                            top_status_update = map.next_value::<StatusUpdateField>()?;
+                        }
+                        _ => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                let (sentinel, terminal) = match result {
+                    Some(r) => {
+                        let sentinel = r.has_stream_complete_key || r.status.is_complete_sentinel;
+                        let terminal = sentinel
+                            || r.status_update
+                                .terminal_state
+                                .or(r.status.terminal_state)
+                                .unwrap_or(false);
+                        (sentinel, terminal)
+                    }
+                    None => (
+                        false,
+                        top_status_update
+                            .terminal_state
+                            .or(top_status.terminal_state)
+                            .unwrap_or(false),
+                    ),
+                };
+                Ok(FrameRouting {
+                    id,
+                    is_stream_complete_sentinel: sentinel,
+                    is_stream_terminal: terminal,
+                })
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 /// Routes an incoming WebSocket text frame to the correct pending request.
 ///
-/// Extracts the JSON-RPC ID from the frame and looks up the corresponding
-/// pending request in the shared map.
+/// Parses the JSON-RPC ID, end-of-stream sentinel flag, and terminal-state
+/// marker in a single zero-DOM streaming pass before looking up the pending
+/// request in the shared map.
 fn route_frame(pending: &PendingMap, text: &str) {
-    // Try to extract the JSON-RPC ID to route the response.
-    let Some(request_id) = extract_jsonrpc_id(text) else {
-        // If we can't extract an ID, this might be a notification or malformed
-        // frame. Nothing to route.
+    let Some(routing) = parse_frame_routing(text) else {
+        return;
+    };
+    let Some(request_id) = routing.id else {
+        // Notification or frame without a routable JSON-RPC id.
         return;
     };
 
@@ -1454,7 +1867,7 @@ fn route_frame(pending: &PendingMap, text: &str) {
     // The end-of-stream sentinel is a transport control frame, not a protocol
     // event: forwarding it makes the consumer's deserializer fail on a frame
     // that is not a `StreamResponse`. Drop it and close the entry instead.
-    if is_stream_complete_sentinel(text) {
+    if routing.is_stream_complete_sentinel {
         lock_pending(pending).remove(&request_id);
         return;
     }
@@ -1489,22 +1902,17 @@ fn route_frame(pending: &PendingMap, text: &str) {
 
     // Remove the entry once the stream reaches a terminal state, so a completed
     // stream does not leak a pending-map entry + sender for the life of the
-    // connection (FIX(C3): terminal detection now recognizes the canonical
-    // `TASK_STATE_*` wire strings, which never matched the old lowercase-only
-    // check).
-    if is_stream_terminal(text) {
+    // connection.
+    if routing.is_stream_terminal {
         lock_pending(pending).remove(&request_id);
     }
 }
 
-/// Extracts the JSON-RPC `id` field from a JSON text frame.
+/// Extracts the JSON-RPC `id` field from a JSON text frame in a single
+/// zero-DOM streaming pass.
+#[cfg(any(test, fuzzing))]
 pub(crate) fn extract_jsonrpc_id(text: &str) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    match v.get("id") {
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
-        _ => None,
-    }
+    parse_frame_routing(text)?.id
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -1512,105 +1920,27 @@ pub(crate) fn extract_jsonrpc_id(text: &str) -> Option<String> {
 /// Returns `true` if a serialized task-state string is terminal.
 ///
 /// Routes the string through the domain [`TaskState`](a2a_protocol_types::TaskState)
-/// deserializer — which accepts both the canonical `ProtoJSON`
-/// `SCREAMING_SNAKE_CASE` wire form (`"TASK_STATE_COMPLETED"`) and the legacy
-/// lowercase aliases — and consults its own terminal-state definition. The
-/// previous hand-rolled `matches!` only listed the lowercase forms, so it never
-/// fired against a canonical A2A server and leaked one pending-map entry per
-/// completed stream.
+/// deserializer without heap allocation — accepting both canonical `ProtoJSON`
+/// `SCREAMING_SNAKE_CASE` wire strings (`"TASK_STATE_COMPLETED"`) and legacy
+/// lowercase aliases.
 fn task_state_str_is_terminal(state: &str) -> bool {
-    serde_json::from_value::<a2a_protocol_types::TaskState>(serde_json::Value::String(
-        state.to_owned(),
-    ))
+    use serde::Deserialize as _;
+    a2a_protocol_types::TaskState::deserialize(serde::de::value::StrDeserializer::<
+        serde::de::value::Error,
+    >::new(state))
     .is_ok_and(a2a_protocol_types::TaskState::is_terminal)
 }
 
 /// Returns `true` for the transport's end-of-stream control frame.
-///
-/// The WebSocket binding closes a stream with
-/// `{"result":{"status":"stream_complete"}}` (older servers:
-/// `{"result":{"stream_complete":true}}`). That is a *transport* marker, not a
-/// protocol event — it is not a [`StreamResponse`] and never deserializes as
-/// one.
-///
-/// Kept separate from [`is_stream_terminal`], which is deliberately broader:
-/// that one also treats a terminal *task status* as end-of-stream, and a
-/// terminal status update is a real event the consumer must still receive.
-/// Only this narrow sentinel is suppressed.
-///
-/// # The bug this exists to fix
-///
-/// Until 2026-08-11 the reader forwarded every frame to the consumer and only
-/// then consulted `is_stream_terminal` for pending-map cleanup, so the
-/// sentinel reached the consumer's `EventStream` and surfaced as
-/// `unknown variant 'status', expected one of 'task', 'message',
-/// 'statusUpdate', ...`.
-///
-/// It went unnoticed because the common case hides it: when a task reaches a
-/// terminal state the stream ends on that event and the sentinel is never
-/// parsed. It only bites when a stream ends *without* a terminal state — most
-/// obviously a task parked in `INPUT_REQUIRED`, i.e. any agent that asks a
-/// clarifying question over WebSocket. Found by driving the full method set
-/// against exactly such an agent.
+#[cfg(test)]
 fn is_stream_complete_sentinel(text: &str) -> bool {
-    let Ok(frame) = serde_json::from_str::<serde_json::Value>(text) else {
-        return false;
-    };
-    let Some(r) = frame.get("result") else {
-        return false;
-    };
-    r.get("stream_complete").is_some()
-        || r.get("status").and_then(|s| s.as_str()) == Some("stream_complete")
+    parse_frame_routing(text).is_some_and(|r| r.is_stream_complete_sentinel)
 }
 
 /// Checks whether a JSON-RPC frame represents a terminal streaming event.
-///
-/// A stream is terminal when the result contains a status update with a
-/// terminal task state, or when the frame is a `stream_complete` sentinel.
-///
-/// Uses structural JSON inspection rather than fragile string matching
-/// to avoid false positives from payload content containing those words.
+#[cfg(test)]
 fn is_stream_terminal(text: &str) -> bool {
-    let Ok(frame) = serde_json::from_str::<serde_json::Value>(text) else {
-        return false;
-    };
-
-    // Helper: check whether a JSON object contains a terminal task state
-    // at one of the known locations (statusUpdate.status.state or status.state).
-    let has_terminal_state = |obj: &serde_json::Value| -> bool {
-        // Check for terminal status in statusUpdate
-        if let Some(status_update) = obj.get("statusUpdate")
-            && let Some(status) = status_update.get("status")
-            && let Some(state) = status.get("state").and_then(|s| s.as_str())
-        {
-            return task_state_str_is_terminal(state);
-        }
-        // Check for terminal status in a full task response
-        if let Some(status) = obj.get("status")
-            && let Some(state) = status.get("state").and_then(|s| s.as_str())
-        {
-            return task_state_str_is_terminal(state);
-        }
-        false
-    };
-
-    // If the frame is a JSON-RPC envelope, inspect the result field.
-    if let Some(r) = frame.get("result") {
-        // Check for explicit stream_complete sentinel.
-        // The server may send either {"stream_complete": true} or
-        // {"status": "stream_complete"}.
-        if r.get("stream_complete").is_some() {
-            return true;
-        }
-        if r.get("status").and_then(|s| s.as_str()) == Some("stream_complete") {
-            return true;
-        }
-        return has_terminal_state(r);
-    }
-
-    // The frame may be a raw StreamResponse (not wrapped in a JSON-RPC envelope).
-    // This happens when the server sends streaming events as bare JSON objects.
-    has_terminal_state(&frame)
+    parse_frame_routing(text).is_some_and(|r| r.is_stream_terminal)
 }
 
 /// `text`, a WebSocket frame, as one SSE event for the stream's parser: each
@@ -2702,5 +3032,119 @@ mod tests {
                 "a dropped credential is never suppressed by the trace notice"
             );
         });
+    }
+
+    #[tokio::test]
+    async fn sibling_writer_exits_promptly_when_reader_closes() {
+        use futures_util::SinkExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let _ = ws.send(WsMessage::Close(None)).await;
+            let _ = ws.close(None).await;
+        });
+
+        let config = WebSocketTransportConfig::default().without_ping();
+        let inner = open(&format!("ws://{addr}"), &config)
+            .await
+            .expect("connect");
+
+        // Wait until the reader observes the server's Close frame and exits.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !inner.reader_handle.is_finished() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            inner.reader_handle.is_finished(),
+            "reader task should exit after server Close"
+        );
+
+        // Even while `inner` (and its `write_tx`) stays alive, the sibling
+        // writer task must exit promptly rather than lingering on a dead socket.
+        let writer_deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+        while !inner.writer_handle.is_finished() && tokio::time::Instant::now() < writer_deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            inner.writer_handle.is_finished(),
+            "writer task must exit promptly once sibling reader exits"
+        );
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn sibling_reader_exits_promptly_when_writer_keepalive_dies() {
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Server completes WebSocket handshake then holds the socket open without
+        // reading or answering Pings, triggering writer `Beat::Dead`.
+        let (hold_tx, hold_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+            let _ = hold_rx.await;
+        });
+
+        let config = WebSocketTransportConfig::default()
+            .with_ping_interval(Duration::from_millis(40))
+            .with_request_timeout(Duration::from_millis(500));
+        let inner = open(&format!("ws://{addr}"), &config)
+            .await
+            .expect("connect");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !inner.writer_handle.is_finished() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            inner.writer_handle.is_finished(),
+            "writer task should exit after two silent ping intervals"
+        );
+
+        let reader_deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+        while !inner.reader_handle.is_finished() && tokio::time::Instant::now() < reader_deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            inner.reader_handle.is_finished(),
+            "reader task must exit promptly once sibling writer exits"
+        );
+        let _ = hold_tx.send(());
+        let _ = server.await;
+    }
+
+    #[test]
+    fn parse_frame_routing_handles_non_object_and_nested_edge_cases() {
+        assert_eq!(
+            parse_frame_routing("[1,2,3]"),
+            Some(FrameRouting::default())
+        );
+        assert_eq!(parse_frame_routing("null"), Some(FrameRouting::default()));
+        assert_eq!(parse_frame_routing("not json"), None);
+
+        // Non-scalar id is ignored without failing routing parse.
+        let r = parse_frame_routing(
+            r#"{"id":{"nested":[1,2]},"result":{"statusUpdate":{"status":{"state":"TASK_STATE_COMPLETED"}}}}"#,
+        )
+        .expect("valid json");
+        assert_eq!(r.id, None);
+        assert!(!r.is_stream_complete_sentinel);
+        assert!(r.is_stream_terminal);
+
+        // Large payload skipped via IgnoredAny in a single pass.
+        let big = "x".repeat(256 * 1024);
+        let frame = format!(
+            r#"{{"jsonrpc":"2.0","id":"req-big","result":{{"artifactUpdate":{{"artifact":{{"parts":[{{"text":"{big}"}}]}}}},"statusUpdate":{{"status":{{"state":"TASK_STATE_COMPLETED"}}}}}}}}"#
+        );
+        let r = parse_frame_routing(&frame).expect("valid json");
+        assert_eq!(r.id.as_deref(), Some("req-big"));
+        assert!(!r.is_stream_complete_sentinel);
+        assert!(r.is_stream_terminal);
     }
 }

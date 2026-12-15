@@ -190,3 +190,144 @@ fn debug_names_the_type_and_the_connections_open() {
     assert_eq!(upgrades.open(), 0);
     assert_eq!(format!("{upgrades:?}"), "WebSocketUpgrades { open: 0, .. }");
 }
+
+/// A spawned `on_upgrade` task that never resolves must still exit promptly on
+/// server shutdown (`close`) AND after `handshake_timeout`, releasing its slot.
+#[tokio::test]
+async fn pending_on_upgrade_respects_closing_and_handshake_timeout() {
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(Idle)
+            .without_agent_card()
+            .build()
+            .unwrap(),
+    );
+    let upgrades = WebSocketUpgrades::new(
+        WebSocketDispatcher::new(handler).with_handshake_timeout(Duration::from_millis(120)),
+    );
+
+    // Build a real HTTP/1.1 connection over a tiny duplex pipe so hyper creates
+    // a genuine pending `OnUpgrade`, then stall the client (never reading the
+    // 101 response) while keeping the connection future suspended.
+    let (mut client, server) = tokio::io::duplex(4);
+    let upgrades_for_svc = upgrades.clone();
+    let (served_tx, served_rx) = tokio::sync::oneshot::channel();
+    let served_tx = Arc::new(std::sync::Mutex::new(Some(served_tx)));
+    let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+        let u = upgrades_for_svc.clone();
+        let tx = Arc::clone(&served_tx);
+        async move {
+            let resp = u.upgrade(req).await;
+            if let Some(tx) = tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            Ok::<_, std::convert::Infallible>(resp)
+        }
+    });
+    let conn = hyper::server::conn::http1::Builder::new()
+        .serve_connection(hyper_util::rt::TokioIo::new(server), svc)
+        .with_upgrades();
+    let _conn_task = tokio::spawn(conn);
+
+    // Send upgrade request in a background writer (pipe buffer is 4 bytes, so
+    // writing completes as hyper reads the headers, while the 101 response
+    // cannot flush because client never reads, leaving `on_upgrade` pending).
+    let raw = concat!(
+        "GET / HTTP/1.1\r\n",
+        "Host: localhost\r\n",
+        "Upgrade: websocket\r\n",
+        "Connection: Upgrade\r\n",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        "Sec-WebSocket-Version: 13\r\n",
+        "A2A-Version: 1.0\r\n\r\n"
+    );
+    let _writer = tokio::spawn(async move {
+        let _ = client.write_all(raw.as_bytes()).await;
+        std::future::pending::<()>().await;
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), served_rx)
+        .await
+        .expect("upgrade handler ran")
+        .expect("signalled");
+    assert_eq!(upgrades.open(), 1, "upgrade task is pending on_upgrade");
+
+    // Closing must cancel the stuck `on_upgrade` immediately rather than hanging.
+    let closed = upgrades.close(Duration::from_millis(80)).await;
+    assert!(
+        closed,
+        "WebSocketUpgrades::close hung on an unresolved on_upgrade future"
+    );
+    assert_eq!(upgrades.open(), 0);
+}
+
+/// Without shutdown, a stuck `on_upgrade` still releases its slot after
+/// `handshake_timeout` elapses.
+#[tokio::test]
+async fn pending_on_upgrade_times_out_at_handshake_timeout() {
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(Idle)
+            .without_agent_card()
+            .build()
+            .unwrap(),
+    );
+    let upgrades = WebSocketUpgrades::new(
+        WebSocketDispatcher::new(handler).with_handshake_timeout(Duration::from_millis(80)),
+    );
+
+    let (mut client, server) = tokio::io::duplex(4);
+    let upgrades_for_svc = upgrades.clone();
+    let (served_tx, served_rx) = tokio::sync::oneshot::channel();
+    let served_tx = Arc::new(std::sync::Mutex::new(Some(served_tx)));
+    let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+        let u = upgrades_for_svc.clone();
+        let tx = Arc::clone(&served_tx);
+        async move {
+            let resp = u.upgrade(req).await;
+            if let Some(tx) = tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            Ok::<_, std::convert::Infallible>(resp)
+        }
+    });
+    let _conn_task = tokio::spawn(
+        hyper::server::conn::http1::Builder::new()
+            .serve_connection(hyper_util::rt::TokioIo::new(server), svc)
+            .with_upgrades(),
+    );
+
+    let raw = concat!(
+        "GET / HTTP/1.1\r\n",
+        "Host: localhost\r\n",
+        "Upgrade: websocket\r\n",
+        "Connection: Upgrade\r\n",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        "Sec-WebSocket-Version: 13\r\n",
+        "A2A-Version: 1.0\r\n\r\n"
+    );
+    let _writer = tokio::spawn(async move {
+        let _ = client.write_all(raw.as_bytes()).await;
+        std::future::pending::<()>().await;
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), served_rx)
+        .await
+        .expect("upgrade handler ran")
+        .expect("signalled");
+    assert_eq!(upgrades.open(), 1);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    while upgrades.open() > 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert_eq!(
+        upgrades.open(),
+        0,
+        "stuck on_upgrade must expire and release its slot at handshake_timeout"
+    );
+}

@@ -55,6 +55,30 @@ impl ClientBuilder {
                     .into(),
             ));
         }
+        if self.http2_keep_alive.is_some() {
+            return Err(ClientError::Config(
+                "ClientBuilder::with_http2_keep_alive and ClientBuilder::with_pool were both \
+                 called, but a pool owns HTTP/2 keep-alive for every client that uses it: set \
+                 it with HttpPool::builder().with_http2_keep_alive(..), or drop one of the two"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_http2_keep_alive(&self) -> ClientResult<()> {
+        if let Some((interval, timeout)) = self.http2_keep_alive {
+            if interval.is_zero() {
+                return Err(ClientError::Config(
+                    "with_http2_keep_alive (interval) must be non-zero".into(),
+                ));
+            }
+            if timeout.is_zero() {
+                return Err(ClientError::Config(
+                    "with_http2_keep_alive (timeout) must be non-zero".into(),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -186,6 +210,7 @@ impl ClientBuilder {
         }
         self.check_binding_override(false)?;
         self.check_max_in_flight()?;
+        self.check_http2_keep_alive()?;
         #[cfg(feature = "tls-rustls")]
         self.check_pool()?;
         self.check_balancing()?;
@@ -204,11 +229,16 @@ impl ClientBuilder {
                 .preferred_binding
                 .clone()
                 .unwrap_or_else(|| BINDING_JSONRPC.into());
-            let transport =
-                match http_transport(&self.config, self.pool.as_ref(), &binding, &self.endpoint) {
-                    Ok(t) => t,
-                    Err(first) => self.fall_back(&binding, first)?,
-                };
+            let transport = match http_transport(
+                &self.config,
+                self.pool.as_ref(),
+                self.http2_keep_alive,
+                &binding,
+                &self.endpoint,
+            ) {
+                Ok(t) => t,
+                Err(first) => self.fall_back(&binding, first)?,
+            };
             self.guard_origin(transport)
         };
 
@@ -268,6 +298,7 @@ impl ClientBuilder {
         }
         self.check_binding_override(false)?;
         self.check_max_in_flight()?;
+        self.check_http2_keep_alive()?;
         #[cfg(feature = "tls-rustls")]
         self.check_pool()?;
         self.check_balancing()?;
@@ -333,7 +364,13 @@ impl ClientBuilder {
 
         match canonical_binding(binding) {
             Some(BINDING_JSONRPC | BINDING_HTTP_JSON) => {
-                let t = http_transport(&self.config, self.pool.as_ref(), binding, endpoint)?;
+                let t = http_transport(
+                    &self.config,
+                    self.pool.as_ref(),
+                    self.http2_keep_alive,
+                    binding,
+                    endpoint,
+                )?;
                 Ok((self.guard_origin(t), endpoint.to_owned()))
             }
             Some(BINDING_GRPC) => {
@@ -487,6 +524,7 @@ impl ClientBuilder {
             match http_transport(
                 &self.config,
                 self.pool.as_ref(),
+                self.http2_keep_alive,
                 &iface.protocol_binding,
                 &iface.url,
             ) {
