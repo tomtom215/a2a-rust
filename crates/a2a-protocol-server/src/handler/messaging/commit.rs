@@ -302,7 +302,6 @@ impl RequestHandler {
             // guard rolls back only a new row (see `commit_guard`). The
             // record states a decision the gate admitted, which is as true
             // before the row exists as after.
-            #[cfg(feature = "audit")]
             Box::pin(self.audit_approval(call_ctx, &task_id, ctx.approval.as_ref())).await;
             // A continuation's inline push config is registered here, before
             // its turn is saved; a new task's below (see `save_turn`).

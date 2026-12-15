@@ -261,7 +261,6 @@ impl ServerInterceptorChain {
     /// - When no authenticator is present:
     ///   - `post_auth_auditor` is inserted after any pre-audit traffic gates
     ///     (or at index `0` if none).
-    #[cfg(feature = "audit")]
     pub(crate) fn install_audit(
         &mut self,
         pre_auth_auditor: Arc<dyn ServerInterceptor>,

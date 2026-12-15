@@ -26,6 +26,7 @@ pub enum Db {
 /// The error a store answers for `e`, with the message `"{what}: {e}"`:
 /// temporary ([`A2aError::unavailable`]) when a retry may get past it,
 /// internal otherwise.
+#[must_use]
 pub fn sql_error(db: Db, what: &str, e: &sqlx::Error) -> A2aError {
     #[cfg(feature = "postgres")]
     if matches!(db, Db::Postgres) {

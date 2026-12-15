@@ -3,7 +3,7 @@
 > Rust SDK for the Agent2Agent (A2A) protocol v1.0.1 — type-safe, async Rust across JSON-RPC 2.0, HTTP+JSON (REST), WebSocket, and gRPC transports, with multi-agent delegation, hierarchical leases, fail-closed security, PostgreSQL horizontal scaling, OpenTelemetry observability, and compliance audit trails.
 
 - **Current crate line**: `a2a-protocol-sdk` `0.17.0` (MSRV: Rust `1.94+`, edition 2024, `#![forbid(unsafe_code)]`)
-- **Workspace crates (7 publishable)**: `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-net`, `a2a-protocol-telemetry`, `a2a-protocol-client`, `a2a-protocol-server`, `a2a-protocol-sdk` (+ local `a2a-protocol-discovery`)
+- **Workspace crates (11 publishable)**: `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-net`, `a2a-protocol-telemetry`, `a2a-protocol-client`, `a2a-protocol-server`, `a2a-audit`, `a2a-swarm`, `a2a-tool-loop`, `a2a-skills`, `a2a-protocol-sdk` (+ local `a2a-protocol-discovery`)
 - **Full concatenated docs for LLMs**: [https://a2a-rust.com/llms-full.txt](https://a2a-rust.com/llms-full.txt)
 - **Generated rustdoc API**: [https://a2a-rust.com/api/](https://a2a-rust.com/api/) (latest release) and [https://a2a-rust.com/dev/api/](https://a2a-rust.com/dev/api/) (`main`)
 - **Source & Registry**: [GitHub](https://github.com/tomtom215/a2a-rust) · [crates.io](https://crates.io/crates/a2a-protocol-sdk) · [docs.rs](https://docs.rs/a2a-protocol-sdk)
@@ -17,7 +17,7 @@
 - [Installation](https://a2a-rust.com/getting-started/installation.html): The easiest way to use a2a-rust is through the umbrella SDK crate, which re-exports everything you need. The SDK crate re-exports…
 - [Quick Start](https://a2a-rust.com/getting-started/quick-start.html): Two examples, in order. hello-agent is the smallest complete agent, one screen of code — start there. echo-agent is the full tour: every A2A method…
 - [Your First Agent](https://a2a-rust.com/getting-started/first-agent.html): This guide walks you through building a complete A2A agent from scratch — a calculator that evaluates simple arithmetic expressions.
-- [Project Structure](https://a2a-rust.com/getting-started/project-structure.html): a2a-rust is organized into eight workspace library crates (seven publishable plus local-network a2a-protocol-discovery), each with a focused…
+- [Project Structure](https://a2a-rust.com/getting-started/project-structure.html): a2a-rust is organized into twelve workspace library crates (eleven publishable plus local-network a2a-protocol-discovery), each with a focused…
 
 ## Core Concepts
 

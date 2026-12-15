@@ -24,18 +24,15 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::push::TaskPushNotificationConfig;
 
-/// The hyper client type backing [`HttpPushSender`]: an HTTPS-capable
-/// (`https_or_http`) client with the `tls-rustls` feature, plaintext without.
-/// Both follow the proxy variables and pin the checked addresses
-/// (`net::client`).
-pub(crate) type PushHttpClient = crate::net::client::HttpsClient;
+/// Internal HTTP client backing outbound push and model calls.
+#[doc(hidden)]
+pub type PushHttpClient = crate::net::client::HttpsClient;
 
-/// Builds an HTTPS-capable (`https_or_http`) push client from a rustls config.
-///
-/// It goes through the proxy `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and
-/// `NO_PROXY` name, and keeps idle connections 50 s (`net::client`).
+/// Builds an HTTPS-capable (`https_or_http`) outbound client from a rustls config.
 #[cfg(feature = "tls-rustls")]
-pub(crate) fn build_push_https_client(tls_config: &rustls::ClientConfig) -> PushHttpClient {
+#[doc(hidden)]
+#[must_use]
+pub fn build_push_https_client(tls_config: &rustls::ClientConfig) -> PushHttpClient {
     crate::net::client::HttpsClient::new(tls_config)
 }
 
@@ -55,9 +52,11 @@ pub(crate) fn push_client_with_rules(
     }
 }
 
-/// Builds the push-delivery hyper client for the active feature set, using the
+/// Builds the outbound hyper client for the active feature set, using the
 /// default trust roots.
-pub(crate) fn build_push_http_client() -> PushHttpClient {
+#[doc(hidden)]
+#[must_use]
+pub fn build_push_http_client() -> PushHttpClient {
     // The settings, proxy rules and pins the `tls-rustls` client has (audit
     // B-30, NEW-b-3).
     #[cfg(not(feature = "tls-rustls"))]

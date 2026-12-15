@@ -71,8 +71,10 @@ impl HaltScope {
 
     /// The audit chain a halt of this scope is recorded in: the tenant's,
     /// and `""` for [`HaltScope::All`] or [`HaltScope::Caller`].
-    #[cfg(feature = "audit")]
-    pub(crate) fn chain(&self) -> &str {
+    /// Logical audit chain name covering this halt scope (`""` for all-tenant
+    /// or caller-wide halts, or the tenant name for tenant/root halts).
+    #[must_use]
+    pub fn chain(&self) -> &str {
         match self {
             Self::All | Self::Caller(_) => "",
             Self::Tenant(t) | Self::Root { tenant: t, .. } => t,

@@ -107,16 +107,15 @@ impl RequestHandler {
                             }
                         }
 
-                        #[cfg(feature = "audit")]
-                        if let Some(log) = &self.audit {
-                            crate::audit::record_cancel_requested(
-                                log,
-                                &*self.metrics,
-                                &call_ctx,
-                                &task_id,
-                                &updated.context_id,
-                            )
-                            .await;
+                        if let Some(sink) = &self.audit {
+                            std::sync::Arc::clone(sink)
+                                .record_cancel_requested(
+                                    &*self.metrics,
+                                    &call_ctx,
+                                    &task_id,
+                                    &updated.context_id,
+                                )
+                                .await;
                         }
 
                         // `Canceled` is now durable in the store: signal the
@@ -185,6 +184,15 @@ impl RequestHandler {
                             ending.withdraw().await;
                         }
 
+                        if self.plugins.has_content_hooks() {
+                            let mut task = final_task;
+                            self.plugins.inspect_outbound_task(&call_ctx, &mut task).await?;
+                            return match hooked {
+                                Err(e) => Err(ServerError::from(e).after_acceptance()),
+                                Ok(()) => Ok(task),
+                            };
+                        }
+
                         return match hooked {
                             Err(e) => Err(ServerError::from(e).after_acceptance()),
                             Ok(()) => Ok(final_task),
@@ -222,16 +230,15 @@ impl RequestHandler {
                         _ => None,
                     };
 
-                    #[cfg(feature = "audit")]
-                    if let Some(log) = &self.audit {
-                        crate::audit::record_cancel_requested(
-                            log,
-                            &*self.metrics,
-                            &call_ctx,
-                            &task_id,
-                            &task.context_id,
-                        )
-                        .await;
+                    if let Some(sink) = &self.audit {
+                        std::sync::Arc::clone(sink)
+                            .record_cancel_requested(
+                                &*self.metrics,
+                                &call_ctx,
+                                &task_id,
+                                &task.context_id,
+                            )
+                            .await;
                     }
 
                     // Build a request context for the cancel call.
@@ -408,6 +415,12 @@ impl RequestHandler {
                             self.drop_marker(marker).await;
                         }
 
+                        let mut final_task = final_task;
+                        if self.plugins.has_content_hooks() {
+                            self.plugins
+                                .inspect_outbound_task(&call_ctx, &mut final_task)
+                                .await?;
+                        }
                         Ok(final_task)
                     }
                     .await;

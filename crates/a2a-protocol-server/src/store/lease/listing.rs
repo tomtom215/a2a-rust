@@ -31,9 +31,8 @@ pub struct LapsedLease {
 /// The rows a SQL store's lapsed-lease statement reads, as leases with
 /// their generations.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub(super) fn lapsed_rows(
-    rows: Vec<(String, String, i64, i64)>,
-) -> Vec<(LapsedLease, Option<u64>)> {
+#[must_use]
+pub fn lapsed_rows(rows: Vec<(String, String, i64, i64)>) -> Vec<(LapsedLease, Option<u64>)> {
     rows.into_iter()
         .map(|(tenant, task_id, deadline_ms, generation)| {
             let lease = LapsedLease {
@@ -65,6 +64,30 @@ pub struct LeaseInfo {
     pub group_id: Option<String>,
     /// Whether the lease is currently lapsed or marked expired.
     pub lapsed: bool,
+}
+
+impl LeaseInfo {
+    /// Builds a [`LeaseInfo`] entry for operator inspection.
+    #[must_use]
+    pub const fn new(
+        tenant: String,
+        task_id: String,
+        ttl_ms: i64,
+        deadline_ms: i64,
+        generation: u64,
+        group_id: Option<String>,
+        lapsed: bool,
+    ) -> Self {
+        Self {
+            tenant,
+            task_id,
+            ttl_ms,
+            deadline_ms,
+            generation,
+            group_id,
+            lapsed,
+        }
+    }
 }
 
 impl LapsedLease {

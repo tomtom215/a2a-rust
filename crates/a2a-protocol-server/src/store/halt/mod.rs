@@ -31,21 +31,10 @@ use a2a_protocol_types::error::A2aResult;
 mod scope;
 pub use scope::HaltScope;
 
-#[cfg(feature = "postgres")]
-mod postgres;
-#[cfg(feature = "sqlite")]
-mod sqlite;
-#[cfg(test)]
-mod tests;
-
-#[cfg(feature = "postgres")]
-pub use postgres::PostgresHaltStore;
-#[cfg(feature = "sqlite")]
-pub use sqlite::SqliteHaltStore;
-
 /// How many signals a subscriber may fall behind before it lags; a lagging
 /// subscriber reads the store instead, so nothing is lost but latency.
-pub(crate) const SIGNAL_CAPACITY: usize = 256;
+#[doc(hidden)]
+pub const SIGNAL_CAPACITY: usize = 256;
 
 /// What a pushing [`HaltStore`] tells the handlers sharing it (ADR 0024).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,7 +281,9 @@ impl HaltStore for InMemoryHaltStore {
 /// the length says where the tenant ends, so two `(tenant, root)` pairs never
 /// share a key whatever `:` either holds.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-fn scope_key(scope: &HaltScope) -> String {
+#[doc(hidden)]
+#[must_use]
+pub fn scope_key(scope: &HaltScope) -> String {
     match scope {
         HaltScope::All => "all".to_owned(),
         HaltScope::Tenant(t) => format!("tenant:{t}"),
@@ -303,7 +294,9 @@ fn scope_key(scope: &HaltScope) -> String {
 
 /// The scope a SQL store's key names; `None` for a key no scope makes.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-fn scope_from_key(key: &str) -> Option<HaltScope> {
+#[doc(hidden)]
+#[must_use]
+pub fn scope_from_key(key: &str) -> Option<HaltScope> {
     if key == "all" {
         return Some(HaltScope::All);
     }
@@ -334,7 +327,8 @@ fn scope_from_key(key: &str) -> Option<HaltScope> {
 /// and never seeing another, and a replica that started beside the row unable
 /// to sync, so refusing every send. Removing the row resumes.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-fn from_row(key: &str, reason: String, by: String, at_unix_ms: i64) -> StoredHalt {
+#[doc(hidden)]
+pub fn from_row(key: &str, reason: String, by: String, at_unix_ms: i64) -> StoredHalt {
     if let Some(scope) = scope_from_key(key) {
         return StoredHalt {
             scope,

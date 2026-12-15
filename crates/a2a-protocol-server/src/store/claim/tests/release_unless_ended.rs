@@ -13,8 +13,10 @@ use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
 use super::super::{ClaimLost, ClaimRelease};
 use super::TTL;
+#[cfg(feature = "postgres")]
+use crate::store::TaskRepository;
+use crate::store::TaskStore;
 use crate::store::tenant::TenantContext;
-use crate::store::{TaskRepository, TaskStore};
 
 fn task(id: &str, state: TaskState) -> Task {
     Task::new(TaskId::new(id), ContextId::new("c"), TaskStatus::new(state))

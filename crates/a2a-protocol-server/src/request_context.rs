@@ -342,6 +342,14 @@ impl RequestContext {
         self
     }
 
+    /// Sets the verified approval decision for a continuation request; useful
+    /// when driving an executor directly in tests.
+    #[must_use]
+    pub fn with_approval(mut self, approval: crate::approval::VerifiedApproval) -> Self {
+        self.approval = Some(approval);
+        self
+    }
+
     /// The job this turn belongs to (ADR 0034): the lineage its task was
     /// created with, or, for a task sent without one, a job of its own whose
     /// root is its `contextId`, at depth 0. The handler checked it before the

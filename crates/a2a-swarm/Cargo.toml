@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+[package]
+name        = "a2a-swarm"
+version     = "0.17.0"
+description = "Multi-agent swarm control plane for A2A: cascade cancellation, lineage, hop-shrinking budgets, durable leases, halts, fenced delegation journals, and fan-out groups"
+readme      = "README.md"
+
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+documentation          = "https://docs.rs/a2a-swarm"
+keywords               = ["a2a", "agent2agent", "swarm", "delegation", "multi-agent"]
+categories             = ["asynchronous", "network-programming"]
+
+[features]
+default = ["tracing"]
+## Structured logging via `tracing`.
+tracing = ["dep:tracing", "a2a-protocol-server/tracing", "a2a-protocol-client/tracing"]
+## TLS support on delegated A2A clients via rustls.
+tls-rustls = ["a2a-protocol-client/tls-rustls", "a2a-protocol-server/tls-rustls"]
+## SQLite-backed lease store, halt store, and fenced delegation journal (links SQLite only).
+sqlite = ["dep:sqlx", "sqlx/sqlite", "a2a-protocol-server/sqlite"]
+## PostgreSQL-backed lease store, halt store, and fenced delegation journal (links PostgreSQL only).
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs", "a2a-protocol-server/postgres"]
+## Kill-switch conformance harness (`conformance::halt`).
+conformance = ["a2a-protocol-server/conformance"]
+
+[dependencies]
+a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
+a2a-protocol-client     = { version = "0.17.0", path = "../a2a-protocol-client", default-features = false }
+a2a-protocol-server     = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
+serde                   = { workspace = true }
+serde_json              = { workspace = true }
+sqlx                    = { workspace = true, optional = true }
+tokio                   = { workspace = true }
+tracing                 = { workspace = true, optional = true }
+uuid                    = { workspace = true }
+
+[dev-dependencies]
+futures-util = { version = ">=0.3.30, <0.4", default-features = false, features = ["alloc"] }
+sqlx         = { workspace = true, features = ["sqlite"] }
+tokio        = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "test-util"] }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

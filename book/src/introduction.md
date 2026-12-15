@@ -52,7 +52,7 @@ The protocol defines:
 
 ## Architecture at a Glance
 
-a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`):
+a2a-rust is organized into **twelve workspace library crates** (eleven publishable plus local-network `a2a-protocol-discovery`):
 
 <figure class="diagram">
 <a href="images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk, a2a-protocol-slimrpc, and a2a-protocol-discovery over client, server, telemetry, extensions, net, and types, with each crate's default features."></a>
@@ -68,9 +68,13 @@ a2a-rust is organized into **eight workspace library crates** (seven publishable
 | **`a2a-protocol-extensions`** | 13+ optional `a2a-rust.com` control-plane extension modules (idempotency, leases, budgets, halts, lineage, steering, provenance, approvals, admin, audit). |
 | **`a2a-protocol-net`** | Shared outbound HTTP proxy rules, fail-closed `ProxyConnector`, and rustls root store shared by client, server, and telemetry. |
 | **`a2a-protocol-telemetry`** | Standalone OpenTelemetry OTLP traces, metrics, and logs exporter (`hyper` + `rustls`), usable without linking `a2a-protocol-server`. |
-| **`a2a-protocol-client`** | Async client for calling remote A2A agents over JSON-RPC, REST, WebSocket (`websocket`), and gRPC (`grpc`), plus delegation groups and load-aware balancing. |
-| **`a2a-protocol-server`** | Server framework for *building* A2A agents: pluggable stores, interceptors, dispatchers, admin control plane, audit log, and tool loop. |
-| **`a2a-protocol-sdk`** | Umbrella crate re-exporting `types`, `extensions`, `client`, and `server` with a convenient `prelude` module. |
+| **`a2a-protocol-client`** | Async client for calling remote A2A agents over JSON-RPC, REST, WebSocket (`websocket`), and gRPC (`grpc`), plus `AgentCatalog` with origin-pinned `jku` verification, delegation groups, and load-aware balancing. |
+| **`a2a-protocol-server`** | Server framework for *building* A2A agents: pluggable stores, `Plugin` / `ContentInterceptor` / `StreamFilter` hooks, multi-agent `AgentRouter`, dispatchers, and admin control plane. |
+| **`a2a-audit`** | Opt-in tamper-evident hash-chain `AuditLog`, encrypted disk WAL, privacy / crypto-shredding, GDPR `CallerDataController`, and `AuditPlugin`. |
+| **`a2a-swarm`** | Opt-in distributed SQLite/PostgreSQL lease stores, halt stores, fenced delegation journals, and kill-switch conformance checks. |
+| **`a2a-tool-loop`** | Opt-in bounded model/tool execution loop, OpenAI-compatible chat client, step journals, `AuditedPolicy`, and GenAI telemetry. |
+| **`a2a-skills`** | Opt-in Agent Skills catalog, frontmatter validation, confined file reader, and `ToolLoopSkillsExt`. |
+| **`a2a-protocol-sdk`** | Umbrella crate re-exporting `types`, `extensions`, `client`, `server`, `swarm`, and feature-gated `audit`/`gdpr`/`tool_loop`/`skills` with a convenient `prelude` module. |
 | **`a2a-protocol-discovery`** | Local-network mDNS / DNS-SD agent announcement and discovery (currently `publish = false`). |
 
 ## Key Features

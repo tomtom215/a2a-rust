@@ -34,21 +34,29 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
-    pub(super) fn pass(name: &'static str, detail: impl Into<String>) -> Self {
+    /// Records a passing check.
+    #[must_use]
+    pub fn pass(name: &'static str, detail: impl Into<String>) -> Self {
         Self {
             name,
             outcome: Outcome::Pass,
             detail: detail.into(),
         }
     }
-    pub(super) fn fail(name: &'static str, detail: impl Into<String>) -> Self {
+
+    /// Records a failing check.
+    #[must_use]
+    pub fn fail(name: &'static str, detail: impl Into<String>) -> Self {
         Self {
             name,
             outcome: Outcome::Fail,
             detail: detail.into(),
         }
     }
-    pub(super) fn skip(name: &'static str, detail: impl Into<String>) -> Self {
+
+    /// Records a check that did not apply.
+    #[must_use]
+    pub fn skip(name: &'static str, detail: impl Into<String>) -> Self {
         Self {
             name,
             outcome: Outcome::NotApplicable,
@@ -66,6 +74,11 @@ pub struct Report {
 }
 
 impl Report {
+    /// Creates a conformance report for `subject` with the given `results`.
+    #[must_use]
+    pub const fn new(subject: &'static str, results: Vec<CheckResult>) -> Self {
+        Self { subject, results }
+    }
     /// Every check, in the order it ran.
     #[must_use]
     pub fn results(&self) -> &[CheckResult] {

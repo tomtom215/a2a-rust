@@ -194,7 +194,7 @@ impl ServerError {
     /// A credential refusal (N36) answers `401` or `403` whatever its code:
     /// an OAuth client discards a cached token on `401` and on nothing else.
     #[must_use]
-    pub(crate) fn http_status(&self) -> u16 {
+    pub fn http_status(&self) -> u16 {
         if let Some(rejection) = self.auth_rejection() {
             return match rejection.kind() {
                 AuthRejectionKind::Unauthenticated => 401,

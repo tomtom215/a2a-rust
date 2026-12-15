@@ -9,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use a2a_protocol_sdk::server::skills::{SkillCatalog, SkillSource, SkillsConfig};
-use a2a_protocol_sdk::server::tool_loop::{ToolLoop, ToolLoopExecutor, ToolSet};
 use a2a_protocol_sdk::server::{RequestHandler, RequestHandlerBuilder};
+use a2a_protocol_sdk::skills::{SkillCatalog, SkillSource, SkillsConfig, ToolLoopSkillsExt as _};
+use a2a_protocol_sdk::tool_loop::{ToolLoop, ToolLoopExecutor, ToolSet};
 use a2a_protocol_sdk::types::message::Message;
 use a2a_protocol_sdk::types::task::TaskState;
 

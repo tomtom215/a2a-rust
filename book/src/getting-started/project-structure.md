@@ -1,6 +1,6 @@
 # Project Structure
 
-a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`), each with a focused responsibility. Understanding this structure helps you choose the smallest dependency set for your use case.
+a2a-rust is organized into **twelve workspace library crates** (eleven publishable plus local-network `a2a-protocol-discovery`), each with a focused responsibility. Understanding this structure helps you choose the smallest dependency set for your use case.
 
 ## Workspace Layout
 
@@ -14,9 +14,13 @@ a2a-rust/
 │   ├── a2a-protocol-extensions/    # Optional a2a-rust.com control-plane extensions (13+ modules)
 │   ├── a2a-protocol-net/           # Shared outbound HTTP proxy rules, ProxyConnector, rustls roots
 │   ├── a2a-protocol-telemetry/     # Standalone OTLP traces/metrics/logs exporter (hyper + rustls)
-│   ├── a2a-protocol-client/        # Client: transports, streaming, discovery, balancing, delegation, admin
-│   ├── a2a-protocol-server/        # Server: handler, dispatchers, stores, admin, audit, push, tool loop
-│   ├── a2a-protocol-sdk/           # Umbrella crate: re-exports (types, extensions, client, server) + prelude
+│   ├── a2a-protocol-client/        # Client: transports, streaming, discovery, catalog, balancing, delegation, admin
+│   ├── a2a-protocol-server/        # Server: handler, dispatchers, multi-agent router, plugin seam, stores, admin, push
+│   ├── a2a-audit/                  # Opt-in: tamper-evident hash-chain audit, disk WAL, privacy, GDPR controller, AuditPlugin
+│   ├── a2a-swarm/                  # Opt-in: distributed SQLite/PG lease/halt/delegation stores & kill-switch conformance
+│   ├── a2a-tool-loop/              # Opt-in: bounded model/tool loop, OpenAI chat client, step journals, GenAI telemetry
+│   ├── a2a-skills/                 # Opt-in: Agent Skills catalog, confined file reader, tool-loop skill activation
+│   ├── a2a-protocol-sdk/           # Umbrella crate: re-exports core + optional sibling crates + prelude
 │   └── a2a-protocol-discovery/     # Local-network mDNS / DNS-SD discovery (publish = false)
 ├── examples/                       # Runnable examples (deploy-agent, genai-agent, incident-response are standalone manifests)
 ├── tools/                          # a2a-cli (the `a2a` CLI; links client + telemetry, no server), a2a-codegen
@@ -73,7 +77,12 @@ names, which adds the hand-written methods ([ADR 0016](https://github.com/tomtom
 | `AdminControlPlane`, `AdminDispatcher` (`/admin/v1/halts`, `/admin/v1/leases`) | server | `dispatch/admin/` |
 | `RateLimitInterceptor`, `RateLimitFailureMode`, `PostgresRateLimitCounter`, `QuotaBackend`, `QuotaGuard` | server | `rate_limit/` |
 | `TaskStore` and its backends (in-memory, SQLite, PostgreSQL, encrypted) | server | `store/` |
-| `AuditLog`, `AuditStore`, `AuditWalSpool` (`audit`) | server | `audit/` |
+| `AuditLog`, `AuditStore`, `AuditWalSpool`, `AuditPlugin`, `CallerDataController` (`audit`) | `a2a-audit` | `lib.rs`, `gdpr.rs` |
+| `SqliteLeaseStore`, `PostgresLeaseStore`, `SqliteHaltStore`, `PostgresHaltStore`, `SqliteDelegationJournal`, `PostgresDelegationJournal` | `a2a-swarm` | `lib.rs` |
+| `ToolLoop`, `ToolLoopExecutor`, `OpenAiChatModel`, `StepJournal`, `AuditedPolicy` (`tool-loop`) | `a2a-tool-loop` | `lib.rs` |
+| `SkillCatalog`, `SkillsConfig`, `ToolLoopSkillsExt` (`skills`) | `a2a-skills` | `lib.rs` |
+| `Plugin`, `ContentInterceptor`, `StreamFilter`, `AgentRouter`, `MultiAgentDispatcher` | server | `plugin.rs`, `dispatch/agent_router.rs` |
+| `AgentCatalog`, `InMemoryAgentCatalog`, `JkuOriginPolicy`, `OriginPinnedJkuResolver`, `VerifiedAgentCatalog` | client | `catalog.rs` |
 | `PushConfigStore`, `PushSender`, `PushOutbox` | server | `push/` |
 | `Server`, `ServeConfig`, `shutdown_signal` | server | `serve/` |
 | `OtelMetrics` (and re-exported `Telemetry` under `otlp`) | server | `otel/` |

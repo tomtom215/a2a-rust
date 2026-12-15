@@ -100,6 +100,7 @@ async fn sqlite_pool_with_size(
 /// only the file name sqlx gives `sqlite::memory:`, `file:sqlx-in-memory-N`,
 /// so a named in-memory database was taken for a file and passed a check that
 /// refuses process-local stores.
+#[must_use]
 pub fn is_in_memory(pool: &SqlitePool) -> bool {
     format!("{:?}", pool.connect_options()).contains("in_memory: true")
 }

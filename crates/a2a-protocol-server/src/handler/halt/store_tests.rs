@@ -175,41 +175,6 @@ async fn a_halt_on_one_replica_stops_and_refuses_on_the_other() {
     start(&b).await.expect("resumed everywhere");
 }
 
-/// A process built again on the same store comes back halted, before it
-/// has polled at all: its first send is refused.
-#[cfg(feature = "sqlite")]
-#[tokio::test]
-async fn a_restarted_process_comes_back_halted() {
-    let dir = std::env::temp_dir().join(format!(
-        "a2a-halt-restart-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let url = format!("sqlite://{}?mode=rwc", dir.join("halts.db").display());
-    let first = replica(crate::store::SqliteHaltStore::new(&url).await.unwrap());
-    assert_eq!(
-        first
-            .halt(HaltScope::All, "oncall", "before restart")
-            .await
-            .persisted,
-        Some(true)
-    );
-    drop(first);
-
-    let restarted = Arc::new(
-        RequestHandlerBuilder::new(Sleeper)
-            .without_agent_card()
-            .with_halt_store(crate::store::SqliteHaltStore::new(&url).await.unwrap())
-            .with_halt_poll_interval(Duration::from_secs(3600))
-            .build()
-            .unwrap(),
-    );
-    refused(start(&restarted).await, "before restart");
-    drop(restarted);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A halt the store cannot take holds here, is not lifted by the polls that
 /// read a store without it, and is written once the store recovers.
 #[tokio::test]

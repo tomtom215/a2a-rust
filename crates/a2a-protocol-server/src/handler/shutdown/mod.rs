@@ -141,10 +141,12 @@ impl RequestHandler {
         // constant rather than anything the caller chose — the warning below
         // used to say "the shutdown timeout", which named a parameter this
         // method does not have.
-        let executor_cleanup_completed =
-            tokio::time::timeout_at(deadline, self.executor.on_shutdown())
-                .await
-                .is_ok();
+        let executor_cleanup_completed = tokio::time::timeout_at(deadline, async {
+            self.executor.on_shutdown().await;
+            self.plugins.shutdown_all().await;
+        })
+        .await
+        .is_ok();
         if !executor_cleanup_completed {
             trace_warn!(
                 budget_secs = UNTIMED_CLEANUP_BUDGET.as_secs(),
@@ -252,10 +254,12 @@ impl RequestHandler {
         // checking an already-elapsed deadline — so a cleanup hook that is
         // ready immediately still succeeds even on a spent budget.
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let executor_cleanup_completed =
-            tokio::time::timeout(remaining, self.executor.on_shutdown())
-                .await
-                .is_ok();
+        let executor_cleanup_completed = tokio::time::timeout(remaining, async {
+            self.executor.on_shutdown().await;
+            self.plugins.shutdown_all().await;
+        })
+        .await
+        .is_ok();
         if !executor_cleanup_completed {
             trace_warn!("executor cleanup did not finish within the shutdown timeout");
         }

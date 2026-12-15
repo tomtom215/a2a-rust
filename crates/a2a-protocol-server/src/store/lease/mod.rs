@@ -21,22 +21,13 @@ use a2a_protocol_types::error::A2aResult;
 mod clock;
 mod listing;
 mod memory;
-#[cfg(feature = "postgres")]
-mod postgres;
-#[cfg(feature = "sqlite")]
-mod sqlite;
-#[cfg(test)]
-mod tests;
 
 pub use clock::{deadline_lapsed, now_unix_ms};
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-use listing::lapsed_rows;
+#[doc(hidden)]
+pub use listing::lapsed_rows;
 pub use listing::{LapsedGrants, LapsedLease, LapsedLeases, LeaseInfo};
 pub use memory::InMemoryLeaseStore;
-#[cfg(feature = "postgres")]
-pub use postgres::PostgresLeaseStore;
-#[cfg(feature = "sqlite")]
-pub use sqlite::SqliteLeaseStore;
 
 /// Boxed future returned by [`LeaseStore`] methods.
 type LeaseFut<'a, T> = Pin<Box<dyn Future<Output = A2aResult<T>> + Send + 'a>>;

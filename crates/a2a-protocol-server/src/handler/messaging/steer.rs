@@ -133,9 +133,10 @@ impl RequestHandler {
             outcome = delivery.as_str(),
             "steering message accepted"
         );
-        #[cfg(feature = "audit")]
-        if let Some(log) = &self.audit {
-            crate::audit::record_steered(log, &*self.metrics, call, &task, message, delivery).await;
+        if let Some(sink) = &self.audit {
+            std::sync::Arc::clone(sink)
+                .record_steered(&*self.metrics, call, &task, message, delivery)
+                .await;
         }
         Receipt::new(delivery).attach(&mut task);
         Ok(Some(task))

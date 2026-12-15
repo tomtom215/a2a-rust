@@ -21,8 +21,6 @@ mod logs;
 mod proxy;
 mod span_level;
 mod tls_and_json;
-#[cfg(feature = "tool-loop")]
-mod tool_loop_spans;
 
 use std::time::{Duration, Instant};
 

@@ -13,8 +13,6 @@ pub mod capability;
 pub mod checkpoint;
 pub mod claim;
 pub(crate) mod database;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-mod delegation_journal;
 #[cfg(feature = "encryption")]
 pub mod encrypted;
 pub mod event_bus;
@@ -55,9 +53,11 @@ pub const DEFAULT_POOL_SIZE: u32 = 10;
 #[cfg(feature = "postgres")]
 pub mod pg_migration;
 #[cfg(feature = "postgres")]
-pub(crate) mod pg_retry;
+#[doc(hidden)]
+pub mod pg_retry;
 #[cfg(feature = "postgres")]
-pub(crate) mod pg_schema;
+#[doc(hidden)]
+pub mod pg_schema;
 #[cfg(feature = "postgres")]
 pub mod postgres_store;
 
@@ -178,22 +178,10 @@ pub(crate) fn status_timestamp_rfc3339(ts: Option<&str>) -> Option<String> {
 }
 
 #[cfg(feature = "sqlite")]
-pub use delegation_journal::SqliteDelegationJournal;
-#[cfg(feature = "sqlite")]
-pub use halt::SqliteHaltStore;
-#[cfg(feature = "sqlite")]
-pub use lease::SqliteLeaseStore;
-#[cfg(feature = "sqlite")]
 pub use migration::{Migration, MigrationRunner};
 #[cfg(feature = "sqlite")]
 pub use sqlite_store::SqliteTaskStore;
 
-#[cfg(feature = "postgres")]
-pub use delegation_journal::PostgresDelegationJournal;
-#[cfg(feature = "postgres")]
-pub use halt::PostgresHaltStore;
-#[cfg(feature = "postgres")]
-pub use lease::PostgresLeaseStore;
 #[cfg(feature = "postgres")]
 pub use pg_migration::{BUILTIN_PG_MIGRATIONS, PgMigration, PgMigrationRunner};
 #[cfg(feature = "postgres")]

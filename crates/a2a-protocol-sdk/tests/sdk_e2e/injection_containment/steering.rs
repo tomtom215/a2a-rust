@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_sdk::extensions::steering;
-use a2a_protocol_sdk::server::tool_loop::{ToolLoop, ToolLoopExecutor, ToolSet};
 use a2a_protocol_sdk::server::{RequestHandler, RequestHandlerBuilder, SteeringConfig};
+use a2a_protocol_sdk::tool_loop::{ToolLoop, ToolLoopExecutor, ToolSet};
 use a2a_protocol_sdk::types::message::Message;
 use a2a_protocol_sdk::types::params::{MessageSendParams, SendMessageConfiguration};
 use a2a_protocol_sdk::types::responses::SendMessageResponse;

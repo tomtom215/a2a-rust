@@ -14,7 +14,6 @@
 #[path = "../support/tls_server.rs"]
 mod tls_server;
 
-mod admin_grpc;
 mod agent_card_caching;
 mod agent_card_methods;
 mod agent_card_on_every_listener;

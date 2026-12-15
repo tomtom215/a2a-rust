@@ -54,8 +54,8 @@ without being another copy of it.
 #         )]))
 # }
 use std::sync::Arc;
-use a2a_protocol_server::audit::{AuditLog, SqliteAuditStore};
-use a2a_protocol_server::audit::record::{CheckpointSigner, SigningAlg};
+use a2a_audit::{AuditLog, SqliteAuditStore};
+use a2a_audit::record::{CheckpointSigner, SigningAlg};
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder};
 # struct MyAgent;
 # a2a_protocol_server::agent_executor!(MyAgent, |_ctx, _q| async { Ok(()) });
@@ -148,8 +148,8 @@ missing:
 #         )]))
 # }
 use std::sync::Arc;
-use a2a_protocol_server::audit::{AuditLog, SqliteAuditStore};
-use a2a_protocol_server::audit::record::{CheckpointSigner, SigningAlg};
+use a2a_audit::{AuditLog, SqliteAuditStore};
+use a2a_audit::record::{CheckpointSigner, SigningAlg};
 use a2a_protocol_server::profile::Profile;
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder};
 # struct MyAgent;
@@ -201,7 +201,7 @@ are in [Operations Runbooks](./operations.md#rotate-keys).
 ## Verifying
 
 ```rust,no_run
-# use a2a_protocol_server::audit::AuditLog;
+# use a2a_audit::AuditLog;
 # async fn check(log: &AuditLog) -> Result<(), Box<dyn std::error::Error>> {
 // Cover the tail, then check the store against itself.
 log.checkpoint("acme").await?;
@@ -269,8 +269,8 @@ standard chain verifiable by `verify_chain` or `a2a audit verify`.
 
 ```rust,no_run
 use std::sync::Arc;
-use a2a_protocol_server::audit::{AuditLog, PostgresAuditStore};
-use a2a_protocol_server::audit::record::{CheckpointSigner, SigningAlg};
+use a2a_audit::{AuditLog, PostgresAuditStore};
+use a2a_audit::record::{CheckpointSigner, SigningAlg};
 # async fn run(database_url: &str, key: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 let store = PostgresAuditStore::new(database_url).await?;
 let signer = CheckpointSigner::from_pkcs8(SigningAlg::EdDsa, "audit-2026-10", key)?;
@@ -329,7 +329,7 @@ Nothing is deleted unless you call `purge`, and it never deletes:
   `hold.placed` or `hold.released`, naming `by`.
 
 ```rust,no_run
-# use a2a_protocol_server::audit::{AuditLog, AuditRetention};
+# use a2a_audit::{AuditLog, AuditRetention};
 # async fn nightly(log: &AuditLog) -> Result<(), Box<dyn std::error::Error>> {
 let now_ms = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)?
@@ -370,7 +370,7 @@ their name stops opening in every record, and the chain still verifies.
 
 ```rust,no_run
 use std::sync::Arc;
-use a2a_protocol_server::audit::{AuditLog, AuditPrivacy, HMAC_KEY_LEN, InMemoryAuditStore};
+use a2a_audit::{AuditLog, AuditPrivacy, HMAC_KEY_LEN, InMemoryAuditStore};
 use a2a_protocol_server::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher};
 
 # fn kms_key(_: &str) -> [u8; 32] { [0; 32] }
@@ -435,7 +435,7 @@ Removing a task is something a controller has to be able to show (GDPR Art.
   outside any request, so nothing wraps them. Report what they returned:
 
   ```rust,no_run
-  # use a2a_protocol_server::audit::{AuditLog, Erased};
+  # use a2a_audit::{AuditLog, Erased};
   # use a2a_protocol_server::store::{RetentionPolicy, SqliteTaskStore};
   # async fn f(
   #     store: &SqliteTaskStore,
@@ -473,7 +473,7 @@ is worse than refusing it:
 
 ```rust,no_run
 # use std::sync::Arc;
-# use a2a_protocol_server::audit::{AuditLog, InMemoryAuditStore};
+# use a2a_audit::{AuditLog, InMemoryAuditStore};
 let log = AuditLog::new(Arc::new(InMemoryAuditStore::new())).require_record(true);
 # let _ = log;
 ```
@@ -503,7 +503,7 @@ primary store outage, attach a bounded disk WAL fallback spool with
 
 ```rust,no_run
 use std::sync::Arc;
-use a2a_protocol_server::audit::{AuditLog, AuditWalConfig, AuditWalSpool, PostgresAuditStore};
+use a2a_audit::{AuditLog, AuditWalConfig, AuditWalSpool, PostgresAuditStore};
 # async fn run(database_url: &str) -> Result<(), Box<dyn std::error::Error>> {
 let store = PostgresAuditStore::new(database_url).await?;
 let spool = AuditWalSpool::open("/var/lib/a2a/audit-wal.ndjson", AuditWalConfig::default())?;
@@ -541,7 +541,7 @@ reconciliation at start-up and on a schedule:
 
 ```rust,no_run
 # use std::time::Duration;
-# use a2a_protocol_server::audit::AuditLog;
+# use a2a_audit::AuditLog;
 # async fn run(log: &AuditLog) -> Result<(), Box<dyn std::error::Error>> {
 for chain in log.store().chains().await? {
     // 0: from the start of the chain. The age must exceed your longest

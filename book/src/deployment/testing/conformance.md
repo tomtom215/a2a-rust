@@ -104,7 +104,7 @@ backing store on each call, starting empty, as another replica would:
 
 ```rust
 # use std::sync::Arc;
-# use a2a_protocol_server::conformance::halt::{check_handlers, check_store};
+# use a2a_swarm::conformance::halt::{check_handlers, check_store};
 # use a2a_protocol_server::store::{HaltStore, InMemoryHaltStore};
 # async fn kill_switch_test() {
 let store = InMemoryHaltStore::new(); // yours here

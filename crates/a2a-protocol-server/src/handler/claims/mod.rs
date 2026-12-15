@@ -465,7 +465,7 @@ impl RequestHandler {
 
 mod owned;
 pub use owned::{OwedEnding, OwedMarker, UnrecordedEnding};
-mod reaper;
+pub(crate) mod reaper;
 mod renewal;
 mod shutdown;
 mod steering;

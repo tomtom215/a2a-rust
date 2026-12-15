@@ -175,7 +175,8 @@ pub(crate) async fn system_lookup(addr: String) -> std::io::Result<Vec<SocketAdd
 }
 
 /// [`resolve_public_url`], with `what` naming the URL in the error.
-pub(crate) async fn resolve(
+#[doc(hidden)]
+pub async fn resolve(
     url: &str,
     what: &str,
     dns_timeout: std::time::Duration,

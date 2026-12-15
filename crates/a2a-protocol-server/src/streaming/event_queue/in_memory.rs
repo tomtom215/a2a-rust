@@ -1105,6 +1105,8 @@ pub struct InMemoryQueueReader {
     subscriber: Option<crate::streaming::subscribers::SubscriberSlot>,
     /// Negotiated A2A protocol version for this stream subscriber (`F-019`).
     protocol_version: a2a_protocol_types::ProtocolVersion,
+    /// Optional content-interceptor / stream-filter hook bound to the request.
+    stream_filter: Option<Box<crate::plugin::BoundStreamFilter>>,
 }
 
 // Hand-written because `ReattachFn` is a boxed closure, which cannot derive
@@ -1469,6 +1471,7 @@ impl InMemoryQueueReader {
             hold: None,
             subscriber: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
+            stream_filter: None,
         }
     }
 
@@ -1580,6 +1583,7 @@ impl InMemoryQueueReader {
             hold: None,
             subscriber: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
+            stream_filter: None,
         }
     }
 
@@ -1616,6 +1620,7 @@ impl InMemoryQueueReader {
             hold: None,
             subscriber: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
+            stream_filter: None,
         }
     }
 }
@@ -1642,7 +1647,32 @@ impl EventQueueReader for InMemoryQueueReader {
         &mut self,
     ) -> Pin<Box<dyn Future<Output = Option<A2aResult<StreamEvent>>> + Send + '_>> {
         Box::pin(async move {
-            let mut next = self.next_frame().await;
+            let mut next = loop {
+                let candidate = self.next_frame().await;
+                let Some(Ok(mut frame)) = candidate else {
+                    break candidate;
+                };
+                if let Some(filter) = &self.stream_filter {
+                    match filter.apply(frame.event).await {
+                        crate::plugin::StreamAction::Emit(event) => {
+                            frame.event = event;
+                            break Some(Ok(frame));
+                        }
+                        crate::plugin::StreamAction::Drop => {
+                            if let Some(hold) = &self.hold {
+                                hold.advance(self.owed_after());
+                            }
+                            continue;
+                        }
+                        crate::plugin::StreamAction::Abort(err) => {
+                            self.finished = true;
+                            self.hold = None;
+                            break Some(Err(err));
+                        }
+                    }
+                }
+                break Some(Ok(frame));
+            };
             if let Some(Ok(frame)) = &mut next
                 && let Err(e) = self.outbound.sign_event(&mut frame.event).await
             {
@@ -1662,6 +1692,16 @@ impl EventQueueReader for InMemoryQueueReader {
 }
 
 impl InMemoryQueueReader {
+    /// Attaches a per-chunk content-interceptor / stream-filter pipeline.
+    #[must_use]
+    pub(crate) fn with_stream_filter(
+        mut self,
+        filter: Option<Box<crate::plugin::BoundStreamFilter>>,
+    ) -> Self {
+        self.stream_filter = filter;
+        self
+    }
+
     /// Signs each frame's content as it is read (ADR 0027).
     #[must_use]
     // Without `signing`, `Outbound` is empty and this could be `const`.

@@ -50,8 +50,12 @@
 
 // Referenced so Cargo's `unused_dependencies` lint recognizes these crates are
 // required by the included mdbook doctests below.
+use a2a_audit as _;
 use a2a_protocol_discovery as _;
 use a2a_protocol_sdk as _;
+use a2a_skills as _;
+use a2a_swarm as _;
+use a2a_tool_loop as _;
 
 // A chapter's sub-pages (a directory under a part, e.g.
 // `deployment/observability/`) share one module: rustdoc joins the

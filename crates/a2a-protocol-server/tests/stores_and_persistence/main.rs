@@ -26,8 +26,6 @@ mod in_memory_page_tokens;
 mod inline_push_config_continuation;
 mod inline_push_config_guard;
 mod inline_push_config_tests;
-#[cfg(feature = "conformance")]
-mod kill_switch_conformance;
 mod list_tasks_artifacts;
 mod observability_and_ops;
 mod optional_features;
@@ -50,9 +48,6 @@ mod replica_processes;
 mod retried_statements;
 mod shared_store_push_configs;
 mod sql_transient_errors;
-#[cfg(feature = "sqlite")]
-mod sql_tx_indexes_reaper_audit;
-mod sqlite_begin_immediate_tests;
 mod sqlite_store_tests;
 mod stale_write_position;
 mod store_tests;

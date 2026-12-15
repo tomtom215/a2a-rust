@@ -82,26 +82,17 @@ impl StoreDatabase {
 
 /// The in-memory store, declaring `redis` at `cache.internal`: for the tests
 /// of a wrapper's forwarding and of the traced store.
-#[cfg(all(
-    test,
-    any(feature = "tracing", feature = "audit", feature = "encryption")
-))]
+#[cfg(all(test, any(feature = "tracing", feature = "encryption")))]
 pub struct DeclaresDatabase(pub super::InMemoryTaskStore);
 
-#[cfg(all(
-    test,
-    any(feature = "tracing", feature = "audit", feature = "encryption")
-))]
+#[cfg(all(test, any(feature = "tracing", feature = "encryption")))]
 impl DeclaresDatabase {
     pub fn declared() -> StoreDatabase {
         StoreDatabase::new("redis").with_server("cache.internal", None)
     }
 }
 
-#[cfg(all(
-    test,
-    any(feature = "tracing", feature = "audit", feature = "encryption")
-))]
+#[cfg(all(test, any(feature = "tracing", feature = "encryption")))]
 impl super::TaskRepository for DeclaresDatabase {
     fn save<'a>(
         &'a self,
@@ -166,10 +157,7 @@ impl super::TaskRepository for DeclaresDatabase {
     }
 }
 
-#[cfg(all(
-    test,
-    any(feature = "tracing", feature = "audit", feature = "encryption")
-))]
+#[cfg(all(test, any(feature = "tracing", feature = "encryption")))]
 impl super::TaskStore for DeclaresDatabase {}
 
 #[cfg(test)]
@@ -179,7 +167,7 @@ mod tests {
     /// The test store forwards each operation to the store it wraps, so a
     /// test through it sees the real store's answers (the mutation gate
     /// found its forwarding unexercised).
-    #[cfg(any(feature = "tracing", feature = "audit", feature = "encryption"))]
+    #[cfg(any(feature = "tracing", feature = "encryption"))]
     #[tokio::test]
     async fn the_declaring_test_store_forwards_every_operation() {
         use a2a_protocol_types::params::ListTasksParams;

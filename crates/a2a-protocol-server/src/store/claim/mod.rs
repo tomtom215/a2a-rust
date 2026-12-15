@@ -84,7 +84,8 @@ mod sqlite_steering;
 pub(crate) mod upgrade;
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
-pub(crate) mod authority;
+#[doc(hidden)]
+pub mod authority;
 mod lost;
 mod memory;
 mod types;

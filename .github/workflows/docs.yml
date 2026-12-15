@@ -66,7 +66,8 @@ jobs:
           set -euo pipefail
           cargo doc --no-deps --all-features \
             -p a2a-protocol-types -p a2a-protocol-extensions -p a2a-protocol-net \
-            -p a2a-protocol-telemetry -p a2a-protocol-client -p a2a-protocol-server -p a2a-protocol-sdk
+            -p a2a-protocol-telemetry -p a2a-protocol-client -p a2a-protocol-server \
+            -p a2a-audit -p a2a-swarm -p a2a-tool-loop -p a2a-skills -p a2a-protocol-sdk
           mkdir -p book/book/api
           cp -r --no-preserve=mode target/doc/. book/book/api/
           cat > book/book/api/index.html <<'HTML'
@@ -78,7 +79,8 @@ jobs:
           <p>Redirecting to <a href="a2a_protocol_sdk/index.html">a2a-protocol-sdk</a>.</p>
           HTML
           for crate in a2a_protocol_types a2a_protocol_extensions a2a_protocol_net \
-                       a2a_protocol_telemetry a2a_protocol_client a2a_protocol_server a2a_protocol_sdk; do
+                       a2a_protocol_telemetry a2a_protocol_client a2a_protocol_server \
+                       a2a_audit a2a_swarm a2a_tool_loop a2a_skills a2a_protocol_sdk; do
             test -f "book/book/api/$crate/index.html" || { echo "rustdoc missing for $crate"; exit 1; }
           done
           cp -r --no-preserve=mode book/static/. book/book/

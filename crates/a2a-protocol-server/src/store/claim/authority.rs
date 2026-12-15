@@ -72,7 +72,3 @@ pub async fn sqlite_read(pool: &sqlx::SqlitePool) -> Result<Option<Arc<str>>, sq
 mod postgres;
 #[cfg(feature = "postgres")]
 pub use postgres::{pg_establish, pg_read};
-
-#[cfg(test)]
-#[path = "authority_tests.rs"]
-mod tests;

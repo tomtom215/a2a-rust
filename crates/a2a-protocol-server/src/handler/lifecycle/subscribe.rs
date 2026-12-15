@@ -680,65 +680,72 @@ impl RequestHandler {
         // Boxed: `SubscribeToTask` is a cold, once-per-stream path, and
         // inlining this body pushed the JSON-RPC and REST dispatch futures
         // past clippy's `large_futures` threshold.
-        let result: ServerResult<_> =
-            match self
-                .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
-                .await
-            {
-                Ok(tenant) => {
-                    crate::store::tenant::TenantContext::scope_request(
-                        tenant,
-                        Box::pin(async {
-                            let result = async {
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
+            .await
+        {
+            Ok(tenant) => {
+                crate::store::tenant::TenantContext::scope_request(
+                    tenant,
+                    Box::pin(async {
+                        let result = async {
                             self.admit_post_tenant(&mut call, &call_ctx).await?;
                             // SPEC §3.3.4: reject clients that do not declare support for
                             // extensions the agent card marks required.
                             self.ensure_required_extensions(&call_ctx)?;
 
-                    // SPEC §3.3.4: SubscribeToTask is a streaming operation and is only
-                    // permitted when the configured agent card advertises
-                    // `capabilities.streaming == true`. (No-op when no card is configured.)
-                    self.ensure_streaming_supported()?;
+                            // SPEC §3.3.4: SubscribeToTask is a streaming operation and is only
+                            // permitted when the configured agent card advertises
+                            // `capabilities.streaming == true`. (No-op when no card is configured.)
+                            self.ensure_streaming_supported()?;
 
-                    let task_id = task_id_param(&params.id, self.limits.max_id_length)?;
+                            let task_id = task_id_param(&params.id, self.limits.max_id_length)?;
 
-                    // Verify the task exists.
-                    let task = self
-                        .task_store
-                        .get(&task_id)
-                        .await?
-                        .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
+                            // Verify the task exists.
+                            let task = self
+                                .task_store
+                                .get(&task_id)
+                                .await?
+                                .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
 
-                    // SPEC §3.1.6: Subscribing to a task in a terminal state is an
-                    // unsupported operation — the task will never produce new events.
-                    if task.status.state.is_terminal() {
-                        return Err(ServerError::UnsupportedOperation(format!(
-                            "task {} is in terminal state '{}' and cannot be subscribed to",
-                            task_id, task.status.state
-                        )));
-                    }
+                            // SPEC §3.1.6: Subscribing to a task in a terminal state is an
+                            // unsupported operation — the task will never produce new events.
+                            if task.status.state.is_terminal() {
+                                return Err(ServerError::UnsupportedOperation(format!(
+                                    "task {} is in terminal state '{}' and cannot be subscribed to",
+                                    task_id, task.status.state
+                                )));
+                            }
 
-                    // Bounded, per task and in all (audit H5): refused, retryably,
-                    // before the stream is built.
-                    let version = call_ctx.protocol_version();
-                    let slot = self.subscriber_slot(&task_id, version)?;
+                            // Bounded, per task and in all (audit H5): refused, retryably,
+                            // before the stream is built.
+                            let version = call_ctx.protocol_version();
+                            let slot = self.subscriber_slot(&task_id, version)?;
 
-                    // SPEC: The first event in a SubscribeToTask stream MUST be a Task
-                    // snapshot representing the current state (Go #231, JS #323).
-                    // A client that was disconnected sends back the `id:` of the
-                    // last frame it saw, and resumes from exactly there.
-                    self.subscription(&task_id, task, |_| {}, last_event_id(headers))
-                        .await
-                        .map(|reader| reader.with_subscriber(slot).with_protocol_version(version))
-                }
+                            // SPEC: The first event in a SubscribeToTask stream MUST be a Task
+                            // snapshot representing the current state (Go #231, JS #323).
+                            // A client that was disconnected sends back the `id:` of the
+                            // last frame it saw, and resumes from exactly there.
+                            let stream_filter = self
+                                .plugins
+                                .stream_filter_for(&call_ctx, Some(task_id.clone()));
+                            self.subscription(&task_id, task, |_| {}, last_event_id(headers))
+                                .await
+                                .map(|reader| {
+                                    reader
+                                        .with_subscriber(slot)
+                                        .with_protocol_version(version)
+                                        .with_stream_filter(stream_filter)
+                                })
+                        }
                         .await;
-                            call.finish(result).await
-                        }),
-                    )
-                    .await
-                }
-                Err(err) => call.finish(Err(err)).await,
-            };
+                        call.finish(result).await
+                    }),
+                )
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         // Signed frame by frame as it is read (ADR 0027).
         let result = result.map(|reader| reader.with_outbound(self.outbound.clone()));

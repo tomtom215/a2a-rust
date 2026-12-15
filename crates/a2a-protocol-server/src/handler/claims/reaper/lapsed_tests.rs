@@ -35,12 +35,6 @@ enum Hook {
     Hangs,
     /// Never returns the first time, returns after that.
     HangsOnce,
-    /// Returns after this long.
-    #[cfg_attr(
-        not(any(feature = "sqlite", feature = "postgres")),
-        allow(dead_code, reason = "used by the persistent-store tests")
-    )]
-    Sleeps(Duration),
 }
 
 /// Counts the `cancel` hooks it is asked to run.
@@ -80,10 +74,6 @@ impl AgentExecutor for Executor {
         match (self.hook, before) {
             (Hook::Fails, _) => Box::pin(async { Err(A2aError::internal("will not")) }),
             (Hook::Hangs, _) | (Hook::HangsOnce, 0) => Box::pin(std::future::pending()),
-            (Hook::Sleeps(d), _) => Box::pin(async move {
-                tokio::time::sleep(d).await;
-                Ok(())
-            }),
             (Hook::Returns | Hook::HangsOnce, _) => Box::pin(async { Ok(()) }),
         }
     }
@@ -483,7 +473,5 @@ async fn an_idle_look_asks_the_lease_store_once() {
 mod claim;
 mod commit;
 mod halted;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-mod persistent;
 mod stale;
 mod walk;

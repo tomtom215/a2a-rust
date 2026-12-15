@@ -126,16 +126,3 @@ async fn the_encrypted_wrapper_forwards() {
         super::encrypted::EncryptedTaskStore::new(InMemoryTaskStore::new(), Arc::new(cipher));
     assert_eq!(adopted_conflicts(Arc::new(store)).await, 1);
 }
-
-#[cfg(feature = "audit")]
-#[tokio::test]
-async fn the_audited_wrapper_forwards() {
-    let store = crate::audit::AuditedTaskStore {
-        inner: Arc::new(InMemoryTaskStore::new()),
-        log: Arc::new(crate::audit::AuditLog::new(Arc::new(
-            crate::audit::InMemoryAuditStore::new(),
-        ))),
-        metrics: Arc::new(crate::metrics::NoopMetrics),
-    };
-    assert_eq!(adopted_conflicts(Arc::new(store)).await, 1);
-}

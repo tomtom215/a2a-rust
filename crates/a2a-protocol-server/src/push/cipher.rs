@@ -152,7 +152,7 @@ impl Sealing {
             ))
         })?;
         let json = cipher.open(sealed, context).await?;
-        #[cfg(any(feature = "encryption", feature = "auth-jwt", feature = "tool-loop"))]
+        #[cfg(any(feature = "encryption", feature = "auth-jwt"))]
         let json = zeroize::Zeroizing::new(json);
         serde_json::from_slice(&json).map_err(|e| deserialize_error(&e))
     }

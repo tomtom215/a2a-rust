@@ -13,8 +13,10 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use a2a_protocol_server::auth::BearerTokenAuthInterceptor;
+#[cfg(feature = "axum")]
+use a2a_protocol_server::dispatch::CorsConfig;
 use a2a_protocol_server::dispatch::{
-    AdminControlPlane, AdminDispatcher, CombinedDispatcher, CorsConfig, DispatchConfig, Hsts,
+    AdminControlPlane, AdminDispatcher, CombinedDispatcher, DispatchConfig, Hsts,
     JsonRpcDispatcher, RestDispatcher,
 };
 use a2a_protocol_server::{EventEmitter, RequestHandler, RequestHandlerBuilder, agent_executor};

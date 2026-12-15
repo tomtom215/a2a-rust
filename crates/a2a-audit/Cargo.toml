@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+[package]
+name        = "a2a-audit"
+version     = "0.17.0"
+description = "Tamper-evident hash-chained audit trail, encrypted disk WAL, privacy crypto-shredding, and GDPR subject controller for A2A agents"
+readme      = "README.md"
+
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+documentation          = "https://docs.rs/a2a-audit"
+keywords               = ["a2a", "agent2agent", "audit", "gdpr", "compliance"]
+categories             = ["cryptography", "web-programming"]
+
+[features]
+default = ["crypto-aws-lc-rs", "tracing"]
+## Select `aws-lc-rs` as the cryptographic backend (default).
+crypto-aws-lc-rs = [
+    "a2a-protocol-types/crypto-aws-lc-rs",
+    "a2a-protocol-extensions/audit",
+    "a2a-protocol-server/crypto-aws-lc-rs",
+]
+## Opt-in `ring` fallback cryptographic backend.
+crypto-ring = [
+    "dep:ring",
+    "a2a-protocol-types/crypto-ring",
+    "a2a-protocol-extensions/audit-ring",
+    "a2a-protocol-server/crypto-ring",
+]
+## Structured logging via `tracing`.
+tracing = ["dep:tracing", "a2a-protocol-server/tracing"]
+## Signing helpers (classical + RFC 9964 ML-DSA + async KMS checkpoints).
+signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing", "a2a-protocol-server/signing"]
+## Envelope encryption for subject privacy / crypto-shredding and encrypted disk WALs.
+encryption = ["crypto-aws-lc-rs", "a2a-protocol-server/encryption"]
+## SQLite-backed audit store via `sqlx` (links SQLite only).
+sqlite = ["dep:sqlx", "sqlx/sqlite", "a2a-protocol-server/sqlite"]
+## PostgreSQL-backed audit store via `sqlx` (links PostgreSQL only).
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs", "a2a-protocol-server/postgres"]
+
+[dependencies]
+a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions", features = ["audit"] }
+a2a-protocol-server     = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
+aws-lc-rs               = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
+ring                    = { version = "0.17.12", optional = true }
+base64                  = "0.23"
+serde                   = { workspace = true }
+serde_json              = { workspace = true }
+sqlx                    = { workspace = true, optional = true }
+tokio                   = { workspace = true }
+tokio-util              = { version = ">=0.7, <0.8" }
+tracing                 = { workspace = true, optional = true }
+uuid                    = { workspace = true }
+zeroize                 = { version = ">=1.8, <2", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+a2a-swarm          = { version = "0.17.0", path = "../a2a-swarm", default-features = false, features = ["sqlite", "postgres"] }
+bytes              = "1.11.1"
+futures-util       = { version = ">=0.3.30, <0.4", default-features = false, features = ["alloc"] }
+http-body-util     = { workspace = true }
+hyper              = { workspace = true }
+hyper-util         = { workspace = true, features = ["server", "server-auto"] }
+ring               = "0.17.12"
+sqlx               = { workspace = true, features = ["sqlite"] }
+tokio              = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "test-util"] }
+tracing-subscriber = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

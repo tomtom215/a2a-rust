@@ -14,5 +14,5 @@
 mod context;
 
 pub use crate::store::task_store::TenantStoreConfig;
-pub(crate) use context::{CALLER_SEPARATOR, PartitionedTaskKey, PartitionedTaskKeyRef};
-pub use context::{CapturedTenant, TenantContext};
+pub use context::{CALLER_SEPARATOR, CapturedTenant, TenantContext};
+pub(crate) use context::{PartitionedTaskKey, PartitionedTaskKeyRef};

@@ -14,9 +14,12 @@ use a2a_protocol_types::error::A2aError;
 use sqlx::PgPool;
 
 /// Creates a `PgPool` with sqlx's defaults, which ping each connection
-/// before handing it out: for statements not written for `pg_retry`, the
-/// audit store's.
-#[cfg(feature = "audit")]
+/// before handing it out: for statements not written for `pg_retry`, such as
+/// audit stores.
+///
+/// # Errors
+///
+/// Returns an error if the PostgreSQL connection pool cannot connect to `url`.
 pub async fn pg_pool(url: &str) -> Result<PgPool, sqlx::Error> {
     crate::store::pg_retry::recycling_after_failover(sqlx::postgres::PgPoolOptions::new())
         .max_connections(10)

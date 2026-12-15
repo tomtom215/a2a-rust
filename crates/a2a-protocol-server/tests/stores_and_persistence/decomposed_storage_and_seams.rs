@@ -17,12 +17,14 @@ use std::time::Duration;
 use a2a_protocol_server::builder::RequestHandlerBuilder;
 use a2a_protocol_server::handler::SendMessageResult;
 use a2a_protocol_server::profile::Profile;
+#[cfg(all(feature = "sqlite", feature = "encryption"))]
+use a2a_protocol_server::store::TenantContext;
 use a2a_protocol_server::store::{
     ArtifactBlobStore, ArtifactOffloadPolicy, BLOB_BYTES_METADATA, BLOB_KEY_METADATA,
     BLOB_SHA256_METADATA, CompositeTaskStore, EventBus, EventLog, IdempotencyStore,
     InMemoryArtifactBlobStore, InMemoryEventBus, InMemoryHaltStore, InMemoryLeaseStore,
     InMemoryTaskStore, InMemoryTurnCheckpointStore, InMemoryTurnClaims, TaskRepository, TaskStore,
-    TenantContext, TurnCheckpoint, TurnCheckpointStore,
+    TurnCheckpoint, TurnCheckpointStore,
 };
 use a2a_protocol_server::streaming::EventQueueReader as _;
 use a2a_protocol_server::{BearerTokenAuthInterceptor, EventEmitter, agent_executor};

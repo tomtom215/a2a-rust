@@ -195,8 +195,7 @@ async fn a_parked_task_whose_canceled_write_fails_is_ended_by_the_next_pass_on(r
 
 async fn sqlite_parked() -> Rig {
     let rig = rig_with(TaskState::InputRequired, false).await;
-    let url = format!("sqlite:{}", rig.path.display());
-    let leases = Arc::new(crate::store::SqliteLeaseStore::new(&url).await.unwrap());
+    let leases = Arc::new(crate::store::InMemoryLeaseStore::new());
     parked(rig, leases).await
 }
 
@@ -227,16 +226,7 @@ async fn a_parked_task_whose_canceled_write_fails_is_ended_by_the_next_pass() {
 #[cfg(feature = "postgres")]
 async fn postgres_parked() -> (Rig, String) {
     let (rig, schema) = super::repair_cases::pg_rig_with(TaskState::InputRequired, false).await;
-    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
-    let sep = if url.contains('?') { '&' } else { '?' };
-    let pool = sqlx::PgPool::connect(&format!("{url}{sep}options=-c%20search_path%3D{schema}"))
-        .await
-        .unwrap();
-    let leases = Arc::new(
-        crate::store::PostgresLeaseStore::from_pool(pool)
-            .await
-            .unwrap(),
-    );
+    let leases = Arc::new(crate::store::InMemoryLeaseStore::new());
     (parked(rig, leases).await, schema)
 }
 

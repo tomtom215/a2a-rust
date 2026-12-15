@@ -7,7 +7,7 @@
 use crate::profile::Profile;
 use crate::store::InMemoryTaskStore;
 use crate::store::TaskRepository as _;
-#[cfg(any(feature = "sqlite", feature = "signing"))]
+#[cfg(feature = "signing")]
 use crate::store::{InMemoryHaltStore, InMemoryLeaseStore};
 use crate::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 
@@ -180,11 +180,6 @@ fn the_in_memory_stores_say_they_are_process_local() {
     assert!(crate::store::InMemoryTaskStore::new().is_process_local());
     assert!(crate::push::InMemoryPushOutbox::new().is_process_local());
 }
-
-#[cfg(feature = "sqlite")]
-#[cfg(test)]
-#[path = "durable_sqlite_tests.rs"]
-mod sqlite;
 
 #[cfg(test)]
 #[path = "capability_tests.rs"]

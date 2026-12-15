@@ -414,9 +414,6 @@ mod parked_tests;
 mod renewal_only_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(feature = "postgres")]
-#[cfg(test)]
-mod upgrade_postgres_tests;
 #[cfg(test)]
 mod upgrade_tests;
 #[cfg(test)]

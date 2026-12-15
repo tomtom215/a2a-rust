@@ -989,7 +989,7 @@ impl JwtValidator {
     /// *why* a token was rejected leaks to the caller.
     /// [`ValidateOutcome::InsufficientScope`] only for a token that passed
     /// every other check.
-    #[cfg(test)]
+    #[cfg(any(fuzzing, test))]
     pub(crate) fn validate(
         &self,
         token: &str,

@@ -22,7 +22,9 @@ a2a-protocol-client = { path = "../crates/a2a-protocol-client", default-features
 # `skills` for `skill_frontmatter`: a skills directory is a peer too (ADR 0035).
 # `tls-rustls` for `xfcc_header` (`ForwardedClientCert`).
 # `websocket` for `ws_frame_routing` (`best_effort_request_id`).
-a2a-protocol-server = { path = "../crates/a2a-protocol-server", features = ["auth-jwt", "encryption", "audit", "sqlite", "skills", "tls-rustls", "websocket"] }
+a2a-protocol-server = { path = "../crates/a2a-protocol-server", features = ["auth-jwt", "encryption", "sqlite", "tls-rustls", "websocket"] }
+a2a-audit = { path = "../crates/a2a-audit", features = ["encryption", "sqlite"] }
+a2a-skills = { path = "../crates/a2a-skills", default-features = false }
 base64 = "0.23"
 serde_json = ">=1.0.157, <2"
 prost = ">=0.14.1, <0.15"

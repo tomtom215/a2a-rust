@@ -139,21 +139,6 @@ otlp-json = ["otlp", "a2a-protocol-telemetry/otlp-json"]
 ## servers, and this grades the thing an adopter actually writes. Pulls in no
 ## extra dependencies.
 conformance = []
-## Tool calling inside a task (ADR 0022): `tool_loop::ToolLoop`, the
-## `ToolModel` and `Tool` traits, `ToolLoopExecutor`, and `OpenAiChatModel`
-## for the chat-completions API (OpenAI, llama-server, vLLM, Ollama). On the
-## hyper client push delivery uses; `aws-lc-rs`, already in the graph with the
-## default `tls-rustls`, derives each tool call's idempotency key (ADR 0026).
-## HTTPS to the model needs `tls-rustls`. `httpdate`, already in the graph
-## through the client crate, reads a rate-limited turn's `Retry-After` date.
-tool-loop = ["crypto-aws-lc-rs", "dep:httpdate", "dep:zeroize"]
-## Agent Skills in the tool loop, without running their scripts (ADR 0035):
-## `skills`, which finds `SKILL.md` directories, validates them leniently,
-## puts a catalog in the loop's system prompt, and gives the model an
-## `activate_skill` tool and a confined reader of a skill's `references/` and
-## `assets/`. Adds no dependency: the frontmatter is a small YAML subset read
-## in-tree (ADR 0035, decision 9). Implies `tool-loop`.
-skills = ["tool-loop", "dep:libc"]
 ## Enable Axum framework integration (Router, extractors, IntoResponse).
 axum = ["dep:axum"]
 ## Enable JWT bearer-token authentication (HS256/RS256/ES256, static or remote
@@ -164,12 +149,6 @@ auth-jwt = ["crypto-aws-lc-rs", "dep:zeroize"]
 ## `TaskStore` wrapper sealing every part with AES-256-GCM (`aws-lc-rs`, or
 ## opt-in `ring`) or a cipher of your own, such as a key-management service.
 encryption = ["crypto-aws-lc-rs", "dep:zeroize"]
-## A tamper-evident audit trail (ADR 0015): every call, run start, task event
-## and cancel request recorded in a SHA-256 hash chain per tenant, with
-## ES256/Ed25519-signed checkpoints, legal holds and a six-month retention
-## floor. `RequestHandlerBuilder::with_audit` switches it on. Stores: in
-## memory, and on SQLite or PostgreSQL with those features.
-audit = ["a2a-protocol-extensions/audit", "crypto-aws-lc-rs"]
 
 [dependencies]
 a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
@@ -214,9 +193,6 @@ tokio-rustls   = { version = ">=0.26, <0.27", optional = true, default-features 
 # `grpc-tls`): `aws-lc-rs` by default, or opt-in `ring`.
 aws-lc-rs      = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 ring           = { version = "0.17.12", optional = true }
-# A rate-limited model turn's `Retry-After` HTTP date (tool-loop feature).
-# Already in the graph through the client crate.
-httpdate       = { version = ">=1.0.3, <2", optional = true }
 # Always: a message's `raw` parts are checked and kept in standard base64 at
 # ingress, so every binding can carry what one accepts. Tiny, with no
 # transitive deps; the JWT, SQL and OTLP code use it too.
@@ -266,11 +242,6 @@ opentelemetry-otlp = { version = "0.33", optional = true, default-features = fal
 # `net::proxy` (every build); the crate hyper re-exports its types from.
 http = { version = ">=1.1, <2" }
 axum = { version = "0.8", optional = true, default-features = false, features = ["json", "query", "tokio"] }
-
-# Unix open flags (`O_NOFOLLOW`, `O_NONBLOCK`) for the confined skill reader.
-# Already in the Unix dependency graph through tokio and socket2.
-[target.'cfg(unix)'.dependencies]
-libc = { version = "0.2", optional = true }
 
 [package.metadata.docs.rs]
 all-features = true

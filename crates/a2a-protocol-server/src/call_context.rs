@@ -267,23 +267,13 @@ pub struct CallContext {
     /// Strictly parsed A2A protocol version negotiated for this call (`F-019`).
     protocol_version: ProtocolVersion,
 
-    /// Set synchronously when the post-auth [`AuditInterceptor`] enters
-    /// `before`, so [`PreAuthAuditInterceptor`] does not emit a duplicate
-    /// pre-auth denial record for calls already handed to post-auth auditing.
-    #[cfg(feature = "audit")]
+    /// Set synchronously when a post-auth audit interceptor enters `before`.
     post_auth_audit_entered: OnceLock<()>,
 
-    /// Set on a required [`AuditInterceptor`] right before writing
-    /// `call.started` (after any `wait_for_pending_drain` barrier), so a call
-    /// cancelled before admission was even attempted does not spool a bogus
-    /// `call` outcome during a store outage.
-    #[cfg(feature = "audit")]
+    /// Set when a required audit interceptor attempts to record `call.started`.
     audit_start_attempted: OnceLock<()>,
 
-    /// Set when a required [`AuditInterceptor`] itself refuses admission due to
-    /// an unavailable audit store, so its `on_complete` does not amplify the
-    /// outage by spooling a redundant `call` record for an unadmitted request.
-    #[cfg(feature = "audit")]
+    /// Set when a required audit interceptor refuses admission.
     audit_admission_refused: OnceLock<()>,
 }
 
@@ -527,42 +517,48 @@ impl CallContext {
             task_id: None,
             received_at: std::time::Instant::now(),
             protocol_version: ProtocolVersion::V1_0,
-            #[cfg(feature = "audit")]
             post_auth_audit_entered: OnceLock::new(),
-            #[cfg(feature = "audit")]
             audit_start_attempted: OnceLock::new(),
-            #[cfg(feature = "audit")]
             audit_admission_refused: OnceLock::new(),
         }
     }
 
-    #[cfg(feature = "audit")]
-    pub(crate) fn mark_post_auth_audit_entered(&self) {
+    /// Marks that post-auth audit admission has been entered for this call.
+    #[doc(hidden)]
+    pub fn mark_post_auth_audit_entered(&self) {
         let _ = self.post_auth_audit_entered.set(());
     }
 
-    #[cfg(feature = "audit")]
-    pub(crate) fn post_auth_audit_entered(&self) -> bool {
+    /// Returns whether post-auth audit admission was entered for this call.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn post_auth_audit_entered(&self) -> bool {
         self.post_auth_audit_entered.get().is_some()
     }
 
-    #[cfg(feature = "audit")]
-    pub(crate) fn mark_audit_start_attempted(&self) {
+    /// Marks that a required audit interceptor attempted to record `call.started`.
+    #[doc(hidden)]
+    pub fn mark_audit_start_attempted(&self) {
         let _ = self.audit_start_attempted.set(());
     }
 
-    #[cfg(feature = "audit")]
-    pub(crate) fn audit_start_attempted(&self) -> bool {
+    /// Returns whether a required audit interceptor attempted `call.started`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn audit_start_attempted(&self) -> bool {
         self.audit_start_attempted.get().is_some()
     }
 
-    #[cfg(feature = "audit")]
-    pub(crate) fn mark_audit_admission_refused(&self) {
+    /// Marks that a required audit interceptor refused admission for this call.
+    #[doc(hidden)]
+    pub fn mark_audit_admission_refused(&self) {
         let _ = self.audit_admission_refused.set(());
     }
 
-    #[cfg(feature = "audit")]
-    pub(crate) fn audit_admission_refused(&self) -> bool {
+    /// Returns whether a required audit interceptor refused admission.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn audit_admission_refused(&self) -> bool {
         self.audit_admission_refused.get().is_some()
     }
 

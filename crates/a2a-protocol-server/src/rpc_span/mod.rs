@@ -63,13 +63,11 @@ mod refusal;
 mod served;
 mod spawn;
 mod stream;
-#[cfg(feature = "tool-loop")]
-mod tool;
-#[cfg(all(feature = "tool-loop", feature = "otel"))]
-mod tool_metrics;
 mod webhook;
 
 use crate::metrics::{Metrics, RpcCall};
+#[cfg(feature = "otel")]
+pub use a2a::record_finish_reason;
 #[cfg(feature = "tracing")]
 pub use a2a::{
     record_message, record_task, record_task_response, record_task_state, record_tenant,
@@ -93,8 +91,6 @@ pub use refusal::record_refused;
 pub use refusal::{record_if_refused, record_unrouted, refused};
 pub use spawn::{in_child_span, in_current_span};
 pub use stream::{StreamEnd, StreamOutcome, spanning_stream};
-#[cfg(feature = "tool-loop")]
-pub use tool::{AgentRun, GenAiMeter, GenAiSpan, Reply};
 pub use webhook::WebhookSpan;
 
 /// The longest `rpc.method_original` recorded. The conventions ask for the
@@ -135,6 +131,7 @@ tokio::task_local! {
 
 /// Whether the code running now belongs to a call that records no spans.
 #[cfg(feature = "tracing")]
+#[must_use]
 pub fn untraced() -> bool {
     UNTRACED.try_with(|u| *u).unwrap_or(false)
 }

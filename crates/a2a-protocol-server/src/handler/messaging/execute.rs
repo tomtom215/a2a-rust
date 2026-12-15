@@ -244,7 +244,6 @@ impl RequestHandler {
         let key = PartitionedTaskKey::new(tenant.partition(), task_id.clone());
         let shutdown = self.in_flight.shutdown_token();
         let expose_internal = self.interceptors.exposes_internal_errors();
-        #[cfg(feature = "audit")]
         let audit = self.audit_hook();
 
         let span = self.open_executor_span(&ctx);
@@ -278,8 +277,11 @@ impl RequestHandler {
                 };
 
                 // Before the executor runs, so the run is registered first.
-                #[cfg(feature = "audit")]
-                crate::audit::record_run_started(audit.as_ref(), &ctx).await;
+                if let Some((sink, audit_metrics)) = &audit {
+                    Arc::clone(sink)
+                        .record_run_started(&ctx, &**audit_metrics)
+                        .await;
+                }
 
                 let writer =
                     TerminalTracking::new(writer, Arc::clone(&turn)).with_budget(ctx.budget());

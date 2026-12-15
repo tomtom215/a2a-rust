@@ -86,6 +86,12 @@ impl RequestHandler {
                             }
                         }
 
+                        if self.plugins.has_content_hooks() {
+                            for task in &mut result.tasks {
+                                self.plugins.inspect_outbound_task(&call_ctx, task).await?;
+                            }
+                        }
+
                         Ok(result)
                     }
                     .await;

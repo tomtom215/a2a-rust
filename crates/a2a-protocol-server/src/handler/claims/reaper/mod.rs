@@ -419,6 +419,8 @@ where
 }
 
 mod abandoned;
+#[doc(hidden)]
+pub mod driver;
 mod halted;
 mod lapsed;
 

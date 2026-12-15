@@ -258,9 +258,10 @@ pub struct RequestHandler {
     /// Optional AEAD cipher sealing cross-replica steering messages at rest.
     #[cfg(feature = "encryption")]
     pub(crate) steering_cipher: Option<Arc<dyn crate::store::encrypted::AeadCipher>>,
-    /// The audit log, when the handler was built with one.
-    #[cfg(feature = "audit")]
-    pub(crate) audit: Option<Arc<crate::audit::AuditLog>>,
+    /// Optional audit sink wired via `with_audit` or a plugin.
+    pub(crate) audit: Option<Arc<dyn crate::audit_hook::AuditSink>>,
+    /// Registered plugins, content interceptors, and stream filters.
+    pub(crate) plugins: crate::plugin::PluginRuntime,
     /// Set by [`begin_draining`](RequestHandler::begin_draining): readiness
     /// answers "not ready" from then on.
     pub(crate) draining: std::sync::atomic::AtomicBool,
@@ -317,18 +318,40 @@ impl RequestHandler {
         self.tenant_resolver.as_deref()
     }
 
-    /// The audit log and the metrics its failures go to, cloned for a task
-    /// spawned off this handler; `None` when the handler records nothing.
-    #[cfg(feature = "audit")]
+    /// The audit sink and metrics handle, cloned for a task spawned off this
+    /// handler; `None` when no audit sink is configured.
     pub(crate) fn audit_hook(
         &self,
     ) -> Option<(
-        Arc<crate::audit::AuditLog>,
+        Arc<dyn crate::audit_hook::AuditSink>,
         Arc<dyn crate::metrics::Metrics>,
     )> {
         self.audit
             .clone()
-            .map(|log| (log, Arc::clone(&self.metrics)))
+            .map(|sink| (sink, Arc::clone(&self.metrics)))
+    }
+
+    /// Names of all registered [`Plugin`](crate::plugin::Plugin) instances in
+    /// registration order.
+    #[must_use]
+    pub fn plugin_names(&self) -> Vec<&str> {
+        self.plugins.plugin_names()
+    }
+
+    /// Invokes [`Plugin::on_start`](crate::plugin::Plugin::on_start) for every
+    /// registered plugin in registration order.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first plugin startup error, aborting subsequent plugin starts.
+    pub async fn start_plugins(&self) -> ServerResult<()> {
+        self.plugins.start_all().await
+    }
+
+    /// Invokes [`Plugin::on_shutdown`](crate::plugin::Plugin::on_shutdown) for
+    /// every registered plugin in reverse registration order.
+    pub async fn shutdown_plugins(&self) {
+        self.plugins.shutdown_all().await;
     }
 
     /// Returns the per-tenant limits this handler enforces, if any were set.

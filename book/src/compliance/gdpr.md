@@ -97,7 +97,7 @@ present:
 
 ```rust,no_run
 use std::sync::Arc;
-use a2a_protocol_server::audit::{AuditLog, AuditPrivacy, InMemoryAuditStore};
+use a2a_audit::{AuditLog, AuditPrivacy, InMemoryAuditStore};
 use a2a_protocol_server::profile::{ExternalControl, Profile};
 use a2a_protocol_server::push::HttpPushSender;
 use a2a_protocol_server::store::InMemoryTaskStore;

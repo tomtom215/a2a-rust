@@ -8,12 +8,12 @@ runs it as an A2A task. This page covers the builder, what the executor sends
 the client, running the loop outside an executor, the bounds a run is held
 to, and how a run that produces no answer fails.
 
-> **Cargo feature.** Every block on this page needs the `tool-loop` feature: `a2a-protocol-sdk = { version = "0.17", features = ["tool-loop"] }`, or `a2a-protocol-server = { version = "0.17", features = ["tool-loop"] }` on its own.
+> **Cargo feature.** Every block on this page needs the `tool-loop` feature: `a2a-protocol-sdk = { version = "0.17", features = ["tool-loop"] }`, or `a2a-tool-loop = "0.17"` on its own.
 
 ## The builder
 
 ```rust,no_run
-# use a2a_protocol_sdk::server::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
+# use a2a_protocol_sdk::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?.allow_private_urls();
 # let tools = ToolSet::new();
@@ -81,7 +81,7 @@ changes:
 
 ```rust,no_run
 use std::sync::Arc;
-use a2a_protocol_server::tool_loop::{InMemoryStepJournal, ToolLoop, ToolModel, ToolSet};
+use a2a_tool_loop::{InMemoryStepJournal, ToolLoop, ToolModel, ToolSet};
 # fn build(model: impl ToolModel, tools: ToolSet) -> ToolLoop {
 ToolLoop::new(model, tools)
     .with_journal(Arc::new(InMemoryStepJournal::new()))
@@ -269,7 +269,7 @@ The loop does not need A2A. `run` answers one prompt:
 
 ```rust,no_run
 use a2a_protocol_sdk::server::CancellationToken;
-use a2a_protocol_sdk::server::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
+use a2a_protocol_sdk::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
 
 # #[tokio::main]
 # async fn main() -> Result<(), Box<dyn std::error::Error>> {

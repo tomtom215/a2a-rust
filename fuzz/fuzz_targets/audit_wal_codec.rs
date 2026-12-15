@@ -12,7 +12,7 @@
 
 #![no_main]
 
-use a2a_protocol_server::fuzzing::{
+use a2a_audit::fuzzing::{
     audit_fixture, wal_decode_encrypted_dead_letter, wal_decode_encrypted_line,
     wal_decode_plain_dead_letter, wal_decode_plain_line, wal_encode_encrypted_line,
     wal_encode_plain_line,

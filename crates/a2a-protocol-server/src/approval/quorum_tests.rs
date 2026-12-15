@@ -465,5 +465,5 @@ fn a_record_for_another_digest_or_a_refused_name_counts_for_nothing() {
     }
 }
 
-#[cfg(any(feature = "audit", feature = "sqlite"))]
+#[cfg(feature = "sqlite")]
 mod recorded;

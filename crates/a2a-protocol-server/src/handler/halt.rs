@@ -405,7 +405,6 @@ impl RequestHandler {
         }
     }
 
-    #[cfg(feature = "audit")]
     async fn record_halt(
         &self,
         scope: &HaltScope,
@@ -414,30 +413,18 @@ impl RequestHandler {
         reason: Option<&str>,
         stopped: Option<&[String]>,
     ) {
-        let Some(log) = &self.audit else { return };
-        crate::audit::record_halt(
-            log,
-            &*self.metrics,
-            scope.chain(),
-            by,
-            action,
-            scope,
-            reason,
-            stopped,
-        )
-        .await;
-    }
-
-    #[cfg(not(feature = "audit"))]
-    #[allow(clippy::unused_async)]
-    async fn record_halt(
-        &self,
-        _scope: &HaltScope,
-        _by: &str,
-        _action: &str,
-        _reason: Option<&str>,
-        _stopped: Option<&[String]>,
-    ) {
+        let Some(sink) = &self.audit else { return };
+        Arc::clone(sink)
+            .record_halt(
+                &*self.metrics,
+                scope.chain(),
+                by,
+                action,
+                scope,
+                reason,
+                stopped,
+            )
+            .await;
     }
 }
 

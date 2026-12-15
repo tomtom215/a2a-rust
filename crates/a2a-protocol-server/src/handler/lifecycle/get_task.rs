@@ -45,7 +45,11 @@ impl RequestHandler {
                         // SPEC §3.3.4: reject clients that do not declare support for
                         // extensions the agent card marks required.
                         self.ensure_required_extensions(&call_ctx)?;
-                        self.fetch_or_renew_task(&call_ctx, &params).await
+                        let mut task = self.fetch_or_renew_task(&call_ctx, &params).await?;
+                        self.plugins
+                            .inspect_outbound_task(&call_ctx, &mut task)
+                            .await?;
+                        Ok(task)
                     }
                     .await;
                     call.finish(result).await

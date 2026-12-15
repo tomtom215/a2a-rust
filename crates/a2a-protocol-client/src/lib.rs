@@ -133,6 +133,7 @@ pub mod auth_required;
 pub mod balance;
 pub mod builder;
 pub mod call_options;
+pub mod catalog;
 pub mod client;
 pub mod config;
 pub mod delegation;
@@ -169,6 +170,12 @@ pub use auth_required::{
 };
 pub use builder::ClientBuilder;
 pub use call_options::{AuthContext, CallOptions, scope_call_options};
+pub use catalog::{
+    AgentCatalog, AgentCatalogEntry, AgentCatalogPage, AgentQuery, InMemoryAgentCatalog,
+    JkuOriginPolicy, OriginKey, extract_card_jkus,
+};
+#[cfg(feature = "signing")]
+pub use catalog::{OriginPinnedJkuResolver, VerifiedAgentCatalog};
 pub use client::A2aClient;
 pub use config::{ClientConfig, GrpcBareAddressScheme};
 pub use credential_preflight::CredentialPreflight;

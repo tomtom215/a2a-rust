@@ -55,9 +55,9 @@ use a2a_protocol_sdk::server::profile::Profile;
 use a2a_protocol_sdk::server::push::PostgresPushConfigStore;
 use a2a_protocol_sdk::server::serve::ServeConfig;
 use a2a_protocol_sdk::server::store::{
-    InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims, PostgresHaltStore,
-    PostgresLeaseStore, PostgresTaskStore,
+    InMemoryHaltStore, InMemoryLeaseStore, InMemoryTurnClaims, PostgresTaskStore,
 };
+use a2a_protocol_sdk::swarm::{PostgresHaltStore, PostgresLeaseStore};
 
 // ── The agent ───────────────────────────────────────────────────────────────
 

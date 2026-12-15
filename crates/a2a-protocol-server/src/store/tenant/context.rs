@@ -132,7 +132,8 @@ impl TenantContext {
     /// caller joined by [`CALLER_SEPARATOR`]) holding `fence`: what a store
     /// call made outside any request needs to read and write that
     /// partition's task under a claim (the reaper, `handler::claims`).
-    pub(crate) async fn scope_partition<F, R>(partition: &str, fence: &str, f: F) -> R
+    #[doc(hidden)]
+    pub async fn scope_partition<F, R>(partition: &str, fence: &str, f: F) -> R
     where
         F: Future<Output = R>,
     {

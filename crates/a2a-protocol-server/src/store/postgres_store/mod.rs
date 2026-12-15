@@ -165,8 +165,8 @@ impl PostgresTaskStore {
     }
 
     /// Returns a reference to the underlying `PostgreSQL` connection pool so
-    /// sibling stores (such as [`PostgresHaltStore`](super::PostgresHaltStore)
-    /// or [`PostgresLeaseStore`](super::PostgresLeaseStore)) can share it.
+    /// sibling stores (such as `a2a_swarm::PostgresHaltStore`
+    /// or `a2a_swarm::PostgresLeaseStore`) can share it.
     #[must_use]
     pub const fn pool(&self) -> &PgPool {
         &self.pool

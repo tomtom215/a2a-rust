@@ -94,6 +94,7 @@ impl crate::store::TaskRepository for Named {
     }
 }
 
+#[cfg(feature = "tracing")]
 impl crate::store::TaskStore for Named {}
 
 /// `TracedTaskStore::wrap` wraps only a store that names a database, so the

@@ -296,25 +296,24 @@ impl RequestHandler {
     }
 
     /// Records the approval the gate admitted for this send, if any, in the
-    /// audit log, if there is one.
-    #[cfg(feature = "audit")]
+    /// audit sink, if one is configured.
     pub(super) async fn audit_approval(
         &self,
         call_ctx: &crate::call_context::CallContext,
         task_id: &TaskId,
         approval: Option<&crate::approval::VerifiedApproval>,
     ) {
-        if let (Some(log), Some(approval)) = (&self.audit, approval) {
+        if let (Some(sink), Some(approval)) = (&self.audit, approval) {
             let review_for = self.reviewed_requester(call_ctx);
-            crate::audit::record_approval(
-                log,
-                &*self.metrics,
-                call_ctx,
-                task_id,
-                approval,
-                review_for.as_deref(),
-            )
-            .await;
+            std::sync::Arc::clone(sink)
+                .record_approval(
+                    &*self.metrics,
+                    call_ctx,
+                    task_id,
+                    approval,
+                    review_for.as_deref(),
+                )
+                .await;
         }
     }
 

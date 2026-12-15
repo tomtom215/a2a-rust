@@ -3,6 +3,25 @@
 version = 4
 
 [[package]]
+name = "a2a-audit"
+version = "0.17.0"
+dependencies = [
+ "a2a-protocol-extensions",
+ "a2a-protocol-server",
+ "a2a-protocol-types",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "a2a-protocol-client"
 version = "0.17.0"
 dependencies = [
@@ -64,10 +83,14 @@ dependencies = [
 name = "a2a-protocol-sdk"
 version = "0.17.0"
 dependencies = [
+ "a2a-audit",
  "a2a-protocol-client",
  "a2a-protocol-extensions",
  "a2a-protocol-server",
  "a2a-protocol-types",
+ "a2a-skills",
+ "a2a-swarm",
+ "a2a-tool-loop",
 ]
 
 [[package]]
@@ -153,6 +176,59 @@ dependencies = [
  "serde",
  "serde_json",
  "x509-parser",
+ "zeroize",
+]
+
+[[package]]
+name = "a2a-skills"
+version = "0.17.0"
+dependencies = [
+ "a2a-protocol-types",
+ "a2a-tool-loop",
+ "libc",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "a2a-swarm"
+version = "0.17.0"
+dependencies = [
+ "a2a-protocol-client",
+ "a2a-protocol-extensions",
+ "a2a-protocol-server",
+ "a2a-protocol-types",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "a2a-tool-loop"
+version = "0.17.0"
+dependencies = [
+ "a2a-protocol-extensions",
+ "a2a-protocol-server",
+ "a2a-protocol-types",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "bytes",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "opentelemetry",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
  "zeroize",
 ]
 

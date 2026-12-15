@@ -351,6 +351,25 @@ pub struct VerifiedApproval {
 }
 
 impl VerifiedApproval {
+    /// Builds a [`VerifiedApproval`] (useful when driving executors directly
+    /// in tests).
+    #[must_use]
+    pub fn new(
+        request: ApprovalRequest,
+        decision: ApprovalDecision,
+        approver: impl Into<String>,
+        approvers: Vec<String>,
+        required: usize,
+    ) -> Self {
+        Self {
+            request,
+            decision,
+            approver: approver.into(),
+            approvers,
+            required,
+        }
+    }
+
     /// Whether the action was approved.
     #[must_use]
     pub fn is_approved(&self) -> bool {

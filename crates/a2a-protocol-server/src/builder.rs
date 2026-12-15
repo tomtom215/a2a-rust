@@ -214,12 +214,12 @@ pub struct RequestHandlerBuilder {
     steering: Option<crate::steering::SteeringConfig>,
     #[cfg(feature = "encryption")]
     steering_cipher: Option<Arc<dyn crate::store::encrypted::AeadCipher>>,
-    #[cfg(feature = "audit")]
-    audit: Option<Arc<crate::audit::AuditLog>>,
-    #[cfg(feature = "audit")]
+    audit: Option<Arc<dyn crate::audit_hook::AuditSink>>,
     allow_ephemeral_audit_store: bool,
-    #[cfg(feature = "audit")]
     allow_short_audit_retention: bool,
+    plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
+    content_interceptors: Vec<Arc<dyn crate::plugin::ContentInterceptor>>,
+    stream_filters: Vec<Arc<dyn crate::plugin::StreamFilter>>,
     /// The profiles applied; `build()` checks what each needs.
     profiles: Vec<crate::profile::ProfileKind>,
     /// What the deployment declared about controls outside this process.
@@ -311,12 +311,12 @@ impl RequestHandlerBuilder {
             steering: None,
             #[cfg(feature = "encryption")]
             steering_cipher: None,
-            #[cfg(feature = "audit")]
             audit: None,
-            #[cfg(feature = "audit")]
             allow_ephemeral_audit_store: false,
-            #[cfg(feature = "audit")]
             allow_short_audit_retention: false,
+            plugins: Vec::new(),
+            content_interceptors: Vec::new(),
+            stream_filters: Vec::new(),
             profiles: Vec::new(),
             external_controls: Vec::new(),
         }
@@ -601,43 +601,79 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Records every call, run, task event and cancel request in `log`, a
-    /// hash chain per tenant (the `audit` feature; ADR 0015).
+    /// Installs an [`AuditSink`](crate::audit_hook::AuditSink) (such as
+    /// `a2a_audit::AuditLog`) to record RPC calls, executor runs, task events,
+    /// cancellations, approvals, steering messages, and halts.
     ///
-    /// When authenticating interceptors are registered, authenticated
-    /// admission (`call.started`, when required) and call recording are placed
-    /// *after* pre-audit traffic gates (`AuthFailureThrottle`,
-    /// `RateLimitInterceptor`) and authentication interceptors so
-    /// unauthenticated or throttled floods cannot saturate the audit store and
-    /// `call.started` carries the authenticated `actor`. Unthrottled pre-auth
-    /// denials still produce bounded `call` records. The task store is wrapped
-    /// so that each event written to a task's event log is also recorded.
-    /// Records go to the tenant's chain, `""` for a single-tenant server.
-    #[cfg(feature = "audit")]
+    /// When authenticating interceptors are registered, authenticated admission
+    /// and call recording run after pre-audit traffic gates and authentication
+    /// interceptors so unauthenticated floods cannot saturate the audit store.
+    /// The task store is wrapped so task event-log appends are also recorded.
     #[must_use]
-    pub fn with_audit(mut self, log: Arc<crate::audit::AuditLog>) -> Self {
+    pub fn with_audit<S: crate::audit_hook::AuditSink + 'static>(self, sink: Arc<S>) -> Self {
+        let sink: Arc<dyn crate::audit_hook::AuditSink> = sink;
+        self.with_audit_arc(sink)
+    }
+
+    /// Installs a type-erased [`AuditSink`](crate::audit_hook::AuditSink).
+    #[must_use]
+    pub fn with_audit_arc(mut self, sink: Arc<dyn crate::audit_hook::AuditSink>) -> Self {
         if tokio::runtime::Handle::try_current().is_ok() {
-            log.ensure_retrying_if_pending();
+            Arc::clone(&sink).ensure_background_workers();
         }
-        self.audit = Some(log);
+        self.audit = Some(sink);
+        self
+    }
+
+    /// Registers a composable [`Plugin`](crate::plugin::Plugin) bundle whose
+    /// interceptors, content hooks, stream filters, or audit sink are wired
+    /// into the handler during [`build`](Self::build).
+    #[must_use]
+    pub fn with_plugin(mut self, plugin: impl crate::plugin::Plugin) -> Self {
+        self.plugins.push(Arc::new(plugin));
+        self
+    }
+
+    /// Registers an existing `Arc<dyn Plugin>`.
+    #[must_use]
+    pub fn with_plugin_arc(mut self, plugin: Arc<dyn crate::plugin::Plugin>) -> Self {
+        self.plugins.push(plugin);
+        self
+    }
+
+    /// Registers a [`ContentInterceptor`](crate::plugin::ContentInterceptor)
+    /// that inspects or transforms inbound messages and outbound tasks,
+    /// messages, and artifacts across every transport binding.
+    #[must_use]
+    pub fn with_content_interceptor(
+        mut self,
+        interceptor: impl crate::plugin::ContentInterceptor,
+    ) -> Self {
+        self.content_interceptors.push(Arc::new(interceptor));
+        self
+    }
+
+    /// Registers a [`StreamFilter`](crate::plugin::StreamFilter) that inspects,
+    /// mutates, suppresses, or aborts outbound stream chunks across every
+    /// streaming binding.
+    #[must_use]
+    pub fn with_stream_filter(mut self, filter: impl crate::plugin::StreamFilter) -> Self {
+        self.stream_filters.push(Arc::new(filter));
         self
     }
 
     /// Applies a deployment [`Profile`](crate::profile::Profile); see each
     /// profile for what it sets and what `build()` then requires.
     /// Profiles combine: each one applied adds its requirements.
-    // Without `audit`, every profile is a unit variant and none is consumed.
-    #[cfg_attr(not(feature = "audit"), allow(clippy::needless_pass_by_value))]
     #[must_use]
     pub fn with_profile(mut self, profile: crate::profile::Profile) -> Self {
         match profile {
-            #[cfg(feature = "audit")]
             crate::profile::Profile::Auditable(log) => {
                 self.profiles.push(crate::profile::ProfileKind::Auditable);
                 if self.approval_gate.is_none() {
                     self.approval_gate = Some(crate::approval::ApprovalGate::new());
                 }
-                self = self.with_audit(log);
+                self = self.with_audit_arc(log);
             }
             crate::profile::Profile::Production => {
                 self.profiles.push(crate::profile::ProfileKind::Production);
@@ -779,21 +815,18 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Permits an ephemeral / in-memory [`AuditStore`](crate::audit::AuditStore)
-    /// under [`Profile::Auditable`](crate::profile::Profile::Auditable) (for
-    /// tests or local demos; `AUD-P2-37`).
-    #[cfg(feature = "audit")]
+    /// Permits an ephemeral / in-memory audit store under
+    /// [`Profile::Auditable`](crate::profile::Profile::Auditable) (for tests or
+    /// local development).
     #[must_use]
     pub const fn allow_ephemeral_audit_store(mut self) -> Self {
         self.allow_ephemeral_audit_store = true;
         self
     }
 
-    /// Permits an [`AuditLog`](crate::audit::AuditLog) retention floor shorter
-    /// than six months ([`SIX_MONTHS`](crate::audit::SIX_MONTHS)) under
-    /// [`Profile::Auditable`](crate::profile::Profile::Auditable) (for tests
-    /// or non-high-risk deployments; `AUD-P2-37`).
-    #[cfg(feature = "audit")]
+    /// Permits an audit retention floor shorter than six months
+    /// ([`AUDIT_SIX_MONTHS`](crate::audit_hook::AUDIT_SIX_MONTHS)) under
+    /// [`Profile::Auditable`](crate::profile::Profile::Auditable).
     #[must_use]
     pub const fn allow_short_audit_retention(mut self) -> Self {
         self.allow_short_audit_retention = true;
@@ -1465,6 +1498,33 @@ impl RequestHandlerBuilder {
     ///   met.
     #[allow(clippy::too_many_lines)]
     pub fn build(mut self) -> ServerResult<RequestHandler> {
+        // Register plugins before profile and limit checks so interceptors and
+        // audit sinks contributed by plugins participate in profile validation.
+        if !self.plugins.is_empty() {
+            let mut registry = crate::plugin::PluginRegistry::default();
+            for plugin in &self.plugins {
+                plugin.register(&mut registry)?;
+            }
+            for interceptor in registry.interceptors {
+                self.interceptors.push(interceptor);
+            }
+            self.content_interceptors
+                .extend(registry.content_interceptors);
+            self.stream_filters.extend(registry.stream_filters);
+            if let Some(sink) = registry.audit_sink {
+                if self.audit.is_some() {
+                    return Err(crate::error::ServerError::Config(
+                        "a plugin registered an AuditSink while with_audit(...) was already configured"
+                            .to_owned(),
+                    ));
+                }
+                if tokio::runtime::Handle::try_current().is_ok() {
+                    Arc::clone(&sink).ensure_background_workers();
+                }
+                self.audit = Some(sink);
+            }
+        }
+
         // Resolve decomposed storage backends (`TaskRepository` + optional
         // `EventLog` / `IdempotencyStore` / `EventBus`) into a single
         // `CompositeTaskStore` before profile validation so every profile check
@@ -1548,26 +1608,14 @@ impl RequestHandlerBuilder {
         // around it; a store that names no database is left as it is.
         #[cfg(feature = "tracing")]
         let task_store = crate::store::traced::TracedTaskStore::wrap(task_store);
-        #[cfg_attr(not(feature = "audit"), allow(unused_mut))]
         let mut interceptors = self.interceptors;
-        #[cfg(feature = "audit")]
         let task_store: Arc<dyn TaskStore> = match &self.audit {
-            Some(log) => {
+            Some(sink) => {
                 interceptors.install_audit(
-                    Arc::new(crate::audit::PreAuthAuditInterceptor {
-                        log: Arc::clone(log),
-                        metrics: Arc::clone(&self.metrics),
-                    }),
-                    Arc::new(crate::audit::AuditInterceptor {
-                        log: Arc::clone(log),
-                        metrics: Arc::clone(&self.metrics),
-                    }),
+                    Arc::clone(sink).pre_auth_interceptor(Arc::clone(&self.metrics)),
+                    Arc::clone(sink).post_auth_interceptor(Arc::clone(&self.metrics)),
                 );
-                Arc::new(crate::audit::AuditedTaskStore {
-                    inner: task_store,
-                    log: Arc::clone(log),
-                    metrics: Arc::clone(&self.metrics),
-                })
+                Arc::clone(sink).wrap_task_store(task_store, Arc::clone(&self.metrics))
             }
             None => task_store,
         };
@@ -2002,8 +2050,12 @@ impl RequestHandlerBuilder {
             steering: self.steering,
             #[cfg(feature = "encryption")]
             steering_cipher: self.steering_cipher,
-            #[cfg(feature = "audit")]
             audit: self.audit,
+            plugins: crate::plugin::PluginRuntime::new(
+                self.plugins,
+                self.content_interceptors,
+                self.stream_filters,
+            ),
             draining: std::sync::atomic::AtomicBool::new(false),
             admission,
             load_reporting: if self.load_reporting {
@@ -2098,7 +2150,6 @@ impl RequestHandlerBuilder {
     }
 }
 
-#[cfg(feature = "audit")]
 impl RequestHandlerBuilder {
     /// What [`Profile::Auditable`](crate::profile::Profile::Auditable)
     /// requires, each failure naming its fix.
@@ -2107,13 +2158,14 @@ impl RequestHandlerBuilder {
         let Some(log) = &self.audit else {
             return refuse("the auditable profile needs an audit log");
         };
-        if !log.is_required() {
+        let meta = log.profile_meta();
+        if !meta.is_required {
             return refuse(
                 "the auditable profile needs a required log (AuditLog::require_record(true)): \
                  otherwise a call the log cannot record is served unrecorded",
             );
         }
-        if !log.has_signer() {
+        if !meta.has_signer {
             return refuse(
                 "the auditable profile needs a checkpoint signer (AuditLog::with_signer or AuditLog::with_key_provider): \
                  otherwise the end of a chain can be cut off without trace",
@@ -2128,7 +2180,7 @@ impl RequestHandlerBuilder {
         let ephemeral_ok = self.allow_ephemeral_audit_store
             || self.allow_process_local_stores
             || self.has_profile(crate::profile::ProfileKind::LocalDevelopment);
-        if !ephemeral_ok && !log.store().durability().is_persistent() {
+        if !ephemeral_ok && !meta.durability.is_persistent() {
             return refuse(
                 "the auditable profile needs a persistent audit store \
                  (SqliteAuditStore over a file or PostgresAuditStore, whose \
@@ -2139,7 +2191,7 @@ impl RequestHandlerBuilder {
         }
         let short_ok = self.allow_short_audit_retention
             || self.has_profile(crate::profile::ProfileKind::LocalDevelopment);
-        if !short_ok && log.retention().keep_for < crate::audit::SIX_MONTHS {
+        if !short_ok && meta.retention_keep_for < crate::audit_hook::AUDIT_SIX_MONTHS {
             return refuse(
                 "the auditable profile requires an audit retention floor of at \
                  least six months (184 days, EU AI Act Art. 19/26(6)): keep \
@@ -2217,10 +2269,12 @@ impl std::fmt::Debug for RequestHandlerBuilder {
         d.field("propagation", &(&s.baggage, &s.propagators))
             .field("local_stores", &s.allow_process_local_stores)
             .field("profiles", &(&s.profiles, &s.external_controls));
-        #[cfg(feature = "audit")]
         d.field("audit", &s.audit.is_some())
             .field("ephemeral_audit", &s.allow_ephemeral_audit_store)
-            .field("short_retention", &s.allow_short_audit_retention);
+            .field("short_retention", &s.allow_short_audit_retention)
+            .field("plugins", &s.plugins.len())
+            .field("content_interceptors", &s.content_interceptors.len())
+            .field("stream_filters", &s.stream_filters.len());
         d.finish()
     }
 }

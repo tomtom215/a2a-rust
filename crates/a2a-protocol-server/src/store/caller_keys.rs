@@ -186,6 +186,30 @@ pub struct ExportedLease {
     pub lapsed: bool,
 }
 
+impl ExportedLease {
+    /// Builds an exported task-lease entry.
+    #[must_use]
+    pub const fn new(
+        tenant: String,
+        task_id: String,
+        ttl_ms: i64,
+        deadline_ms: i64,
+        generation: u64,
+        group_id: Option<String>,
+        lapsed: bool,
+    ) -> Self {
+        Self {
+            tenant,
+            task_id,
+            ttl_ms,
+            deadline_ms,
+            generation,
+            group_id,
+            lapsed,
+        }
+    }
+}
+
 /// One hierarchical lease group exported for a GDPR Art. 15 / 20 data-subject
 /// access or portability request, paired with its logical tenant name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -202,6 +226,19 @@ pub struct ExportedLeaseGroup {
     pub deadline_ms: i64,
 }
 
+impl ExportedLeaseGroup {
+    /// Builds an exported lease-group entry.
+    #[must_use]
+    pub const fn new(tenant: String, group_id: String, ttl_ms: i64, deadline_ms: i64) -> Self {
+        Self {
+            tenant,
+            group_id,
+            ttl_ms,
+            deadline_ms,
+        }
+    }
+}
+
 /// All task leases and lease groups exported for one caller across every
 /// caller-isolated partition.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -214,6 +251,14 @@ pub struct CallerLeaseExport {
     /// Hierarchical lease groups belonging to the caller.
     #[serde(default)]
     pub groups: Vec<ExportedLeaseGroup>,
+}
+
+impl CallerLeaseExport {
+    /// Builds a caller lease export bundle.
+    #[must_use]
+    pub const fn new(leases: Vec<ExportedLease>, groups: Vec<ExportedLeaseGroup>) -> Self {
+        Self { leases, groups }
+    }
 }
 
 /// One active turn claim exported for a GDPR Art. 15 / 20 data-subject access
@@ -271,7 +316,8 @@ pub(crate) fn is_callers_partition(partition: &str, caller: &str) -> bool {
 
 /// Returns the logical tenant prefix when `partition` belongs to `caller`
 /// (`"{tenant}\u{1f}{caller}"`), or `None` otherwise.
-pub(crate) fn partition_tenant<'a>(partition: &'a str, caller: &str) -> Option<&'a str> {
+#[must_use]
+pub fn partition_tenant<'a>(partition: &'a str, caller: &str) -> Option<&'a str> {
     if caller.is_empty() {
         return None;
     }

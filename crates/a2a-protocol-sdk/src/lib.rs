@@ -25,8 +25,13 @@
 //! |---|---|---|
 //! | [`types`] | `a2a-protocol-types` | Pure A2A wire types |
 //! | [`extensions`] | `a2a-protocol-extensions` | Optional `a2a-rust.com` control-plane extensions |
-//! | [`client`] | `a2a-protocol-client` | HTTP/gRPC/WebSocket client |
-//! | [`server`] | `a2a-protocol-server` | Server framework |
+//! | [`client`] | `a2a-protocol-client` | HTTP/gRPC/WebSocket client & `AgentCatalog` |
+//! | [`server`] | `a2a-protocol-server` | Server framework, plugins, and multi-agent router |
+//! | [`swarm`] | `a2a-swarm` | Distributed leases, halts, fenced delegation journals, and fan-out groups |
+//! | `audit` (`audit` feature) | `a2a-audit` | Tamper-evident hash-chain audit log, encrypted WAL, and crypto-shredding |
+//! | `gdpr` (`audit` feature) | `a2a-audit::gdpr` | Unified GDPR Art. 15 / 17 / 20 data-subject controller |
+//! | `tool_loop` (`tool-loop` feature) | `a2a-tool-loop` | Bounded LLM tool-calling loop, step journals, and GenAI telemetry |
+//! | `skills` (`skills` feature) | `a2a-skills` | Agent Skills catalog, frontmatter parser, and confined file reader |
 //! | [`prelude`] | — | Convenience re-exports for common usage |
 
 #![deny(missing_docs)]
@@ -70,6 +75,44 @@ pub mod client {
 pub mod server {
     #[allow(unused_imports)]
     pub use a2a_protocol_server::*;
+}
+
+/// Multi-agent swarm control plane: distributed leases, halts, fenced
+/// delegation journals, and client fan-out helpers.
+pub mod swarm {
+    #[allow(unused_imports)]
+    pub use a2a_swarm::*;
+}
+
+/// Tamper-evident hash-chain audit trail, encrypted disk WAL spooling, and
+/// subject crypto-shredding privacy (feature `audit`).
+#[cfg(feature = "audit")]
+pub mod audit {
+    #[allow(unused_imports)]
+    pub use a2a_audit::*;
+}
+
+/// Unified GDPR Art. 15 / 17 / 20 data-subject controller (feature `audit`).
+#[cfg(feature = "audit")]
+pub mod gdpr {
+    #[allow(unused_imports)]
+    pub use a2a_audit::gdpr::*;
+}
+
+/// Bounded LLM tool-calling loop, OpenAI-compatible chat model client,
+/// durable step journals, and `GenAI` telemetry (feature `tool-loop`).
+#[cfg(feature = "tool-loop")]
+pub mod tool_loop {
+    #[allow(unused_imports)]
+    pub use a2a_tool_loop::*;
+}
+
+/// Agent Skills discovery, lenient frontmatter parsing, confined resource
+/// reading, and tool-loop integration (feature `skills`).
+#[cfg(feature = "skills")]
+pub mod skills {
+    #[allow(unused_imports)]
+    pub use a2a_skills::*;
 }
 
 /// Convenience re-exports for common A2A usage patterns.
@@ -129,10 +172,14 @@ pub mod prelude {
 
     // ── Client ───────────────────────────────────────────────────────────
     pub use a2a_protocol_client::{
-        A2aClient, BearerAuthInterceptor, ClientBuilder, ClientError, ClientResult, EventStream,
-        OAuth2ClientCredentials, RetryBudget, RetryPolicy, StaticTokenProvider, TokenProvider,
-        new_message_id, resolve_agent_card,
+        A2aClient, AgentCatalog, AgentCatalogEntry, AgentCatalogPage, AgentQuery,
+        BearerAuthInterceptor, ClientBuilder, ClientError, ClientResult, EventStream,
+        InMemoryAgentCatalog, JkuOriginPolicy, OAuth2ClientCredentials, OriginKey, RetryBudget,
+        RetryPolicy, StaticTokenProvider, TokenProvider, new_message_id, resolve_agent_card,
     };
+
+    #[cfg(feature = "signing")]
+    pub use a2a_protocol_client::{OriginPinnedJkuResolver, VerifiedAgentCatalog};
 
     #[cfg(feature = "tls-rustls")]
     pub use a2a_protocol_client::{HttpPool, HttpPoolBuilder, PostQuantumTlsPolicy};
@@ -142,11 +189,12 @@ pub mod prelude {
 
     // ── Server ───────────────────────────────────────────────────────────
     pub use a2a_protocol_server::{
-        AgentExecutor, ApiKeyAuthInterceptor, ArtifactChunk, BearerTokenAuthInterceptor,
-        Dispatcher, EventEmitter, EventQueueWriter, JsonRpcDispatcher, RateLimitConfig,
-        RateLimitInterceptor, RequestContext, RequestHandler, RequestHandlerBuilder,
-        RestDispatcher, ServeConfig, Server, ServerError, ServerResult, boxed_future,
-        shutdown_signal,
+        AgentExecutor, AgentRouter, ApiKeyAuthInterceptor, ArtifactChunk, AuditSink,
+        BearerTokenAuthInterceptor, ContentContext, ContentDecision, ContentInterceptor,
+        Dispatcher, EventEmitter, EventQueueWriter, JsonRpcDispatcher, MultiAgentDispatcher,
+        Plugin, PluginRegistry, RateLimitConfig, RateLimitInterceptor, RequestContext,
+        RequestHandler, RequestHandlerBuilder, RestDispatcher, ServeConfig, Server, ServerError,
+        ServerResult, StaticAgentRouter, StreamAction, StreamFilter, boxed_future, shutdown_signal,
     };
 
     // `serve` and `serve_with_addr` are deprecated since 0.16.0 (ADR 0052):

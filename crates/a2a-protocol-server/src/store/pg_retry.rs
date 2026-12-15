@@ -79,6 +79,7 @@ static READ_ONLY_SEEN: AtomicU64 = AtomicU64::new(0);
 /// Whether `e` is PostgreSQL refusing a write because the server is read
 /// only (`25006`, `read_only_sql_transaction`): a standby, or a primary
 /// demoted by a failover. The statement did not run.
+#[must_use]
 pub fn read_only(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.code().is_some_and(|c| c == "25006"))
 }
@@ -113,6 +114,7 @@ fn predates(age: Duration, now: Duration, seen: u64) -> bool {
 /// `options`, discarding at acquire each connection opened before a
 /// read-only sighting; for the pools that keep sqlx's ping (the push-config,
 /// audit and rate-limit stores'). [`pool_options`] does the same.
+#[must_use]
 pub fn recycling_after_failover(options: PgPoolOptions) -> PgPoolOptions {
     options.before_acquire(|_conn, meta| {
         Box::pin(async move { Ok(!opened_before_read_only(meta.age)) })
@@ -135,7 +137,8 @@ tokio::task_local! {
 
 /// The options the task stores open their pools with; see the [module
 /// documentation](self). sqlx runs `before_acquire` inside the acquiring
-/// future, so it sees [`CHECKING`] of the task that runs the statement.
+/// future, so it sees `CHECKING` of the task that runs the statement.
+#[must_use]
 pub fn pool_options() -> PgPoolOptions {
     PgPoolOptions::new()
         .test_before_acquire(false)
@@ -156,6 +159,7 @@ pub fn pool_options() -> PgPoolOptions {
 /// (`57P01` administrator command, which includes a fast shutdown; `57P02`
 /// crash; `57P05` idle-session timeout), the connection failed (class `08`),
 /// or the socket did.
+#[must_use]
 pub fn connection_lost(e: &sqlx::Error) -> bool {
     match e {
         sqlx::Error::Io(_) => true,

@@ -116,33 +116,6 @@ pub fn caller_key_from_rfc7239_forwarded(forwarded: &str, trusted_proxy_hops: us
     )
 }
 
-/// Plaintext audit WAL line encode forwarder.
-#[cfg(feature = "audit")]
-#[must_use]
-pub fn wal_encode_plain_line(
-    record: &a2a_protocol_extensions::audit::AuditRecord,
-    dead_letter: Option<(&str, u32)>,
-) -> Option<Vec<u8>> {
-    crate::audit::wal::codec::encode_plain_line(record, dead_letter).ok()
-}
-
-/// Plaintext audit WAL line decode forwarder.
-#[cfg(feature = "audit")]
-#[must_use]
-pub fn wal_decode_plain_line(
-    line: &[u8],
-    line_idx: usize,
-) -> Option<a2a_protocol_extensions::audit::AuditRecord> {
-    crate::audit::wal::codec::decode_plain_line(line, line_idx)
-}
-
-/// Plaintext audit WAL dead-letter decode forwarder.
-#[cfg(feature = "audit")]
-#[must_use]
-pub fn wal_decode_plain_dead_letter(line: &[u8]) -> Option<String> {
-    crate::audit::wal::codec::decode_plain_dead_letter(line).map(|dl| dl.reason)
-}
-
 /// Server WebSocket best-effort JSON-RPC request ID extractor (64 KiB cap).
 #[cfg(feature = "websocket")]
 #[must_use]
@@ -240,27 +213,5 @@ mod tests {
         );
         let big = format!(r#"{{"id":"x","pad":"{}"}}"#, "a".repeat(70 * 1024));
         assert_eq!(websocket_best_effort_request_id(&big), None);
-    }
-
-    #[cfg(all(feature = "audit", feature = "encryption"))]
-    #[test]
-    fn forwards_audit_wal_codec() {
-        let fx = audit_fixture().expect("fixture");
-        let plain = wal_encode_plain_line(&fx.record, None).expect("plain encode");
-        assert!(wal_decode_plain_line(plain.trim_ascii(), 0).is_some());
-        let plain_dl = wal_encode_plain_line(&fx.record, Some(("err", 2))).expect("dl encode");
-        assert_eq!(
-            wal_decode_plain_dead_letter(plain_dl.trim_ascii()).as_deref(),
-            Some("err")
-        );
-
-        let enc = wal_encode_encrypted_line(&fx.record, None).expect("enc encode");
-        assert!(wal_decode_encrypted_line(enc.trim_ascii(), 0).is_some());
-        let enc_dl =
-            wal_encode_encrypted_line(&fx.record, Some(("secret-err", 3))).expect("enc dl");
-        assert_eq!(
-            wal_decode_encrypted_dead_letter(enc_dl.trim_ascii()).as_deref(),
-            Some("secret-err")
-        );
     }
 }

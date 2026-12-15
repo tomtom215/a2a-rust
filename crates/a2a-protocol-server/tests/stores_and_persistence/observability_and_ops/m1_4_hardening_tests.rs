@@ -45,15 +45,6 @@ async fn push_sender_with_tls_config_defaults_to_https_only_and_allows_opt_in() 
     );
 }
 
-#[cfg(feature = "skills")]
-#[tokio::test]
-async fn skill_catalog_discover_async_loads_off_worker_thread() {
-    use a2a_protocol_server::skills::{SkillCatalog, SkillsConfig};
-
-    let catalog = SkillCatalog::discover_async(SkillsConfig::new()).await;
-    assert!(catalog.is_empty());
-}
-
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_outbox_quarantine_reclaims_tenant_quota() {

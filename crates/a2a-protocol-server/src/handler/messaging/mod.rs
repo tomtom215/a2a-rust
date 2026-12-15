@@ -138,7 +138,7 @@ impl RequestHandler {
     /// that the outer method can uniformly track success/error metrics.
     async fn send_message_inner(
         &self,
-        params: MessageSendParams,
+        mut params: MessageSendParams,
         streaming: bool,
         method_name: &str,
         headers: Option<&HashMap<String, String>>,
@@ -162,6 +162,13 @@ impl RequestHandler {
                 // extensions the agent card marks required.
                 self.ensure_required_extensions(&call_ctx)?;
                 self.ensure_review_answers_an_approval(&call_ctx, &params.message)?;
+                if self.plugins.has_content_hooks() {
+                    Box::pin(
+                        self.plugins
+                            .inspect_inbound_message(&call_ctx, &mut params.message),
+                    )
+                    .await?;
+                }
 
                 let (mode, committed) = self
                     .validate_and_commit(params, streaming, &call_ctx)
@@ -209,10 +216,26 @@ impl RequestHandler {
                 // proof of a refusal before it (R-012).
                 .map_err(crate::error::ServerError::after_acceptance)?;
                 let response = match response {
-                    SendMessageResult::Stream(reader) => SendMessageResult::Stream(
-                        reader.with_protocol_version(call_ctx.protocol_version()),
-                    ),
-                    other @ SendMessageResult::Response(_) => other,
+                    SendMessageResult::Stream(reader) => {
+                        let stream_filter = self.plugins.stream_filter_for(
+                            &call_ctx,
+                            call_ctx
+                                .task_id()
+                                .map(a2a_protocol_types::task::TaskId::new),
+                        );
+                        SendMessageResult::Stream(
+                            reader
+                                .with_protocol_version(call_ctx.protocol_version())
+                                .with_stream_filter(stream_filter),
+                        )
+                    }
+                    SendMessageResult::Response(mut resp) => {
+                        if self.plugins.has_content_hooks() {
+                            Box::pin(self.inspect_outbound_send_response(&call_ctx, &mut resp))
+                                .await?;
+                        }
+                        SendMessageResult::Response(resp)
+                    }
                 };
                 Ok(response)
             }
@@ -220,6 +243,22 @@ impl RequestHandler {
             call.finish(result).await
         })
         .await
+    }
+
+    async fn inspect_outbound_send_response(
+        &self,
+        call_ctx: &crate::call_context::CallContext,
+        resp: &mut a2a_protocol_types::responses::SendMessageResponse,
+    ) -> ServerResult<()> {
+        match resp {
+            a2a_protocol_types::responses::SendMessageResponse::Task(task) => {
+                self.plugins.inspect_outbound_task(call_ctx, task).await
+            }
+            a2a_protocol_types::responses::SendMessageResponse::Message(msg) => {
+                self.plugins.inspect_outbound_message(call_ctx, msg).await
+            }
+            _ => Ok(()),
+        }
     }
 }
 

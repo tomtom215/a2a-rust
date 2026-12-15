@@ -20,6 +20,7 @@ doctest = true
 # All features, because the book documents feature-gated surfaces too. A block
 # that compiles only under `websocket` is still a block a reader will copy.
 a2a-protocol-sdk = { path = "../crates/a2a-protocol-sdk", features = [
+    "audit",
     "axum",
     # The security page's data-at-rest section: `store::encrypted`.
     "encryption",
@@ -27,7 +28,9 @@ a2a-protocol-sdk = { path = "../crates/a2a-protocol-sdk", features = [
     "grpc-tls",
     "otlp",
     "signing",
+    "skills",
     "sqlite",
+    "tool-loop",
     "websocket",
 ] }
 
@@ -40,10 +43,7 @@ a2a-protocol-server = { path = "../crates/a2a-protocol-server", features = [
     # The authentication page's JWT section: `JwtAuthInterceptor` and
     # `JwtValidator` exist only under this feature.
     "auth-jwt",
-    # The audit-trail page: `AuditLog`, the stores and `with_audit` exist only
-    # under this feature.
-    "audit",
-    # The audit-trail page's privacy section: `AuditPrivacy` needs both.
+    # Encryption at rest for task stores and push configs.
     "encryption",
     "axum",
     # Added with the testing page's conformance section, for the same reason
@@ -63,13 +63,12 @@ a2a-protocol-server = { path = "../crates/a2a-protocol-server", features = [
     "postgres",
     "signing",
     "sqlite",
-    # The tool-loop guide: `ToolLoop`, `Tool` and the model clients exist only
-    # under this feature, and without it those blocks could only be `ignore`d.
-    "tool-loop",
-    # The Agent Skills page: `skills` exists only under this feature.
-    "skills",
     "websocket",
 ] }
+a2a-audit               = { path = "../crates/a2a-audit", features = ["encryption", "postgres", "signing", "sqlite"] }
+a2a-swarm               = { path = "../crates/a2a-swarm", features = ["conformance", "postgres", "sqlite", "tls-rustls"] }
+a2a-tool-loop           = { path = "../crates/a2a-tool-loop", features = ["audit", "encryption", "otel", "postgres", "sqlite", "tls-rustls"] }
+a2a-skills              = { path = "../crates/a2a-skills", features = ["tool-loop", "otel"] }
 a2a-protocol-types      = { path = "../crates/a2a-protocol-types" }
 a2a-protocol-extensions = { path = "../crates/a2a-protocol-extensions", features = ["signing", "audit"] }
 # The local-discovery page: compiled here so its blocks need not be `ignore`d.

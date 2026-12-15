@@ -312,9 +312,7 @@ mod sqlite {
         PushConfigStore as _, PushOutbox as _, SqlitePushConfigStore, SqlitePushOutbox,
     };
     use crate::sqlite_pool::sqlite_pool;
-    use crate::store::{
-        HaltStore as _, LeaseStore as _, SqliteHaltStore, SqliteLeaseStore, SqliteTaskStore,
-    };
+    use crate::store::SqliteTaskStore;
 
     struct File(std::path::PathBuf);
 
@@ -353,24 +351,10 @@ mod sqlite {
         }
         both!("task", SqliteTaskStore);
         both!("tenant task", SqliteTaskStore);
-        both!("halt", SqliteHaltStore);
-        both!("lease", SqliteLeaseStore);
         both!("push config", SqlitePushConfigStore);
         both!("tenant push config", SqlitePushConfigStore);
         both!("outbox", SqlitePushOutbox);
-        #[cfg(feature = "audit")]
-        {
-            use crate::audit::{AuditStore as _, SqliteAuditStore};
-            both!("audit", SqliteAuditStore);
-        }
         out
-    }
-
-    #[tokio::test]
-    async fn the_sqlite_lease_store_serves_the_reaper() {
-        use crate::store::LeaseStore as _;
-        let store = SqliteLeaseStore::new("sqlite::memory:").await.unwrap();
-        assert!(store.serves_the_reaper());
     }
 
     #[tokio::test]

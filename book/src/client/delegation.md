@@ -584,7 +584,7 @@ have one.
 # struct MyAgent;
 # agent_executor!(MyAgent, |_ctx, _queue| async { Ok(()) });
 # async fn agent(pool: sqlx::PgPool) -> Result<(), Box<dyn std::error::Error>> {
-use a2a_protocol_server::store::PostgresLeaseStore;
+use a2a_swarm::PostgresLeaseStore;
 
 let handler = RequestHandlerBuilder::new(MyAgent)
     .with_lease_store(PostgresLeaseStore::from_pool(pool).await?)

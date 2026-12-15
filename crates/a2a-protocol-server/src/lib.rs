@@ -72,9 +72,9 @@
 //! | [`metrics`] | [`Metrics`] trait (request counts, latency, errors) |
 //! | [`tenant_resolver`] | [`TenantResolver`], [`HeaderTenantResolver`], [`BearerTokenTenantResolver`], [`PathSegmentTenantResolver`] |
 //! | [`tenant_config`] | [`PerTenantConfig`], [`TenantLimits`] |
+//! | [`plugin`] | [`Plugin`], [`ContentInterceptor`], [`StreamFilter`] |
+//! | [`audit_hook`] | [`AuditSink`], [`AuditProfileMeta`] |
 //! | `otel` | `OtelMetrics`, `OtelMetricsBuilder` (`otel` feature); `Telemetry`, `init_otlp_pipeline` (`otlp` feature) |
-//! | `tool_loop` | `ToolLoop`, `ToolLoopExecutor`, `ToolModel`, `Tool`, `ToolSet`, `OpenAiChatModel`: tool calling inside a task (`tool-loop` feature, ADR 0022) |
-//! | `skills` | `SkillCatalog`, `SkillsConfig`: Agent Skills in the tool loop, scripts never run (`skills` feature, ADR 0035) |
 //!
 //! # Axum integration
 //!
@@ -117,25 +117,27 @@ mod rpc_span;
 // which read them (ENG-07 step 6). Public as `handler::HandlerLimits`.
 mod limits;
 
+#[doc(hidden)]
+pub mod _internal;
 pub mod admission;
 pub mod agent_card;
 pub mod approval;
-#[cfg(feature = "audit")]
-pub mod audit;
+pub mod audit_hook;
 pub mod auth;
 pub mod builder;
 pub mod call_context;
 mod call_context_peer;
 mod content_check;
-pub(crate) mod deadline;
+#[doc(hidden)]
+pub mod deadline;
 pub mod dispatch;
 pub mod error;
 pub mod executor;
 pub mod executor_helpers;
-pub mod gdpr;
 pub mod handler;
 pub mod interceptor;
 pub mod metrics;
+pub mod plugin;
 pub mod profile;
 mod provenance;
 pub mod push;
@@ -144,33 +146,33 @@ pub mod request_context;
 pub mod serve;
 pub mod steering;
 
-// Private: the SQLite pragmas were written out four times before this.
+// Hidden: the SQLite pragmas were written out four times before this.
 #[cfg(feature = "sqlite")]
-mod sqlite_pool;
+#[doc(hidden)]
+pub mod sqlite_pool;
 // Private: what gRPC can carry of what JSON accepts (spec §4).
 mod portable;
-// Private: which database errors a retry may get past (spec §3.3.2).
+// Hidden: which database errors a retry may get past (spec §3.3.2).
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-mod sql_error;
+#[doc(hidden)]
+pub mod sql_error;
 pub mod store;
 pub mod streaming;
 pub mod tenant_config;
 pub mod tenant_resolver;
 // An error written with its causes, for the outbound HTTP callers.
-mod causes;
+#[doc(hidden)]
+pub mod causes;
 #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
-mod crypto;
+#[doc(hidden)]
+pub mod crypto;
 #[cfg(feature = "tls-rustls")]
 pub mod tls;
 #[cfg(feature = "tls-rustls")]
 pub use tls::{PostQuantumTlsPolicy, ReloadingCertResolver, TlsNegotiationReport, TlsPolicyError};
-// Outbound HTTP shared by push delivery, JWKS and OIDC discovery, the tool
-// loop's model client and OTLP export: proxies, trusted roots, pool tuning.
+// Outbound HTTP shared by push delivery, JWKS and OIDC discovery and OTLP export:
+// proxies, trusted roots, pool tuning.
 mod net;
-#[cfg(feature = "skills")]
-pub mod skills;
-#[cfg(feature = "tool-loop")]
-pub mod tool_loop;
 pub mod url_guard;
 
 mod tcp;
@@ -206,6 +208,7 @@ pub use agent_card::{
     AgentCardProducer, CORS_ALLOW_ALL, DynamicAgentCardHandler, ExtendedCardProvider,
     HotReloadAgentCardHandler, StaticAgentCardHandler,
 };
+pub use audit_hook::{AUDIT_SIX_MONTHS, AuditFuture, AuditProfileMeta, AuditSink};
 #[cfg(feature = "auth-jwt")]
 pub use auth::dpop::DpopVerifier;
 pub use auth::spiffe::SpiffeId;
@@ -220,9 +223,9 @@ pub use call_context::{
 #[cfg(feature = "axum")]
 pub use dispatch::axum_adapter::{A2aRouter, RestRouter};
 pub use dispatch::{
-    A2A_VERSION_METADATA_KEY, AdminControlPlane, AdminDispatcher, CombinedDispatcher, CorsConfig,
-    DispatchConfig, JsonRpcDispatcher, RestDispatcher, negotiate_version_metadata,
-    validate_version_metadata,
+    A2A_VERSION_METADATA_KEY, AdminControlPlane, AdminDispatcher, AgentRouter, CombinedDispatcher,
+    CorsConfig, DispatchConfig, JsonRpcDispatcher, MultiAgentDispatcher, RestDispatcher,
+    StaticAgentRouter, negotiate_version_metadata, validate_version_metadata,
 };
 #[cfg(feature = "compression")]
 pub use dispatch::{ContentEncoding, HttpCompressionConfig};
@@ -233,13 +236,6 @@ pub use dispatch::{WebSocketDispatcher, WebSocketUpgrades};
 pub use error::{A2A_RUST_ERROR_DOMAIN, HALTED_REASON, ServerError, ServerResult};
 pub use executor::AgentExecutor;
 pub use executor_helpers::{ArtifactChunk, AuthWaitOutcome, EventEmitter, boxed_future};
-#[cfg(feature = "tool-loop")]
-pub use gdpr::ExportedStepRun;
-pub use gdpr::{
-    CallerDataController, CallerDataExport, CallerErasureError, CallerErasureReport,
-    DEFAULT_DRAIN_TIMEOUT, ExportedDelegationPayload, PARTIAL_ERASURE_DATA_KEY,
-    PartialErasureReport, StoreErasureFailure,
-};
 pub use handler::{
     HaltReport, HaltScope, HandlerLimits, InFlightReport, InboundTracePolicy, LOAD_HEADER,
     LoadReport, RequestHandler, SendMessageResult, ShutdownReport, TerminalConfirmation,
@@ -248,6 +244,10 @@ pub use interceptor::{CallOutcome, ServerInterceptor, ServerInterceptorChain};
 pub use metrics::{ConnectionPoolStats, Metrics, RpcCall};
 #[cfg(feature = "otel")]
 pub use otel::OtelMetrics;
+pub use plugin::{
+    ContentContext, ContentDecision, ContentInterceptor, Plugin, PluginFuture, PluginRegistry,
+    StreamAction, StreamFilter,
+};
 pub use push::{
     HttpPushSender, InMemoryPushConfigStore, PushConfigStore, PushRetryPolicy, PushSender,
 };
@@ -299,5 +299,3 @@ pub use tenant_resolver::{
     BearerTokenTenantResolver, ClaimsTenantResolver, HeaderTenantResolver,
     PathSegmentTenantResolver, TenantResolver,
 };
-#[cfg(feature = "tool-loop")]
-pub use tool_loop::{OpenAiChatModel, Tool, ToolLoop, ToolLoopExecutor, ToolModel, ToolSet};

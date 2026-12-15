@@ -3,7 +3,7 @@
 #
 # Cold release pipeline (zero rust-cache): validates signed tags, runs cold
 # verification + PostgreSQL 18 + cold ACTS conformance, packages & attests all
-# 7 crates (CycloneDX SBOM + SLSA), creates the GitHub Release, publishes via
+# 11 crates (CycloneDX SBOM + SLSA), creates the GitHub Release, publishes via
 # OIDC + `cargo publish --workspace --locked`, dispatches `docs.yml`, and
 # optionally ships CLI binaries & signed multi-arch GHCR `deploy-agent` images.
 
@@ -77,6 +77,8 @@ jobs:
               "crates/a2a-protocol-types/Cargo.toml", "crates/a2a-protocol-net/Cargo.toml",
               "crates/a2a-protocol-extensions/Cargo.toml", "crates/a2a-protocol-telemetry/Cargo.toml",
               "crates/a2a-protocol-client/Cargo.toml", "crates/a2a-protocol-server/Cargo.toml",
+              "crates/a2a-audit/Cargo.toml", "crates/a2a-swarm/Cargo.toml",
+              "crates/a2a-tool-loop/Cargo.toml", "crates/a2a-skills/Cargo.toml",
               "crates/a2a-protocol-sdk/Cargo.toml", "tools/a2a-cli/Cargo.toml",
           ]:
               got = tomllib.load(open(p, "rb"))["package"]["version"]
@@ -135,24 +137,40 @@ jobs:
           cargo doc --workspace --no-deps --all-features
           cargo deny check
           cargo nextest run --profile ci --workspace --all-features
-          cargo nextest run --profile ci -p a2a-protocol-server --all-features --test postgres --run-ignored only
-          python3 - <<'PY'
+          int_ran=0
+          run_pg_nextest() {
+            cargo nextest run --profile ci --all-features --run-ignored only "$@"
+            local n
+            n=$(python3 - <<'PY'
           import sys, xml.etree.ElementTree as ET
           r = ET.parse("target/nextest/ci/junit.xml").getroot()
           ran, fail, err = int(r.attrib.get("tests", 0)), int(r.attrib.get("failures", 0)), int(r.attrib.get("errors", 0))
-          if fail > 0 or err > 0 or ran < 180:
-              sys.exit(f"::error::expected >= 180 passing postgres tests, got {ran}")
+          if fail > 0 or err > 0:
+              sys.exit(f"::error::postgres integration failures={fail} errors={err}")
+          print(ran)
           PY
+            )
+            int_ran=$((int_ran + n))
+          }
+          run_pg_nextest -p a2a-protocol-server --test postgres
+          run_pg_nextest -p a2a-audit --test postgres
+          run_pg_nextest -p a2a-swarm --test postgres --test claim_authority --test lease_parked --test lease_upgrade_postgres
+          run_pg_nextest -p a2a-protocol-sdk --test postgres --test reaper_persistent \
+            -E 'not test(child_canceller) and not test(child_replica)'
+          [ "$int_ran" -ge 195 ] || { echo "::error::expected >= 195 passing postgres integration tests, got $int_ran"; exit 1; }
           log=$(mktemp)
-          if ! cargo test -p a2a-protocol-server --all-features --lib -- --ignored --test-threads=4 \
-            --skip audit::privacy::tests::cost::what_protection_costs_an_append \
-            --skip store::lease::tests::batched::measure_one_statement_against_one_per_lease \
-            --skip handler::context_lookup_cost::context_lookup_cost >"$log" 2>&1; then
-            cat "$log"; exit 1
-          fi
+          {
+            cargo test -p a2a-protocol-server --all-features --lib -- --ignored --test-threads=4 \
+              --skip handler::context_lookup_cost::context_lookup_cost
+            cargo test -p a2a-audit --all-features --lib -- --ignored --test-threads=4 \
+              --skip privacy::tests::cost::what_protection_costs_an_append
+            cargo test -p a2a-swarm --all-features --lib -- --ignored --test-threads=4 \
+              --skip lease::tests::batched::measure_one_statement_against_one_per_lease
+            cargo test -p a2a-tool-loop --all-features --lib -- --ignored --test-threads=4
+          } >"$log" 2>&1 || { cat "$log"; exit 1; }
           cat "$log"
           ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
-          [ "$ran" -ge 100 ] || { echo "::error::postgres lib tests ran $ran (< 100)"; exit 1; }
+          [ "$ran" -ge 125 ] || { echo "::error::postgres lib tests ran $ran (< 125)"; exit 1; }
 
   verify-matrix:
     name: Cold verify (${{ matrix.name }})
@@ -247,7 +265,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-cyclonedx
-      - name: Cold package all 7 publishable crates, SHA256SUMS & CycloneDX SBOMs
+      - name: Cold package all 11 publishable crates, SHA256SUMS & CycloneDX SBOMs
         run: |
           set -euo pipefail
           read -r -a excl <<< "$EXCLUDED_MEMBERS"
@@ -256,7 +274,8 @@ jobs:
           cargo cyclonedx --format json --all --spec-version 1.5
           mkdir -p target/package/sbom
           for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions \
-                       a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
+                       a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server \
+                       a2a-audit a2a-swarm a2a-tool-loop a2a-skills a2a-protocol-sdk; do
             cp "crates/$crate/$crate.cdx.json" "target/package/sbom/$crate.cdx.json"
           done
       - if: needs.validate.outputs.is_tag == 'true'
@@ -277,6 +296,18 @@ jobs:
       - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with: { subject-path: target/package/a2a-protocol-server-*.crate, sbom-path: target/package/sbom/a2a-protocol-server.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-audit-*.crate, sbom-path: target/package/sbom/a2a-audit.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-swarm-*.crate, sbom-path: target/package/sbom/a2a-swarm.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-tool-loop-*.crate, sbom-path: target/package/sbom/a2a-tool-loop.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-skills-*.crate, sbom-path: target/package/sbom/a2a-skills.cdx.json }
       - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with: { subject-path: target/package/a2a-protocol-sdk-*.crate, sbom-path: target/package/sbom/a2a-protocol-sdk.cdx.json }
@@ -360,7 +391,8 @@ jobs:
           {
             echo "## Published v${VERSION} to crates.io"
             for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions \
-                         a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
+                         a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server \
+                         a2a-audit a2a-swarm a2a-tool-loop a2a-skills a2a-protocol-sdk; do
               echo "- [\`${crate}@${VERSION}\`](https://crates.io/crates/${crate}/${VERSION})"
             done
           } >> "$GITHUB_STEP_SUMMARY"

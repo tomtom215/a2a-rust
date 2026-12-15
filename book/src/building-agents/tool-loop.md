@@ -42,7 +42,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use a2a_protocol_sdk::prelude::*;
-use a2a_protocol_sdk::server::tool_loop::{
+use a2a_protocol_sdk::tool_loop::{
     OpenAiChatModel, Tool, ToolError, ToolInvocation, ToolLoop, ToolLoopExecutor, ToolSet,
 };
 

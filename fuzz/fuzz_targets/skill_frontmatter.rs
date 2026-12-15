@@ -14,7 +14,7 @@
 
 #![no_main]
 
-use a2a_protocol_server::skills::fuzz_frontmatter;
+use a2a_skills::fuzz_frontmatter;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

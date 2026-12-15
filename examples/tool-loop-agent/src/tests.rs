@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Mutex;
 
 use a2a_protocol_sdk::prelude::*;
-use a2a_protocol_sdk::server::tool_loop::{
+use a2a_protocol_sdk::tool_loop::{
     ANSWER_ARTIFACT_ID, ChatMessage, ChatRequest, ModelError, ModelTurn, TRACE_ARTIFACT_ID,
     ToolCall, ToolModel,
 };
@@ -95,7 +95,7 @@ async fn the_billing_run_recovers_through_the_real_tools_and_reports_the_trace()
 
 #[tokio::test]
 async fn service_status_answers_from_the_inventory() {
-    use a2a_protocol_sdk::server::tool_loop::{Tool as _, ToolInvocation};
+    use a2a_protocol_sdk::tool_loop::{Tool as _, ToolInvocation};
     let key = "0".repeat(64);
     let out = super::tools::ServiceStatus
         .call(ToolInvocation::new(

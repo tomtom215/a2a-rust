@@ -466,6 +466,4 @@ async fn another_caller_cannot_steer_a_task_it_cannot_see() {
     assert_eq!(*shared.read.lock().unwrap(), ["alice's text"]);
 }
 
-#[cfg(feature = "audit")]
-mod audit;
 mod flood;

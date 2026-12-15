@@ -24,21 +24,6 @@ fn refuse(why: impl Into<String>) -> ServerResult<()> {
     )))
 }
 
-/// Without the features, the audit log the profile needs cannot exist.
-// Skipped for the mutation gate only: it builds with every feature, where this
-// function is compiled out, so a mutant here changes nothing it builds and
-// shows as missed. Where it compiles, the mutant that matters is caught: the
-// body replaced with `Ok(())` fails
-// `without_audit_and_encryption_the_profile_names_the_features` (applied by
-// hand with the default features, 2026-11-17). ADR 0006.
-#[cfg(not(all(feature = "audit", feature = "encryption")))]
-fn refuse_without_audit_features() -> ServerResult<()> {
-    refuse(
-        "needs an audit log that seals what its records say about people, which \
-         needs the `audit` and `encryption` features: enable both",
-    )
-}
-
 impl RequestHandlerBuilder {
     fn declared(&self, control: ExternalControl) -> bool {
         self.external_controls.iter().any(|(c, _)| *c == control)
@@ -67,10 +52,7 @@ impl RequestHandlerBuilder {
             );
         }
         self.check_regulated_isolation()?;
-        #[cfg(all(feature = "audit", feature = "encryption"))]
         self.check_regulated_audit()?;
-        #[cfg(not(all(feature = "audit", feature = "encryption")))]
-        refuse_without_audit_features()?;
         self.check_regulated_storage()?;
         self.check_regulated_egress()?;
         if let Some(missing) = MUST_DECLARE.iter().find(|c| !self.declared(**c)) {
@@ -141,32 +123,32 @@ impl RequestHandlerBuilder {
     }
 
     /// A required audit log that seals the people its records name.
-    #[cfg(all(feature = "audit", feature = "encryption"))]
     fn check_regulated_audit(&self) -> ServerResult<()> {
         let Some(log) = &self.audit else {
             return refuse("needs an audit log (with_audit)");
         };
-        if !log.is_required() {
+        let meta = log.profile_meta();
+        if !meta.is_required {
             return refuse(
                 "needs a required audit log (AuditLog::require_record(true)): otherwise \
                  a call it cannot record is served unrecorded",
             );
         }
-        if !log.is_private() {
+        if !meta.is_private {
             return refuse(
                 "needs an audit log that seals what records say about people \
                  (AuditLog::with_privacy): otherwise callers and approvers are stored \
                  in the clear and cannot be erased one by one",
             );
         }
-        if log.wal_is_encrypted() == Some(false) {
+        if meta.wal_is_encrypted == Some(false) {
             return refuse(
                 "found an unencrypted disk WAL on the audit log: open it with \
                  AuditWalSpool::open_encrypted (feature `encryption`) so spooled \
                  records are never written to disk in the clear",
             );
         }
-        if log.wal_fails_on_corruption() == Some(false) {
+        if meta.wal_fails_on_corruption == Some(false) {
             return refuse(
                 "found a disk WAL on the audit log with fail_on_corruption disabled: \
                  configure AuditWalConfig::with_fail_on_corruption(true) so corrupt or \

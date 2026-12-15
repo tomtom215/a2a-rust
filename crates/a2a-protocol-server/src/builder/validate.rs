@@ -168,7 +168,6 @@ impl RequestHandlerBuilder {
         // requirements.
         self.check_local_and_durable()?;
         self.check_declarations_and_regulated()?;
-        #[cfg(feature = "audit")]
         if self
             .profiles
             .contains(&crate::profile::ProfileKind::Auditable)

@@ -14,11 +14,11 @@ use a2a_protocol_sdk::client::{
 };
 use a2a_protocol_sdk::extensions::provenance::ContentSigner;
 use a2a_protocol_sdk::server::dispatch::JsonRpcDispatcher;
-use a2a_protocol_sdk::server::tool_loop::{
+use a2a_protocol_sdk::server::{Dispatcher, RequestHandler, RequestHandlerBuilder};
+use a2a_protocol_sdk::tool_loop::{
     ChatMessage, ChatRequest, ModelError, ModelTurn, TokenUsage, Tool, ToolCall, ToolError,
     ToolInvocation, ToolLoop, ToolLoopExecutor, ToolModel, ToolSet,
 };
-use a2a_protocol_sdk::server::{Dispatcher, RequestHandler, RequestHandlerBuilder};
 use a2a_protocol_sdk::types::message::Message;
 use a2a_protocol_sdk::types::params::MessageSendParams;
 use a2a_protocol_sdk::types::responses::SendMessageResponse;
@@ -220,7 +220,7 @@ pub fn trace(task: &Task) -> Vec<String> {
     task.artifacts
         .iter()
         .flatten()
-        .filter(|a| a.id.0 == a2a_protocol_sdk::server::tool_loop::TRACE_ARTIFACT_ID)
+        .filter(|a| a.id.0 == a2a_protocol_sdk::tool_loop::TRACE_ARTIFACT_ID)
         .flat_map(|a| a.parts.iter().filter_map(|p| p.text_content()))
         .flat_map(|t| t.lines().map(str::to_owned).collect::<Vec<_>>())
         .collect()

@@ -48,7 +48,6 @@ mod spec_s3_contexts;
 mod spec_s3_send_shapes;
 mod state_validation_tests;
 mod steering;
-mod steering_tool_loop;
 mod stream_closes_on_terminal;
 mod stream_hold_before_append;
 mod stream_lag_catch_up;
@@ -58,6 +57,4 @@ mod streaming_error_envelope_tests;
 mod streaming_prestream_errors;
 mod streaming_tests;
 mod subscribe_no_idle_bound;
-#[cfg(feature = "tool-loop")]
-mod tool_loop;
 mod validation_edge_tests;

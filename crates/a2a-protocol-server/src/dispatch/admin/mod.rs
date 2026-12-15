@@ -96,17 +96,10 @@ fn build_admin_chain(
     for interceptor in post_auth {
         chain.push(Arc::clone(interceptor));
     }
-    #[cfg(feature = "audit")]
-    if let Some(log) = &handler.audit {
+    if let Some(sink) = &handler.audit {
         chain.install_audit(
-            Arc::new(crate::audit::PreAuthAuditInterceptor {
-                log: Arc::clone(log),
-                metrics: Arc::clone(&handler.metrics),
-            }),
-            Arc::new(crate::audit::AuditInterceptor {
-                log: Arc::clone(log),
-                metrics: Arc::clone(&handler.metrics),
-            }),
+            Arc::clone(sink).pre_auth_interceptor(Arc::clone(&handler.metrics)),
+            Arc::clone(sink).post_auth_interceptor(Arc::clone(&handler.metrics)),
         );
     }
     chain

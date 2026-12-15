@@ -53,8 +53,8 @@ Read references/policy.md first, then look the payment up.
 ## The builder call
 
 ```rust,no_run
-use a2a_protocol_sdk::server::skills::{SkillCatalog, SkillSource, SkillsConfig};
-use a2a_protocol_sdk::server::tool_loop::{OpenAiChatModel, ToolLoop, ToolLoopExecutor, ToolSet};
+use a2a_protocol_sdk::skills::{SkillCatalog, SkillSource, SkillsConfig, ToolLoopSkillsExt as _};
+use a2a_protocol_sdk::tool_loop::{OpenAiChatModel, ToolLoop, ToolLoopExecutor, ToolSet};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let catalog = SkillCatalog::discover(
@@ -162,7 +162,7 @@ together are a way to run someone else's code. See
 `.agents/skills`, is not read at all until the operator says so:
 
 ```rust,no_run
-use a2a_protocol_sdk::server::skills::{SkillSource, SkillsConfig};
+use a2a_protocol_sdk::skills::{SkillSource, SkillsConfig};
 
 # fn main() {
 let config = SkillsConfig::new()
@@ -227,7 +227,7 @@ truncated into nonsense:
 | Files listed in each of `references/`, `assets/`, `scripts/` | 100, three directories deep | Listing stops. |
 
 ```rust,no_run
-use a2a_protocol_sdk::server::skills::SkillsConfig;
+use a2a_protocol_sdk::skills::SkillsConfig;
 
 # fn main() {
 let small_model = SkillsConfig::new()
@@ -270,7 +270,7 @@ necessarily meant to be.
 
 ```rust,no_run
 use a2a_protocol_sdk::prelude::*;
-use a2a_protocol_sdk::server::skills::SkillCatalog;
+use a2a_protocol_sdk::skills::SkillCatalog;
 
 # fn main() {
 # let catalog: SkillCatalog = unimplemented!();

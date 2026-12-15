@@ -87,10 +87,7 @@ impl RequestHandler {
             TASK_HISTORY_LIMIT,
         );
         crate::store::applied::scope_if(read_at, save).await?;
-        #[cfg(feature = "audit")]
         Box::pin(self.audit_approval(call_ctx, &task.id, Some(&approval))).await;
-        #[cfg(not(feature = "audit"))]
-        let _ = approval;
         let mut history = task.history.take().unwrap_or_default();
         history.push(message.clone());
         TASK_HISTORY_LIMIT.trim(&mut history);

@@ -13,12 +13,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+#[cfg(feature = "sqlite")]
+use a2a_protocol_server::store::TaskStore;
 use a2a_protocol_server::store::encrypted::{
     AES_256_KEY_LEN, AeadCipher, Aes256GcmCipher, EncryptedTaskStore,
 };
-use a2a_protocol_server::store::{
-    ArtifactDelta, InMemoryTaskStore, TaskRepository as _, TaskStore,
-};
+use a2a_protocol_server::store::{ArtifactDelta, InMemoryTaskStore, TaskRepository as _};
 #[cfg(feature = "sqlite")]
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::A2aResult;

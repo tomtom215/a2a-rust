@@ -60,7 +60,6 @@ impl RequestHandler {
 
     /// The requester a call that has been admitted is a review of, for the
     /// audit record.
-    #[cfg(feature = "audit")]
     pub(crate) fn reviewed_requester(&self, call: &CallContext) -> Option<String> {
         self.review_scope(call).ok().flatten()
     }

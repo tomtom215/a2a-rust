@@ -70,7 +70,7 @@ impl PostgresPushConfigStore {
         let size = size.max(1);
         trace_info!(
             pool_size = size,
-            "PostgreSQL push-config store: opening its pool"
+            "PostgreSQL tenant push-config store: opening its pool"
         );
         let pool =
             crate::store::pg_retry::recycling_after_failover(sqlx::postgres::PgPoolOptions::new())

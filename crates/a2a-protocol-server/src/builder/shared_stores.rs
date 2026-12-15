@@ -268,7 +268,6 @@ impl RequestHandlerBuilder {
         }
         self.check_halt_and_lease()?;
         self.check_push_config()?;
-        #[cfg(feature = "audit")]
         self.check_audit()?;
         Ok(())
     }
@@ -329,12 +328,11 @@ impl RequestHandlerBuilder {
         Ok(())
     }
 
-    #[cfg(feature = "audit")]
     fn check_audit(&self) -> ServerResult<()> {
         if let Some(d) = self
             .audit
             .as_ref()
-            .and_then(|log| unless_persistent(log.store().durability()))
+            .and_then(|log| unless_persistent(log.profile_meta().durability))
         {
             return Err(refusal(
                 "the audit store",

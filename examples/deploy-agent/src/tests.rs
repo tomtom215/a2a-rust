@@ -504,7 +504,7 @@ fn task_retention_is_read_and_refused_like_the_other_configuration() {
 #[ignore = "needs a live PostgreSQL (A2A_TEST_POSTGRES_URL)"]
 async fn the_sweep_deletes_finished_tasks_and_keeps_running_ones() {
     use a2a_protocol_sdk::prelude::{Task, TaskState, TaskStatus};
-    use a2a_protocol_sdk::server::store::{TaskStore, PostgresTaskStore, TaskRepository};
+    use a2a_protocol_sdk::server::store::{PostgresTaskStore, TaskRepository};
 
     let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
     let store = PostgresTaskStore::new_with_pool_size(&url, 2)

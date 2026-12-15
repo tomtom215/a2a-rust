@@ -7,6 +7,7 @@
 //! ([`CombinedDispatcher`]).
 
 pub mod admin;
+pub mod agent_router;
 #[cfg(feature = "axum")]
 pub mod axum_adapter;
 pub mod combined;
@@ -28,6 +29,10 @@ pub mod websocket;
 mod well_known;
 
 pub use admin::{AdminControlPlane, AdminDispatcher};
+pub use agent_router::{
+    AgentRouter, DEFAULT_AGENTS_PREFIX, MAX_AGENT_ID_LEN, MultiAgentDispatcher, RouterFuture,
+    StaticAgentRouter, is_valid_agent_id,
+};
 pub use combined::CombinedDispatcher;
 #[cfg(feature = "compression")]
 pub use compression::{ContentEncoding, HttpCompressionConfig};

@@ -59,7 +59,6 @@ use a2a_protocol_types::message::Message;
 use crate::call_context::CallContext;
 use crate::executor::AgentExecutor;
 
-pub mod halt;
 mod loopback;
 mod report;
 mod run;

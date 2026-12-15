@@ -26,14 +26,12 @@ const HATCHES: [(&str, Option<&str>); 4] = [
     ("share_tasks_across_callers()", None),
 ];
 
-#[cfg(feature = "audit")]
 const AUDITABLE: &[&str] = &[
     AUTHENTICATED,
     "the audit log is required: a call it cannot record is refused",
     "the audit log signs checkpoints",
     "an approval gate checks every approval",
 ];
-#[cfg(feature = "audit")]
 const AUDITABLE_UNSEEN: &[&str] = &[
     "the audit store is backed up and a copy is kept elsewhere",
     "two approvers are two people: the gate tells identities apart, not persons",
@@ -125,7 +123,6 @@ const fn guarantees(
     &'static [&'static str],
 ) {
     match kind {
-        #[cfg(feature = "audit")]
         ProfileKind::Auditable => ("Auditable", AUDITABLE, AUDITABLE_UNSEEN),
         ProfileKind::Production => ("Production", PRODUCTION, PRODUCTION_UNSEEN),
         ProfileKind::DelegatedFleet => ("DelegatedFleet", DELEGATED_FLEET, DELEGATED_FLEET_UNSEEN),
@@ -339,11 +336,10 @@ impl RequestHandlerBuilder {
                 "Use SqliteLeaseStore over a file or PostgresLeaseStore",
             ));
         }
-        #[cfg(feature = "audit")]
         if let Some(d) = self
             .audit
             .as_ref()
-            .and_then(|log| unless_persistent(log.store().durability()))
+            .and_then(|log| unless_persistent(log.profile_meta().durability))
         {
             return Err(not_durable(
                 "the audit store",
@@ -375,7 +371,6 @@ impl RequestHandlerBuilder {
             "the task and push-config stores need not partition by tenant",
             "callers in one tenant reach each other's tasks",
         ];
-        #[cfg_attr(not(feature = "audit"), allow(unused_mut))]
         let mut out: Vec<(&'static str, &'static str)> = HATCHES
             .iter()
             .zip(given)
@@ -383,7 +378,6 @@ impl RequestHandlerBuilder {
             .filter(|((_, given), _)| *given)
             .map(|(((call, _), _), lost)| (*call, lost))
             .collect();
-        #[cfg(feature = "audit")]
         if self.has_profile(ProfileKind::Auditable) {
             if self.allow_ephemeral_audit_store {
                 out.push((

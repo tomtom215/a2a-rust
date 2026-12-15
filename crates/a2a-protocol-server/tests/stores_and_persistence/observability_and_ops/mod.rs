@@ -17,5 +17,4 @@ mod protocol_version_plumbing;
 mod send_sync_tests;
 mod stress_tests;
 mod supplied_store_metrics;
-mod tool_loop_approval_journal;
 mod trace_ws_batch_propagation;

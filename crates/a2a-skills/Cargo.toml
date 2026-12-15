@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+[package]
+name        = "a2a-skills"
+version     = "0.17.0"
+description = "Agent Skills discovery, lenient frontmatter parsing, confined resource reading, and tool-loop adapters for A2A agents"
+readme      = "README.md"
+
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+documentation          = "https://docs.rs/a2a-skills"
+keywords               = ["a2a", "agent2agent", "agent", "skills", "ai"]
+categories             = ["development-tools", "text-processing"]
+
+[features]
+default   = ["tool-loop", "tracing"]
+## Structured logging via `tracing`.
+tracing   = ["dep:tracing"]
+## Expose `ActivateSkillTool`, `ReadSkillFileTool`, and `ToolLoopSkillsExt::with_skills`
+## for integrating discovered skills into `a2a-tool-loop`.
+tool-loop = ["dep:a2a-tool-loop"]
+## Forward OpenTelemetry GenAI instrumentation on `a2a-tool-loop`.
+otel      = ["tool-loop", "a2a-tool-loop/otel"]
+
+[dependencies]
+a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-tool-loop      = { version = "0.17.0", path = "../a2a-tool-loop", default-features = false, optional = true }
+serde_json         = { workspace = true }
+tokio              = { workspace = true }
+tracing            = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+a2a-protocol-server = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
+opentelemetry       = "0.33"
+opentelemetry_sdk = { version = "0.33", features = ["metrics", "experimental_metrics_custom_reader"] }
+tokio             = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio-util        = "0.7"
+uuid              = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true
