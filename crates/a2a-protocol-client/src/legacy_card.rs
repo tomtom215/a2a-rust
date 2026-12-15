@@ -93,7 +93,7 @@ fn fold_interfaces(card: &mut Map<String, Value>) -> bool {
     let default_version = {
         #[cfg(feature = "compat-v0")]
         {
-            if card.contains_key("authentication") && !card.contains_key("preferredTransport") {
+            if is_v01_card(card) {
                 "0.1"
             } else {
                 V03_VERSION
@@ -198,13 +198,46 @@ fn fold_security_on_object(obj: &mut Map<String, Value>) -> bool {
     true
 }
 
+/// Returns `true` when `card` matches an A2A `v0.1.0` Agent Card (either via
+/// its `authentication` key — object or `null` — without v0.3 `preferredTransport`,
+/// or an unauthenticated v0.1 card declaring `url` + `version: "0.1..."` with no
+/// v0.3/v1.0 interface metadata).
+#[cfg(feature = "compat-v0")]
+fn is_v01_card(card: &Map<String, Value>) -> bool {
+    if card.contains_key("authentication") && !card.contains_key("preferredTransport") {
+        return true;
+    }
+    let has_later_markers = card.contains_key("supportedInterfaces")
+        || card.contains_key("protocolVersion")
+        || card.contains_key("preferredTransport")
+        || card.contains_key("additionalInterfaces");
+    !has_later_markers
+        && card.contains_key("url")
+        && card
+            .get("version")
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.starts_with("0.1"))
+}
+
 /// Folds A2A `v0.1.0` `authentication: { schemes: [...] }` and optional
 /// `description` / `defaultInputModes` / `defaultOutputModes` / skill fields
 /// into their v1.0 equivalents (`compat-v0` feature).
 #[cfg(feature = "compat-v0")]
 fn fold_v01_fields(card: &mut Map<String, Value>) -> bool {
-    let had_auth = card.get("authentication").is_some_and(Value::is_object);
-    if !had_auth {
+    // Note: `fold_interfaces` ran before `fold_v01_fields`, so check either the
+    // explicit `authentication` key or whether `supportedInterfaces` was tagged
+    // with `protocolVersion == "0.1"`.
+    let had_auth_key = card.contains_key("authentication");
+    let tagged_v01 = card
+        .get("supportedInterfaces")
+        .and_then(Value::as_array)
+        .is_some_and(|list| {
+            !list.is_empty()
+                && list
+                    .iter()
+                    .all(|i| i.get("protocolVersion").and_then(Value::as_str) == Some("0.1"))
+        });
+    if !had_auth_key && !tagged_v01 {
         return false;
     }
     if card
@@ -293,7 +326,7 @@ fn fold_v01_fields(card: &mut Map<String, Value>) -> bool {
             }
         }
     }
-    true
+    had_auth_key
 }
 
 #[cfg(test)]

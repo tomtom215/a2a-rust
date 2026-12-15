@@ -122,6 +122,10 @@ impl ClientBuilder {
             .preferred_binding
             .clone()
             .unwrap_or_else(|| BINDING_JSONRPC.into());
+        crate::builder::selection::validate_binding_protocol_version(
+            &binding,
+            self.config.protocol_version,
+        )?;
         let scheme = scheme_of(&self.endpoint);
         let config = self.config.clone();
         let http2_keep_alive = self.http2_keep_alive;
@@ -152,13 +156,16 @@ impl ClientBuilder {
                 })?;
             Ok((transport, origin))
         });
-        Ok(Box::new(BalancedTransport::new(
-            self.endpoint.clone(),
-            source,
-            factory,
-            policy,
-            self.peer_honours_idempotency,
-        )))
+        Ok(Box::new(
+            BalancedTransport::new(
+                self.endpoint.clone(),
+                source,
+                factory,
+                policy,
+                self.peer_honours_idempotency,
+            )
+            .with_supports_typed(!self.config.protocol_version.is_v0()),
+        ))
     }
 }
 

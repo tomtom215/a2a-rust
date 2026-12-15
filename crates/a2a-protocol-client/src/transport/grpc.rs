@@ -839,6 +839,16 @@ where
         request: &super::TypedRequest,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<super::TypedResponse> {
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_GRPC,
+            self.inner.config.protocol_version,
+        )?;
+        if self.inner.config.protocol_version.is_v0() {
+            return Err(ClientError::Config(format!(
+                "typed gRPC fast path is only supported for A2A >= 1.0 (got {})",
+                self.inner.config.protocol_version
+            )));
+        }
         let _method = request.method_name();
         trace_info!(
             method = _method,
@@ -997,6 +1007,17 @@ where
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<EventStream> {
         use super::TypedRequest;
+
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_GRPC,
+            self.inner.config.protocol_version,
+        )?;
+        if self.inner.config.protocol_version.is_v0() {
+            return Err(ClientError::Config(format!(
+                "typed gRPC fast path is only supported for A2A >= 1.0 (got {})",
+                self.inner.config.protocol_version
+            )));
+        }
 
         let method = request.method_name();
         trace_info!(
@@ -1361,14 +1382,7 @@ where
     }
 
     fn supports_typed(&self) -> bool {
-        #[cfg(feature = "compat-v0")]
-        {
-            !self.inner.config.protocol_version.is_v0()
-        }
-        #[cfg(not(feature = "compat-v0"))]
-        {
-            true
-        }
+        !self.inner.config.protocol_version.is_v0()
     }
 
     fn send_typed_request_with_query<'a>(

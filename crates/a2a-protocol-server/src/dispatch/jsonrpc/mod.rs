@@ -119,37 +119,39 @@ impl JsonRpcDispatcher {
             return resp;
         }
 
-        // Capture the raw A2A-Extensions (or legacy X-A2A-Extensions) request
-        // header before the request is consumed, so the activated set can be
-        // echoed on the response (official-SDK convention; lets clients see
-        // which requested extensions the agent honored).
-        let requested_extensions = {
-            let v1_ext =
-                super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER);
-            #[cfg(feature = "compat-v0")]
-            {
-                let v0_ext = super::field_value(
-                    req.headers(),
-                    a2a_protocol_types::A2A_LEGACY_EXTENSIONS_HEADER,
-                );
-                match (v1_ext, v0_ext) {
-                    (Some(a), Some(b)) => Some(format!("{a}, {b}")),
-                    (Some(a), None) | (None, Some(a)) => Some(a),
-                    (None, None) => None,
-                }
-            }
-            #[cfg(not(feature = "compat-v0"))]
-            {
-                v1_ext
-            }
-        };
+        // Capture the negotiated protocol version and raw `A2A-Extensions`
+        // (plus `X-A2A-Extensions` strictly when a v0.x version is negotiated)
+        // before the request is consumed, so only admitted requests echo the
+        // activated extension set that the handler actually honored.
         let negotiated_version_hint = super::requested_version(req.headers(), req.uri());
         let negotiated_version = super::negotiate_version_header(
             negotiated_version_hint.as_deref(),
             self.config.require_version_header,
             &self.config.supported_versions,
         )
-        .unwrap_or_default();
+        .ok()
+        .filter(|_| {
+            super::check_forwarded_headers(req.headers()).is_ok()
+                && super::unsupported_content_type(req.headers()).is_none()
+        });
+        let requested_extensions = negotiated_version.and_then(|ver| {
+            let v1_ext =
+                super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER);
+            #[cfg(feature = "compat-v0")]
+            if ver.is_v0() {
+                let v0_ext = super::field_value(
+                    req.headers(),
+                    a2a_protocol_types::A2A_LEGACY_EXTENSIONS_HEADER,
+                );
+                return match (v1_ext, v0_ext) {
+                    (Some(a), Some(b)) => Some(format!("{a}, {b}")),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                };
+            }
+            let _ = ver;
+            v1_ext
+        });
         let request_origin = req
             .headers()
             .get(hyper::header::ORIGIN)
@@ -163,13 +165,14 @@ impl JsonRpcDispatcher {
         // more than one allocation. It crossed the `large_futures` threshold
         // when `InMemoryQueueReader` gained its reattach hook (STREAM-SUB-002).
         let mut resp = Box::pin(self.dispatch_inner(req, std::time::Instant::now())).await;
-        if let Some(hval) = self
-            .handler
-            .activated_extensions_header_value(requested_extensions.as_deref())
+        if let Some(ver) = negotiated_version
+            && let Some(hval) = self
+                .handler
+                .activated_extensions_header_value(requested_extensions.as_deref())
             && let Ok(v) = hyper::header::HeaderValue::from_str(&hval)
         {
             resp.headers_mut()
-                .insert(super::extensions_response_header(negotiated_version), v);
+                .insert(super::extensions_response_header(ver), v);
         }
         if let Some(ref cors) = self.cors {
             cors.apply_headers_for(&mut resp, request_origin.as_deref());

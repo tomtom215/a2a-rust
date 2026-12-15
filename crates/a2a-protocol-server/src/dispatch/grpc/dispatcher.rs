@@ -548,19 +548,38 @@ impl GrpcDispatcher {
         &self,
         mut server: tonic::transport::Server,
     ) -> tonic::transport::server::Router {
+        #[cfg(feature = "compat-v0")]
+        let mut router = {
+            let serves_v1 = self.config.supported_versions.iter().any(|v| !v.is_v0());
+            let serves_v03 = self
+                .config
+                .supported_versions
+                .contains(&a2a_protocol_types::ProtocolVersion::V0_3);
+            if serves_v1 {
+                let r = if self.orca_load_reporting {
+                    server.add_service(self.into_orca_service())
+                } else {
+                    server.add_service(self.into_service())
+                };
+                if serves_v03 {
+                    r.add_service(self.into_v03_service())
+                } else {
+                    r
+                }
+            } else if serves_v03 {
+                server.add_service(self.into_v03_service())
+            } else if self.orca_load_reporting {
+                server.add_service(self.into_orca_service())
+            } else {
+                server.add_service(self.into_service())
+            }
+        };
+        #[cfg(not(feature = "compat-v0"))]
         let mut router = if self.orca_load_reporting {
             server.add_service(self.into_orca_service())
         } else {
             server.add_service(self.into_service())
         };
-        #[cfg(feature = "compat-v0")]
-        if self
-            .config
-            .supported_versions
-            .contains(&a2a_protocol_types::ProtocolVersion::V0_3)
-        {
-            router = router.add_service(self.into_v03_service());
-        }
         if let Some(card) = self.well_known_card_service() {
             router = router.add_service(card);
         }

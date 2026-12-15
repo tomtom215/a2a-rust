@@ -32,6 +32,7 @@ pub struct BalancedTransport {
     max_ejected_percent: u8,
     hedge: Option<(Duration, Ledger)>,
     peer_honours_idempotency: bool,
+    supports_typed: bool,
     picks: AtomicU64,
     p2c_seed: AtomicU64,
     warned_unhonoured_key: AtomicBool,
@@ -51,10 +52,19 @@ impl BalancedTransport {
             max_ejected_percent: policy.max_ejected_percent,
             hedge: policy.hedge.map(|h| (h.delay, Ledger::new(h.budget))),
             peer_honours_idempotency,
+            supports_typed: true,
             picks: AtomicU64::new(0),
             p2c_seed: AtomicU64::new(0),
             warned_unhonoured_key: AtomicBool::new(false),
         }
+    }
+
+    /// Configures whether member transports accept the v1.0 typed fast path
+    /// (`false` for A2A `0.x` wire translators).
+    #[must_use]
+    pub const fn with_supports_typed(mut self, supports_typed: bool) -> Self {
+        self.supports_typed = supports_typed;
+        self
     }
 
     /// Chooses an endpoint other than `exclude` and starts a call to it.
@@ -144,7 +154,7 @@ impl Transport for BalancedTransport {
     }
 
     fn supports_typed(&self) -> bool {
-        true
+        self.supports_typed
     }
 
     fn send_typed_request_with_query<'a>(

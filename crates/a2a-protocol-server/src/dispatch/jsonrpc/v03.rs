@@ -336,7 +336,7 @@ fn v03_streaming_error_response(
         .is_some_and(|v| v.to_ascii_lowercase().contains("text/event-stream"));
     if !wants_sse
         || err.auth_rejection().is_some()
-        || matches!(err, ServerError::UnsupportedOperation(_))
+        || err.to_a2a_error().code == a2a_protocol_types::error::ErrorCode::UnsupportedOperation
     {
         return error_response(id, err);
     }
@@ -347,7 +347,7 @@ fn v03_streaming_error_response(
     sse_body.extend_from_slice(&json_bytes);
     sse_body.extend_from_slice(b"\n\n");
     let len = sse_body.len();
-    hyper::Response::builder()
+    let mut resp = hyper::Response::builder()
         .status(200)
         .header("content-type", "text/event-stream")
         .header("cache-control", "no-cache")
@@ -357,5 +357,56 @@ fn v03_streaming_error_response(
             a2a_protocol_types::ProtocolVersion::V0_3.as_str(),
         )
         .body(Full::new(Bytes::from(sse_body)).boxed())
-        .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new()).boxed()))
+        .unwrap_or_else(|_| hyper::Response::new(Full::new(Bytes::new()).boxed()));
+    if let Some(delay) = err.retry_after() {
+        resp.headers_mut().insert(
+            hyper::header::RETRY_AFTER,
+            hyper::header::HeaderValue::from(delay.as_secs()),
+        );
+    }
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::time::Duration;
+
+    use a2a_protocol_types::error::A2aError;
+
+    use super::*;
+
+    #[test]
+    fn streaming_error_handles_protocol_unsupported_operation_and_retry_after() {
+        let mut headers = HashMap::new();
+        headers.insert("accept".to_owned(), "text/event-stream".to_owned());
+
+        let proto_unsup = ServerError::Protocol(A2aError::unsupported_operation("no stream"));
+        let resp = v03_streaming_error_response(Some(serde_json::json!(1)), &proto_unsup, &headers);
+        assert_eq!(
+            resp.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("application/json"),
+            "Protocol(UnsupportedOperation) must stay plain JSON, not text/event-stream"
+        );
+
+        let rate_limited =
+            ServerError::Protocol(A2aError::rate_limited("slow down", Duration::from_secs(7)));
+        let resp =
+            v03_streaming_error_response(Some(serde_json::json!(2)), &rate_limited, &headers);
+        assert_eq!(
+            resp.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("text/event-stream")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(hyper::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
+            Some("7"),
+            "Retry-After must be preserved on v0.3 SSE pre-stream error responses"
+        );
+    }
 }

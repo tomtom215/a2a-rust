@@ -1816,3 +1816,492 @@ async fn v03_protocol_edge_cases_and_axum_router() {
 
     server_handle.abort();
 }
+
+// ── 8. Review Hardening Regressions ─────────────────────────────────────────
+
+#[tokio::test]
+async fn v03_review_hardening_regressions() {
+    use a2a_protocol_sdk::types::security::{
+        HttpAuthSecurityScheme, SecurityRequirement, SecurityScheme, StringList,
+    };
+    use std::collections::HashMap;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+
+    let mut card = build_card(&base_url, None);
+    let mut schemes = HashMap::new();
+    schemes.insert(
+        "bearer".to_owned(),
+        SecurityScheme::Http(HttpAuthSecurityScheme::new("bearer")),
+    );
+    card.security_schemes = Some(schemes);
+    let mut req_map = HashMap::new();
+    req_map.insert("bearer".to_owned(), StringList::new(Vec::<String>::new()));
+    card.security_requirements = Some(vec![SecurityRequirement::new(req_map)]);
+
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(CompatExecutor)
+            .with_agent_card(card.clone())
+            .with_extended_agent_card(card)
+            .with_push_config_store(InMemoryPushConfigStore::new())
+            .with_push_sender(HttpPushSender::new().allow_private_urls().allow_http())
+            .authenticated_upstream()
+            .allow_unauthenticated_extended_card()
+            .build()
+            .unwrap(),
+    );
+
+    let dispatcher = CombinedDispatcher::with_config(
+        Arc::clone(&handler),
+        DispatchConfig::default().with_v0_compat(),
+    );
+    let server_handle = tokio::spawn(async move {
+        let _ = Server::from_listener(listener)
+            .serve_with_shutdown(dispatcher, std::future::pending())
+            .await;
+    });
+
+    // 8a. Dual-version /.well-known/agent-card.json MUST emit v0.3-compatible
+    // securitySchemes on headerless requests (v0.3 clients never send
+    // A2A-Version), while A2A-Version: 1.0 returns v1.0 securitySchemes, and
+    // BOTH deserialize into canonical v1.0 AgentCard.
+    let (st, _, dual_bytes) = raw_http(
+        Method::GET,
+        &format!("{base_url}/.well-known/agent-card.json"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let dual_val: Value = serde_json::from_slice(&dual_bytes).unwrap();
+    assert_eq!(
+        dual_val["securitySchemes"]["bearer"]["type"], "http",
+        "headerless dual card must emit v0.3-valid securitySchemes: {dual_val}"
+    );
+    let dual_parsed: AgentCard = serde_json::from_slice(&dual_bytes)
+        .expect("v1.0 AgentCard must also deserialize dual card with v0.3 securitySchemes");
+    assert!(dual_parsed.security_schemes.is_some());
+
+    let (st, _, v1_bytes) = raw_http(
+        Method::GET,
+        &format!("{base_url}/.well-known/agent-card.json"),
+        &[(A2A_VERSION_HEADER, "1.0")],
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let v1_val: Value = serde_json::from_slice(&v1_bytes).unwrap();
+    assert!(v1_val["securitySchemes"]["bearer"]["httpAuthSecurityScheme"].is_object());
+
+    // 8b. v0.3 REST client configured with a tenant MUST NOT prepend
+    // `/{tenant}/v1/...` or fail with 404.
+    let v03_rest_with_tenant = ClientBuilder::new(&base_url)
+        .with_protocol_binding("HTTP+JSON")
+        .with_protocol_version(ProtocolVersion::V0_3)
+        .with_tenant("acme-corp")
+        .build()
+        .unwrap();
+    let SendMessageResponse::Task(task_a) = v03_rest_with_tenant
+        .send_message(MessageSendParams::new(Message::new(
+            MessageId::new("m-tenant-a"),
+            MessageRole::User,
+            vec![Part::text("task-a")],
+        )))
+        .await
+        .expect("v0.3 REST send with tenant configured must hit /v1/message:send")
+    else {
+        panic!("expected Task A");
+    };
+    let SendMessageResponse::Task(task_b) = v03_rest_with_tenant
+        .send_message(MessageSendParams::new(Message::new(
+            MessageId::new("m-tenant-b"),
+            MessageRole::User,
+            vec![Part::text("task-b")],
+        )))
+        .await
+        .unwrap()
+    else {
+        panic!("expected Task B");
+    };
+
+    // 8c. Security: POST /v1/tasks/{task_a}/pushNotificationConfigs MUST bind
+    // to URL path `task_a` even if JSON body names `task_b`, and MUST honor
+    // `?config_id=` query parameter; list MUST honor snake_case `?page_size=1`.
+    let (st, _, body) = raw_http(
+        Method::POST,
+        &format!(
+            "{base_url}/v1/tasks/{}/pushNotificationConfigs?config_id=from-query",
+            task_a.id.0
+        ),
+        &[("content-type", "application/json")],
+        Some(
+            serde_json::to_vec(&json!({
+                "name": format!("tasks/{}/pushNotificationConfigs/smuggled", task_b.id.0),
+                "pushNotificationConfig": {
+                    "url": "https://hook.example/bound-to-a"
+                }
+            }))
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let created: Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        created["name"]
+            .as_str()
+            .is_some_and(|n| n.starts_with(&format!("tasks/{}/", task_a.id.0))),
+        "webhook must attach to path task_a, NOT body task_b: {created}"
+    );
+    let task_b_configs = v03_rest_with_tenant
+        .list_push_configs(ListPushConfigsParams::new(task_b.id.0.clone()))
+        .await
+        .unwrap();
+    assert!(
+        task_b_configs.configs.is_empty(),
+        "body task_id smuggling must not attach webhook to task_b"
+    );
+
+    // Create a second push config on task_a with query config_id when body omits id/name.
+    let (st, _, q_body) = raw_http(
+        Method::POST,
+        &format!(
+            "{base_url}/v1/tasks/{}/pushNotificationConfigs?config_id=query-only-id",
+            task_a.id.0
+        ),
+        &[("content-type", "application/json")],
+        Some(
+            serde_json::to_vec(&json!({
+                "pushNotificationConfig": {
+                    "url": "https://hook.example/from-query"
+                }
+            }))
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let q_json: Value = serde_json::from_slice(&q_body).unwrap();
+    assert_eq!(q_json["pushNotificationConfig"]["id"], "query-only-id");
+
+    // Verify snake_case `?page_size=1` on GET /v1/tasks/{id}/pushNotificationConfigs.
+    let (st, _, page_body) = raw_http(
+        Method::GET,
+        &format!(
+            "{base_url}/v1/tasks/{}/pushNotificationConfigs?page_size=1",
+            task_a.id.0
+        ),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let page_json: Value = serde_json::from_slice(&page_body).unwrap();
+    assert_eq!(
+        page_json["configs"].as_array().map(Vec::len),
+        Some(1),
+        "snake_case page_size=1 must be honored: {page_json}"
+    );
+
+    // 8d. JsonRpcDispatcher MUST NOT echo X-A2A-Extensions on v1.0 requests or
+    // rejected version requests.
+    let (st, hdrs, _) = raw_http(
+        Method::POST,
+        &format!("{base_url}/"),
+        &[
+            ("content-type", "application/json"),
+            (A2A_VERSION_HEADER, "1.0"),
+            (A2A_LEGACY_EXTENSIONS_HEADER, TEST_EXTENSION_URI),
+        ],
+        Some(
+            serde_json::to_vec(&json!({
+                "jsonrpc": "2.0",
+                "id": "v1-legacy-ext",
+                "method": "GetTask",
+                "params": { "id": task_a.id.0 }
+            }))
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        hdrs.get(A2A_EXTENSIONS_HEADER).is_none()
+            && hdrs.get(A2A_LEGACY_EXTENSIONS_HEADER).is_none(),
+        "v1.0 request sending only legacy X-A2A-Extensions must not echo extensions: {hdrs:?}"
+    );
+
+    let (_, hdrs_bad_ver, _) = raw_http(
+        Method::POST,
+        &format!("{base_url}/"),
+        &[
+            ("content-type", "application/json"),
+            (A2A_VERSION_HEADER, "2.0"),
+            (A2A_EXTENSIONS_HEADER, TEST_EXTENSION_URI),
+        ],
+        Some(
+            serde_json::to_vec(&json!({
+                "jsonrpc": "2.0",
+                "id": "bad-ver-ext",
+                "method": "GetTask",
+                "params": { "id": task_a.id.0 }
+            }))
+            .unwrap(),
+        ),
+    )
+    .await;
+    assert!(
+        hdrs_bad_ver.get(A2A_EXTENSIONS_HEADER).is_none()
+            && hdrs_bad_ver.get(A2A_LEGACY_EXTENSIONS_HEADER).is_none(),
+        "version-rejected JSON-RPC response must not echo extensions: {hdrs_bad_ver:?}"
+    );
+
+    // 8e. Balanced v0.3 client works end-to-end (must not hit v1.0 typed fast path).
+    let endpoints = a2a_protocol_sdk::client::balance::StaticEndpoints::new([&base_url]);
+    let balanced_v03 = ClientBuilder::new(&base_url)
+        .with_protocol_version(ProtocolVersion::V0_3)
+        .with_balancing(
+            endpoints,
+            a2a_protocol_sdk::client::balance::BalancePolicy::default(),
+        )
+        .build()
+        .unwrap();
+    let SendMessageResponse::Task(bal_task) = balanced_v03
+        .send_message(MessageSendParams::new(Message::new(
+            MessageId::new("m-bal-v03"),
+            MessageRole::User,
+            vec![Part::text("balanced-v03")],
+        )))
+        .await
+        .expect("balanced v0.3 client must succeed")
+    else {
+        panic!("expected Task from balanced v0.3 client");
+    };
+    assert_eq!(bal_task.status.state, TaskState::Completed);
+
+    // 8f. Dual-version gRPC server: lf.a2a.v1.A2AService MUST reject 0.3 and
+    // missing a2a-version metadata; strict v0.3 gRPC server MUST NOT mount
+    // lf.a2a.v1.A2AService at all.
+    #[cfg(feature = "grpc")]
+    {
+        use a2a_protocol_sdk::server::dispatch::{GrpcConfig, GrpcDispatcher};
+        use a2a_protocol_sdk::types::proto as apb;
+
+        let get_task_path =
+            hyper::http::uri::PathAndQuery::from_static("/lf.a2a.v1.A2AService/GetTask");
+
+        // Dual gRPC server
+        let dl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let daddr = dl.local_addr().unwrap();
+        let durl = format!("http://{daddr}");
+        let dual_grpc =
+            GrpcDispatcher::new(Arc::clone(&handler), GrpcConfig::default().with_v0_compat());
+        let dh = tokio::spawn(async move {
+            let _ = dual_grpc
+                .serve_with_shutdown(dl, std::future::pending())
+                .await;
+        });
+
+        let channel = tonic::transport::Endpoint::from_shared(durl.clone())
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut grpc = tonic::client::Grpc::new(channel);
+        grpc.ready().await.unwrap();
+        let codec = tonic_prost::ProstCodec::<apb::GetTaskRequest, apb::Task>::default();
+
+        // Missing a2a-version on lf.a2a.v1 MUST fail with FailedPrecondition (VersionNotSupported).
+        let err_missing = grpc
+            .unary(
+                tonic::Request::new(apb::GetTaskRequest {
+                    id: task_a.id.0.clone(),
+                    history_length: None,
+                    tenant: String::new(),
+                }),
+                get_task_path.clone(),
+                codec.clone(),
+            )
+            .await
+            .expect_err("lf.a2a.v1 must reject missing a2a-version even on dual server");
+        assert_eq!(err_missing.code(), tonic::Code::FailedPrecondition);
+
+        // Explicit a2a-version: 0.3 on lf.a2a.v1 MUST also fail with FailedPrecondition.
+        grpc.ready().await.unwrap();
+        let mut req03 = tonic::Request::new(apb::GetTaskRequest {
+            id: task_a.id.0.clone(),
+            history_length: None,
+            tenant: String::new(),
+        });
+        req03
+            .metadata_mut()
+            .insert("a2a-version", "0.3".parse().unwrap());
+        let err_03 = grpc
+            .unary(req03, get_task_path.clone(), codec.clone())
+            .await
+            .expect_err("lf.a2a.v1 must reject a2a-version: 0.3 on dual server");
+        assert_eq!(err_03.code(), tonic::Code::FailedPrecondition);
+
+        dh.abort();
+
+        // Strict v0.3-only gRPC server: lf.a2a.v1 MUST be Unimplemented while a2a.v1 succeeds!
+        let sl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let saddr = sl.local_addr().unwrap();
+        let surl = format!("http://{saddr}");
+        let strict_v03_grpc = GrpcDispatcher::new(
+            Arc::clone(&handler),
+            GrpcConfig::default().with_supported_versions([ProtocolVersion::V0_3]),
+        );
+        let sh = tokio::spawn(async move {
+            let _ = strict_v03_grpc
+                .serve_with_shutdown(sl, std::future::pending())
+                .await;
+        });
+
+        let schannel = tonic::transport::Endpoint::from_shared(surl.clone())
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut sgrpc = tonic::client::Grpc::new(schannel);
+        sgrpc.ready().await.unwrap();
+        let mut req10 = tonic::Request::new(apb::GetTaskRequest {
+            id: task_a.id.0.clone(),
+            history_length: None,
+            tenant: String::new(),
+        });
+        req10
+            .metadata_mut()
+            .insert("a2a-version", "1.0".parse().unwrap());
+        let err_unimpl = sgrpc
+            .unary(req10, get_task_path, codec)
+            .await
+            .expect_err("strict v0.3 gRPC server must not mount lf.a2a.v1.A2AService");
+        assert_eq!(err_unimpl.code(), tonic::Code::Unimplemented);
+
+        let v03_client = ClientBuilder::new(&surl)
+            .with_protocol_binding("GRPC")
+            .with_protocol_version(ProtocolVersion::V0_3)
+            .build_async()
+            .await
+            .unwrap();
+        let got = v03_client
+            .get_task(TaskQueryParams::new(task_a.id.0.clone()))
+            .await
+            .expect("strict v0.3 gRPC server must still serve a2a.v1.A2AService");
+        assert_eq!(got.id, task_a.id);
+
+        sh.abort();
+    }
+
+    // 8g. WebSocketDispatcher must never accept 0.x even if passed to with_supported_versions.
+    #[cfg(feature = "websocket")]
+    {
+        use a2a_protocol_sdk::server::dispatch::websocket::WebSocketDispatcher;
+
+        let wl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let waddr = wl.local_addr().unwrap();
+        let ws = Arc::new(
+            WebSocketDispatcher::new(Arc::clone(&handler))
+                .with_supported_versions([ProtocolVersion::V0_3]),
+        );
+        let wh = tokio::spawn(async move {
+            let _ = ws.serve_with_shutdown(wl, std::future::pending()).await;
+        });
+
+        let (st, _, _) = raw_http(
+            Method::GET,
+            &format!("http://{waddr}/"),
+            &[
+                ("upgrade", "websocket"),
+                ("connection", "Upgrade"),
+                ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
+                ("sec-websocket-version", "13"),
+                (A2A_VERSION_HEADER, "0.3"),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::BAD_REQUEST,
+            "WebSocketDispatcher must reject A2A-Version: 0.3"
+        );
+        wh.abort();
+    }
+
+    // 8h. Dual-version A2aRouter: v1.0 tenant literally named "v1" + CORS preflight on /v1/*.
+    #[cfg(feature = "axum")]
+    {
+        use a2a_protocol_sdk::server::A2aRouter;
+        use a2a_protocol_sdk::server::dispatch::CorsConfig;
+
+        let ax_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ax_addr = ax_listener.local_addr().unwrap();
+        let ax_base = format!("http://{ax_addr}");
+        let ax_router = A2aRouter::combined_with_config(
+            Arc::clone(&handler),
+            DispatchConfig::default().with_v0_compat(),
+        )
+        .with_cors(CorsConfig::permissive());
+        let ax_handle = tokio::spawn(async move {
+            let _ = Server::from_listener(ax_listener)
+                .serve_with_shutdown(ax_router, std::future::pending())
+                .await;
+        });
+
+        let (st, hdrs, _) = raw_http(
+            Method::OPTIONS,
+            &format!("{ax_base}/v1/message:send"),
+            &[
+                ("origin", "https://app.example"),
+                ("access-control-request-method", "POST"),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NO_CONTENT);
+        assert!(hdrs.get("access-control-allow-origin").is_some());
+
+        let (st, hdrs, body) = raw_http(
+            Method::POST,
+            &format!("{ax_base}/v1/message:send"),
+            &[
+                ("content-type", "application/json"),
+                (A2A_VERSION_HEADER, "1.0"),
+            ],
+            Some(
+                serde_json::to_vec(&json!({
+                    "message": {
+                        "messageId": "m-tenant-v1",
+                        "role": "ROLE_USER",
+                        "parts": [{"text": "hello tenant v1"}]
+                    }
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(
+            st,
+            StatusCode::OK,
+            "v1.0 tenant literally named 'v1' must succeed: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(
+            hdrs.get(A2A_VERSION_HEADER).and_then(|v| v.to_str().ok()),
+            Some("1.0")
+        );
+
+        ax_handle.abort();
+    }
+
+    // 8i. DispatchConfig::with_supported_versions must filter out unservable v0.1/v0.2.
+    let cfg_v01 = DispatchConfig::default()
+        .with_supported_versions([ProtocolVersion::V0_1, ProtocolVersion::V0_2]);
+    assert_eq!(cfg_v01.supported_versions, vec![ProtocolVersion::V1_0]);
+
+    server_handle.abort();
+}

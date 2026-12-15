@@ -450,7 +450,30 @@ mod conv {
             cfg.task_id = None;
             cfg.id = none_if_empty(p.id);
             cfg.token = none_if_empty(p.token);
-            cfg.authentication = p.authentication.map(AuthenticationInfo::from);
+            cfg.authentication = match p.authentication {
+                None => None,
+                Some(auth) => {
+                    let scheme = auth
+                        .schemes
+                        .into_iter()
+                        .find(|s| !s.trim().is_empty())
+                        .unwrap_or_default();
+                    let creds = none_if_empty(auth.credentials);
+                    if scheme.is_empty() {
+                        if creds.is_some() {
+                            return Err(ConvertError::new(
+                                "pushNotificationConfig.authentication.schemes",
+                                "credentials provided without an authentication scheme",
+                            ));
+                        }
+                        None
+                    } else {
+                        let mut info = AuthenticationInfo::new(scheme);
+                        info.credentials = creds;
+                        Some(info)
+                    }
+                }
+            };
             Ok(cfg)
         }
     }
@@ -486,7 +509,11 @@ mod conv {
     impl From<TaskPushNotificationConfig> for a2a_v1::TaskPushNotificationConfig {
         fn from(cfg: TaskPushNotificationConfig) -> Self {
             let task_id = cfg.task_id.as_deref().unwrap_or("");
-            let config_id = cfg.id.as_deref().unwrap_or("default");
+            let config_id = cfg
+                .id
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("default");
             let name = if task_id.is_empty() {
                 String::new()
             } else {
@@ -658,7 +685,12 @@ mod conv {
     impl From<TaskPushNotificationConfig> for a2a_v1::CreateTaskPushNotificationConfigRequest {
         fn from(cfg: TaskPushNotificationConfig) -> Self {
             let parent = format_task_resource_name(cfg.task_id.as_deref().unwrap_or(""));
-            let config_id = cfg.id.clone().unwrap_or_else(|| "default".to_owned());
+            let config_id = cfg
+                .id
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("default")
+                .to_owned();
             Self {
                 parent,
                 config_id,
@@ -1180,25 +1212,11 @@ mod conv {
         type Error = ConvertError;
 
         fn try_from(card: AgentCard) -> Result<Self, Self::Error> {
-            let primary = card
-                .supported_interfaces
-                .iter()
-                .find(|i| {
-                    crate::ProtocolVersion::parse(&i.protocol_version)
-                        == Some(crate::ProtocolVersion::V0_3)
-                })
-                .or_else(|| card.supported_interfaces.first());
-            let (url, preferred_transport) = match primary {
-                Some(i) => (i.url.clone(), i.protocol_binding.clone()),
-                None => (card.url.clone().unwrap_or_default(), "JSONRPC".to_owned()),
-            };
-            let additional_interfaces = card
-                .supported_interfaces
-                .iter()
-                .map(|i| a2a_v1::AgentInterface {
-                    url: i.url.clone(),
-                    transport: i.protocol_binding.clone(),
-                })
+            let (url, preferred_transport, additional) =
+                crate::compat::v03::card::v03_interface_tuples(&card);
+            let additional_interfaces = additional
+                .into_iter()
+                .map(|(u, transport)| a2a_v1::AgentInterface { url: u, transport })
                 .collect();
 
             let extensions = card

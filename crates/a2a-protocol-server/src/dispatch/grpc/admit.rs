@@ -41,11 +41,26 @@ impl A2aServiceImpl {
         decode: impl FnOnce(T) -> Result<P, ConvertError>,
     ) -> Result<(HashMap<String, String>, P), Status> {
         let started = Instant::now();
-        let admitted = match request_headers(
-            &request,
-            self.config.require_version_header,
-            &self.config.supported_versions,
-        ) {
+        // `lf.a2a.v1.A2AService` exclusively speaks A2A >= 1.0 (`a2a.v1.A2AService`
+        // handles v0.3). Never admit `0.x` or headerless v0.3 calls on the v1.0
+        // gRPC service even when `GrpcConfig::with_v0_compat()` is enabled.
+        let v1_supported: Vec<a2a_protocol_types::ProtocolVersion> = self
+            .config
+            .supported_versions
+            .iter()
+            .copied()
+            .filter(|v| !v.is_v0())
+            .collect();
+        let headers_result = if v1_supported.is_empty() {
+            Err(server_error_to_status(&ServerError::Protocol(
+                a2a_protocol_types::error::A2aError::version_not_supported(
+                    "lf.a2a.v1.A2AService is disabled; this server only accepts A2A 0.3 on a2a.v1.A2AService",
+                ),
+            )))
+        } else {
+            request_headers(&request, self.config.require_version_header, &v1_supported)
+        };
+        let admitted = match headers_result {
             Err(status) => Err(self.stamp_load_status(status)),
             Ok(headers) => match decode(request.into_inner()) {
                 Ok(params) => Ok((headers, params)),

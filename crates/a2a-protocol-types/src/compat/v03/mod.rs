@@ -279,11 +279,11 @@ pub(crate) fn part_from_v0_json(value: &Value, version: ProtocolVersion) -> Comp
                 let mut part = Part::text(text);
                 part.metadata = metadata;
                 Ok(part)
-            } else if obj.get("file").is_some() {
+            } else if obj.get("file").is_some_and(|v| !v.is_null()) {
                 let mut patched = obj.clone();
                 patched.insert("kind".into(), Value::String("file".into()));
                 part_from_v0_json(&Value::Object(patched), version)
-            } else if let Some(data) = obj.get("data") {
+            } else if let Some(data) = obj.get("data").filter(|v| !v.is_null()) {
                 let inner = data
                     .as_object()
                     .and_then(|m| {
@@ -629,9 +629,9 @@ pub fn send_response_from_v03_json(value: &Value) -> CompatResult<SendMessageRes
             format!("expected \"task\" or \"message\", got {other:?}"),
         )),
         None => {
-            if let Some(t) = obj.get("task") {
+            if let Some(t) = obj.get("task").filter(|v| !v.is_null()) {
                 Ok(SendMessageResponse::Task(task_from_v03_json(t)?))
-            } else if let Some(m) = obj.get("message") {
+            } else if let Some(m) = obj.get("message").filter(|v| !v.is_null()) {
                 Ok(SendMessageResponse::Message(message_from_v03_json(m)?))
             } else if obj.contains_key("status") && obj.contains_key("id") {
                 Ok(SendMessageResponse::Task(task_from_v03_json(value)?))
@@ -765,17 +765,22 @@ pub fn stream_response_from_v03_json(value: &Value) -> CompatResult<StreamRespon
         )),
         None => {
             // Fall back to ProtoJSON wrapped union if peer omitted `kind`.
-            if let Some(t) = obj.get("task") {
+            if let Some(t) = obj.get("task").filter(|v| !v.is_null()) {
                 Ok(StreamResponse::Task(task_from_v03_json(t)?))
-            } else if let Some(m) = obj.get("message") {
+            } else if let Some(m) = obj.get("message").filter(|v| !v.is_null()) {
                 Ok(StreamResponse::Message(message_from_v03_json(m)?))
-            } else if let Some(su) = obj.get("statusUpdate").or_else(|| obj.get("status_update")) {
+            } else if let Some(su) = obj
+                .get("statusUpdate")
+                .filter(|v| !v.is_null())
+                .or_else(|| obj.get("status_update").filter(|v| !v.is_null()))
+            {
                 let mut patched = su.as_object().cloned().unwrap_or_default();
                 patched.insert("kind".into(), Value::String("status-update".into()));
                 stream_response_from_v03_json(&Value::Object(patched))
             } else if let Some(au) = obj
                 .get("artifactUpdate")
-                .or_else(|| obj.get("artifact_update"))
+                .filter(|v| !v.is_null())
+                .or_else(|| obj.get("artifact_update").filter(|v| !v.is_null()))
             {
                 let mut patched = au.as_object().cloned().unwrap_or_default();
                 patched.insert("kind".into(), Value::String("artifact-update".into()));
@@ -1246,10 +1251,12 @@ pub fn encode_jsonrpc_request(method: &str, params: &Value) -> CompatResult<(&'s
         "GetTaskPushNotificationConfig" => {
             let parsed: GetPushConfigParams = serde_json::from_value(params.clone())
                 .map_err(|e| CompatError::new(V03, "params", e.to_string()))?;
-            json!({
-                "id": parsed.task_id,
-                "pushNotificationConfigId": parsed.id,
-            })
+            let mut m = Map::new();
+            m.insert("id".into(), Value::String(parsed.task_id));
+            if !parsed.id.is_empty() {
+                m.insert("pushNotificationConfigId".into(), Value::String(parsed.id));
+            }
+            Value::Object(m)
         }
         "ListTaskPushNotificationConfigs" => {
             let parsed: ListPushConfigsParams = serde_json::from_value(params.clone())

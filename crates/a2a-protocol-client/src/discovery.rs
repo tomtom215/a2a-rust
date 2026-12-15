@@ -577,6 +577,10 @@ struct CachedCard {
 #[derive(Debug, Clone)]
 pub struct CachingCardResolver {
     url: String,
+    /// Legacy `/.well-known/agent.json` fallback URL (set only when constructed
+    /// with the standard `/.well-known/agent-card.json` path under `compat-v0`).
+    #[cfg(feature = "compat-v0")]
+    legacy_fallback_url: Option<String>,
     /// What each fetch sends and checks; see [`with_options`](Self::with_options).
     options: CardFetchOptions,
     /// The client every fetch of this resolver and its clones uses.
@@ -630,7 +634,13 @@ impl CachingCardResolver {
     /// Returns [`ClientError::InvalidEndpoint`] if `base_url` is malformed
     /// (empty, missing scheme, etc.).
     pub fn new(base_url: &str) -> ClientResult<Self> {
-        Self::with_path(base_url, AGENT_CARD_PATH)
+        #[cfg_attr(not(feature = "compat-v0"), allow(unused_mut))]
+        let mut resolver = Self::with_path(base_url, AGENT_CARD_PATH)?;
+        #[cfg(feature = "compat-v0")]
+        {
+            resolver.legacy_fallback_url = Some(build_card_url(base_url, LEGACY_AGENT_CARD_PATH)?);
+        }
+        Ok(resolver)
     }
 
     /// Creates a new resolver with a custom path.
@@ -643,6 +653,8 @@ impl CachingCardResolver {
         let options = CardFetchOptions::default();
         Ok(Self {
             url,
+            #[cfg(feature = "compat-v0")]
+            legacy_fallback_url: None,
             client: http_client(&options),
             options,
             #[cfg(feature = "tls-rustls")]
@@ -814,6 +826,35 @@ impl CachingCardResolver {
         }
         trace_info!(url = %card_span::loggable(&self.url), "resolving agent card (cached)");
         let cached = self.cache.read().await.clone();
+        #[cfg(feature = "compat-v0")]
+        let fetched = {
+            let deadline = crate::deadline::tokio_from_now(self.options.timeout);
+            match fetch_card_with_metadata(&self.client, &self.url, cached.as_ref(), &self.options)
+                .await
+            {
+                Err(err @ ClientError::UnexpectedStatus { status: 404, .. }) => {
+                    if let Some(ref legacy_url) = self.legacy_fallback_url {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            Err(ClientError::Transport(stale::FETCH_TIMED_OUT.into()))
+                        } else {
+                            let attempt_opts = self.options.clone().with_timeout(remaining);
+                            fetch_card_with_metadata(
+                                &self.client,
+                                legacy_url,
+                                cached.as_ref(),
+                                &attempt_opts,
+                            )
+                            .await
+                        }
+                    } else {
+                        Err(err)
+                    }
+                }
+                other => other,
+            }
+        };
+        #[cfg(not(feature = "compat-v0"))]
         let fetched =
             fetch_card_with_metadata(&self.client, &self.url, cached.as_ref(), &self.options).await;
         let (card, etag, last_modified, freshness) = match fetched {

@@ -187,17 +187,22 @@ pub fn security_requirements_to_v03_json(reqs: &[SecurityRequirement]) -> Value 
     Value::Array(entries)
 }
 
-/// Picks the primary and additional v0.3 interfaces from a v1.0 [`AgentCard`].
+/// Picks the primary and additional v0.3 `(url, transport)` tuples from a v1.0
+/// [`AgentCard`], filtering exclusively to transports defined by A2A v0.3.0
+/// (`JSONRPC`, `GRPC`, `HTTP+JSON`, with `REST` normalized to `HTTP+JSON`).
 ///
-/// Prefers an interface whose `protocol_version` parses as `0.3` if one is
-/// declared; otherwise falls back to the card's first interface (or legacy
-/// `card.url`).
-fn v03_interfaces(card: &AgentCard) -> (String, String, Vec<Value>) {
+/// Prefers interfaces whose `protocol_version` parses as `0.3` if any exist;
+/// otherwise falls back to the first supported v0.3 transport interface (or
+/// legacy `card.url`).
+pub(crate) fn v03_interface_tuples(card: &AgentCard) -> (String, String, Vec<(String, String)>) {
+    let is_supported =
+        |i: &&crate::agent_card::AgentInterface| is_v03_transport(&i.protocol_binding);
     let primary = card
         .supported_interfaces
         .iter()
+        .filter(is_supported)
         .find(|i| ProtocolVersion::parse(&i.protocol_version) == Some(ProtocolVersion::V0_3))
-        .or_else(|| card.supported_interfaces.first());
+        .or_else(|| card.supported_interfaces.iter().find(is_supported));
 
     let (primary_url, primary_transport) = match primary {
         Some(iface) => (
@@ -207,32 +212,53 @@ fn v03_interfaces(card: &AgentCard) -> (String, String, Vec<Value>) {
         None => (card.url.clone().unwrap_or_default(), "JSONRPC".to_owned()),
     };
 
-    let mut additional = Vec::new();
+    let mut additional: Vec<(String, String)> = Vec::new();
     let has_explicit_v03 = card
         .supported_interfaces
         .iter()
+        .filter(is_supported)
         .any(|i| ProtocolVersion::parse(&i.protocol_version) == Some(ProtocolVersion::V0_3));
 
     for iface in &card.supported_interfaces {
+        if !is_v03_transport(&iface.protocol_binding) {
+            continue;
+        }
         if has_explicit_v03
             && ProtocolVersion::parse(&iface.protocol_version) != Some(ProtocolVersion::V0_3)
         {
             continue;
         }
-        let transport = normalize_v03_transport(&iface.protocol_binding);
-        if !matches!(transport.as_str(), "JSONRPC" | "GRPC" | "HTTP+JSON") {
-            continue;
-        }
-        let entry = json!({
-            "url": iface.url,
-            "transport": transport,
-        });
+        let entry = (
+            iface.url.clone(),
+            normalize_v03_transport(&iface.protocol_binding),
+        );
         if !additional.contains(&entry) {
             additional.push(entry);
         }
     }
 
     (primary_url, primary_transport, additional)
+}
+
+fn v03_interfaces(card: &AgentCard) -> (String, String, Vec<Value>) {
+    let (primary_url, primary_transport, tuples) = v03_interface_tuples(card);
+    let additional = tuples
+        .into_iter()
+        .map(|(url, transport)| {
+            json!({
+                "url": url,
+                "transport": transport,
+            })
+        })
+        .collect();
+    (primary_url, primary_transport, additional)
+}
+
+fn is_v03_transport(binding: &str) -> bool {
+    binding.eq_ignore_ascii_case("JSONRPC")
+        || binding.eq_ignore_ascii_case("GRPC")
+        || binding.eq_ignore_ascii_case("HTTP+JSON")
+        || binding.eq_ignore_ascii_case("REST")
 }
 
 fn normalize_v03_transport(binding: &str) -> String {
@@ -456,7 +482,15 @@ pub fn agent_card_to_dual_json(card: &AgentCard, security_format: DualCardSecuri
                 let extra: Vec<Value> = ifaces
                     .iter()
                     .filter_map(|item| {
+                        let binding = item.get("protocolBinding").and_then(Value::as_str)?;
+                        if !is_v03_transport(binding) {
+                            return None;
+                        }
                         let mut cloned = item.as_object()?.clone();
+                        cloned.insert(
+                            "protocolBinding".to_owned(),
+                            Value::String(normalize_v03_transport(binding)),
+                        );
                         cloned.insert(
                             "protocolVersion".to_owned(),
                             Value::String(V03_CARD_PROTOCOL_VERSION.to_owned()),

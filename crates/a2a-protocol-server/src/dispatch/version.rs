@@ -190,7 +190,11 @@ pub fn negotiate_version_header(
                 "A2A version '0.3' is not supported by this server; expected one of {allowed} (send the A2A-Version header)"
             )));
         }
-        return Ok(supported.first().copied().unwrap_or(ProtocolVersion::V1_0));
+        return Ok(supported
+            .iter()
+            .copied()
+            .find(|v| is_server_implementable(*v))
+            .unwrap_or(ProtocolVersion::V1_0));
     }
     if let Some(parsed) = is_served_version(v, supported) {
         return Ok(parsed);
@@ -211,17 +215,26 @@ fn format_supported_versions(supported: &[ProtocolVersion]) -> String {
         .join(", ")
 }
 
+/// Returns whether the server implements wire translation for `version` under
+/// the active Cargo feature set (`v0.1` and `v0.2` are client-shim-only;
+/// `v0.3` requires `compat-v0`).
+const fn is_server_implementable(version: ProtocolVersion) -> bool {
+    #[cfg(feature = "compat-v0")]
+    {
+        !matches!(version, ProtocolVersion::V0_1 | ProtocolVersion::V0_2)
+    }
+    #[cfg(not(feature = "compat-v0"))]
+    {
+        !version.is_v0()
+    }
+}
+
 /// Returns the parsed [`ProtocolVersion`] if `version` matches one of the
 /// `Major.Minor` versions in `supported` (spec §3.6: optional numeric patch
 /// segments are ignored).
 fn is_served_version(version: &str, supported: &[ProtocolVersion]) -> Option<ProtocolVersion> {
     let parsed = ProtocolVersion::parse(version)?;
-    #[cfg(not(feature = "compat-v0"))]
-    if parsed.is_v0() {
-        return None;
-    }
-    #[cfg(feature = "compat-v0")]
-    if matches!(parsed, ProtocolVersion::V0_1 | ProtocolVersion::V0_2) {
+    if !is_server_implementable(parsed) {
         return None;
     }
     supported.contains(&parsed).then_some(parsed)
@@ -271,13 +284,14 @@ pub fn protocol_version_from_headers(headers: Option<&HashMap<String, String>>) 
         .unwrap_or(ProtocolVersion::V1_0)
 }
 
-/// Deduplicates `versions` while preserving order; returns `[V1_0]` if empty.
+/// Deduplicates `versions` while preserving order and filtering out versions
+/// this server build does not implement; returns `[V1_0]` if empty.
 pub fn normalize_supported_versions(
     versions: impl IntoIterator<Item = ProtocolVersion>,
 ) -> Vec<ProtocolVersion> {
     let mut out = Vec::new();
     for version in versions {
-        if !out.contains(&version) {
+        if is_server_implementable(version) && !out.contains(&version) {
             out.push(version);
         }
     }

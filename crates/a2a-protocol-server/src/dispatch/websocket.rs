@@ -230,8 +230,10 @@ impl WebSocketDispatcher {
         mut self,
         versions: impl IntoIterator<Item = a2a_protocol_types::ProtocolVersion>,
     ) -> Self {
-        self.supported_versions =
-            std::borrow::Cow::Owned(super::normalize_supported_versions(versions));
+        // WebSocket is an A2A >= 1.0 binding; never negotiate `0.x`.
+        self.supported_versions = std::borrow::Cow::Owned(super::normalize_supported_versions(
+            versions.into_iter().filter(|v| !v.is_v0()),
+        ));
         self
     }
 
@@ -1143,7 +1145,8 @@ fn check_a2a_version(
     // A browser cannot set headers on a WebSocket upgrade, so the §3.6.1
     // request parameter is the only way it can name a version at all.
     let value = super::requested_version(req.headers(), req.uri());
-    let a2a_err = match super::negotiate_version_header(value.as_deref(), require, supported) {
+    let v1_supported: Vec<_> = supported.iter().copied().filter(|v| !v.is_v0()).collect();
+    let a2a_err = match super::negotiate_version_header(value.as_deref(), require, &v1_supported) {
         Ok(version) => return Ok(version),
         Err(err) => err,
     };

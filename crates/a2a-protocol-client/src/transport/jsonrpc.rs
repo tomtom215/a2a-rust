@@ -348,6 +348,7 @@ impl JsonRpcTransport {
         accept_sse: bool,
         query: &[(String, String)],
     ) -> ClientResult<(serde_json::Value, hyper::Request<Full<Bytes>>)> {
+        crate::builder::selection::validate_protocol_version(self.inner.protocol_version)?;
         if self.inner.protocol_version.is_v0() {
             return Err(ClientError::Config(format!(
                 "typed JSON-RPC fast path is only supported for A2A >= 1.0 (got {})",
@@ -900,14 +901,7 @@ impl Transport for JsonRpcTransport {
     }
 
     fn supports_typed(&self) -> bool {
-        #[cfg(feature = "compat-v0")]
-        {
-            !self.inner.protocol_version.is_v0()
-        }
-        #[cfg(not(feature = "compat-v0"))]
-        {
-            true
-        }
+        !self.inner.protocol_version.is_v0()
     }
 
     fn send_typed_request_with_query<'a>(

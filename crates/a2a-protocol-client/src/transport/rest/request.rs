@@ -100,14 +100,7 @@ impl Transport for RestTransport {
     }
 
     fn supports_typed(&self) -> bool {
-        #[cfg(feature = "compat-v0")]
-        {
-            !self.inner.protocol_version.is_v0()
-        }
-        #[cfg(not(feature = "compat-v0"))]
-        {
-            true
-        }
+        !self.inner.protocol_version.is_v0()
     }
 
     fn send_typed_request_with_query<'a>(
@@ -166,30 +159,42 @@ impl RestTransport {
         // it there for the primary binding, and the path form supersedes
         // it); POST bodies keep it, harmlessly, exactly as the Python SDK
         // does — a server reading only the body still learns the tenant.
-        let tenant = remaining
-            .get("tenant")
-            .and_then(serde_json::Value::as_str)
-            .filter(|t| !t.is_empty())
-            .map(str::to_owned);
-        // A tenant named like a route (`tasks`, `message`, ...) cannot be told
-        // from the route by its place in the path (`/tasks/tasks` is `GetTask`
-        // with the id `tasks`, or `ListTasks` for the tenant `tasks`), so it
-        // goes where the proto's *primary* binding puts it: the query string
-        // (the body, too, on POST). Every other tenant leads the path
-        // (adversarial review P2, 2026-11-12).
+        //
+        // A2A v0.3.0 REST (`/v1/...`) has no tenant path segment or query
+        // parameter; strip any client-configured tenant so `/v1/...` routes
+        // never turn into `/{tenant}/v1/...`.
         let mut tenant_in_query = None;
-        if let Some(tenant) = tenant {
-            if is_route_name(&tenant) {
-                tenant_in_query = Some(encode_query_value(&tenant));
-            } else {
-                // The query encoder is a superset of path-segment encoding (it
-                // also escapes `/`, `?`, `#`), so the segment cannot escape its
-                // slot.
-                path = format!("/{}{path}", encode_query_value(&tenant));
-                if route.http_method != HttpMethod::Post
-                    && let Some(obj) = remaining.to_mut().as_object_mut()
-                {
-                    obj.remove("tenant");
+        if self.inner.protocol_version.is_v0() {
+            if remaining.get("tenant").is_some()
+                && let Some(obj) = remaining.to_mut().as_object_mut()
+            {
+                obj.remove("tenant");
+            }
+        } else {
+            let tenant = remaining
+                .get("tenant")
+                .and_then(serde_json::Value::as_str)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+            // A tenant named like a route (`tasks`, `message`, ...) cannot be told
+            // from the route by its place in the path (`/tasks/tasks` is `GetTask`
+            // with the id `tasks`, or `ListTasks` for the tenant `tasks`), so it
+            // goes where the proto's *primary* binding puts it: the query string
+            // (the body, too, on POST). Every other tenant leads the path
+            // (adversarial review P2, 2026-11-12).
+            if let Some(tenant) = tenant {
+                if is_route_name(&tenant) {
+                    tenant_in_query = Some(encode_query_value(&tenant));
+                } else {
+                    // The query encoder is a superset of path-segment encoding (it
+                    // also escapes `/`, `?`, `#`), so the segment cannot escape its
+                    // slot.
+                    path = format!("/{}{path}", encode_query_value(&tenant));
+                    if route.http_method != HttpMethod::Post
+                        && let Some(obj) = remaining.to_mut().as_object_mut()
+                    {
+                        obj.remove("tenant");
+                    }
                 }
             }
         }
@@ -503,6 +508,17 @@ impl RestTransport {
         method_override: Option<HttpMethod>,
     ) -> ClientResult<hyper::Request<Full<Bytes>>> {
         use crate::transport::TypedRequest;
+
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_HTTP_JSON,
+            self.inner.protocol_version,
+        )?;
+        if self.inner.protocol_version.is_v0() {
+            return Err(ClientError::Config(format!(
+                "typed HTTP+JSON fast path is only supported for A2A >= 1.0 (got {})",
+                self.inner.protocol_version
+            )));
+        }
 
         let (http_method, uri, body_bytes) = match request {
             TypedRequest::SendMessage(p) => {

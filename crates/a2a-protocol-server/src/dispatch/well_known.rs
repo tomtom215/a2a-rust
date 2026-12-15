@@ -91,19 +91,20 @@ impl VersionedCardSet {
                 } else {
                     v1 = v1.with_vary(a2a_protocol_types::A2A_VERSION_HEADER);
                     v03 = v03.map(|h| h.with_vary(a2a_protocol_types::A2A_VERSION_HEADER));
-                    let sec_fmt = if supported_versions.first()
-                        == Some(&a2a_protocol_types::ProtocolVersion::V0_3)
-                    {
-                        a2a_protocol_types::compat::v03::card::DualCardSecurityFormat::V03
-                    } else {
-                        a2a_protocol_types::compat::v03::card::DualCardSecurityFormat::V1
-                    };
-                    StaticAgentCardHandler::new_dual(card, sec_fmt)
-                        .ok()
-                        .map(|h| {
-                            h.with_max_age(max_age)
-                                .with_vary(a2a_protocol_types::A2A_VERSION_HEADER)
-                        })
+                    // Clients sending `A2A-Version: 1.0` receive `self.v1` (strict
+                    // v1.0 `securitySchemes`), whereas headerless requests per
+                    // §3.6.2 are v0.3 clients that require OpenAPI `"type"`-tagged
+                    // `securitySchemes` (which v1.0 `AgentCard` also accepts on
+                    // input).
+                    StaticAgentCardHandler::new_dual(
+                        card,
+                        a2a_protocol_types::compat::v03::card::DualCardSecurityFormat::V03,
+                    )
+                    .ok()
+                    .map(|h| {
+                        h.with_max_age(max_age)
+                            .with_vary(a2a_protocol_types::A2A_VERSION_HEADER)
+                    })
                 };
                 return Some(Self {
                     v1,

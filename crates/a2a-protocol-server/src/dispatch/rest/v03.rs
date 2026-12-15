@@ -16,7 +16,8 @@ use super::RestDispatcher;
 use super::error_response::{error_json_response, not_found_response, server_error_to_response};
 use super::params::Unreadable;
 use super::query::{
-    list_push_configs_params, parse_list_tasks_query, parse_query_param_u32, percent_decode_path,
+    list_push_configs_params, parse_list_tasks_query, parse_query_param, parse_query_param_u32,
+    percent_decode_path,
 };
 use super::response::{
     build_json_response, internal_error_response, json_ok_response, read_body_limited,
@@ -200,7 +201,7 @@ impl RestDispatcher {
                     "CreateTaskPushNotificationConfig",
                     "/v1/tasks/{task_id}/pushNotificationConfigs",
                     headers,
-                    self.handle_v03_create_push_config(req, task_id, headers),
+                    self.handle_v03_create_push_config(req, task_id, query, headers),
                 )
                 .await
             }
@@ -377,6 +378,7 @@ impl RestDispatcher {
         &self,
         req: http::Request<B>,
         task_id: &str,
+        query: &str,
         headers: &HashMap<String, String>,
     ) -> HttpResponse
     where
@@ -390,7 +392,7 @@ impl RestDispatcher {
             Ok(v) => v,
             Err(resp) => return resp,
         };
-        let cfg = match v03_rest::push_config_from_rest_json(&raw, Some(&task_id)) {
+        let mut cfg = match v03_rest::create_push_config_from_rest_json(&raw, &task_id) {
             Ok(c) => c,
             Err(err) => {
                 return Unreadable::violation(err.field, &err.reason)
@@ -398,6 +400,11 @@ impl RestDispatcher {
                     .await;
             }
         };
+        if cfg.id.as_deref().is_none_or(str::is_empty) {
+            cfg.id = parse_query_param(query, "configId")
+                .or_else(|| parse_query_param(query, "config_id"))
+                .filter(|s| !s.is_empty());
+        }
         match self.handler.on_create_push_config(cfg, Some(headers)).await {
             Ok(saved) => json_ok_response(&v03_rest::push_config_to_rest_json(&saved)),
             Err(e) => server_error_to_response(&e),
@@ -446,7 +453,7 @@ impl RestDispatcher {
         query: &str,
         headers: &HashMap<String, String>,
     ) -> HttpResponse {
-        let params = match list_push_configs_params(task_id, query, None) {
+        let mut params = match list_push_configs_params(task_id, query, None) {
             Ok(p) => p,
             Err(e) => {
                 return self
@@ -454,6 +461,19 @@ impl RestDispatcher {
                     .await;
             }
         };
+        if params.page_size.is_none() {
+            match parse_query_param_u32(query, "page_size") {
+                Ok(ps) => params.page_size = ps,
+                Err(e) => {
+                    return self
+                        .refuse_unreadable("ListTaskPushNotificationConfigs", headers, e)
+                        .await;
+                }
+            }
+        }
+        if params.page_token.is_none() {
+            params.page_token = parse_query_param(query, "page_token").filter(|t| !t.is_empty());
+        }
         match self
             .handler
             .on_list_push_configs_page(&params, Some(headers))

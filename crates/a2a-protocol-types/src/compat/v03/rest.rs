@@ -177,7 +177,7 @@ pub fn part_from_rest_json(value: &Value) -> CompatResult<Part> {
         part.metadata = metadata;
         return Ok(part);
     }
-    if let Some(data_val) = obj.get("data") {
+    if let Some(data_val) = obj.get("data").filter(|v| !v.is_null()) {
         let inner = data_val
             .as_object()
             .and_then(|m| {
@@ -481,9 +481,9 @@ pub fn send_response_from_rest_json(value: &Value) -> CompatResult<SendMessageRe
     let obj = value
         .as_object()
         .ok_or_else(|| CompatError::new(V03, "sendMessageResponse", "expected JSON object"))?;
-    if let Some(t) = obj.get("task") {
+    if let Some(t) = obj.get("task").filter(|v| !v.is_null()) {
         Ok(SendMessageResponse::Task(task_from_rest_json(t)?))
-    } else if let Some(m) = obj.get("message") {
+    } else if let Some(m) = obj.get("message").filter(|v| !v.is_null()) {
         Ok(SendMessageResponse::Message(message_from_rest_json(m)?))
     } else if obj.contains_key("status") && obj.contains_key("id") {
         Ok(SendMessageResponse::Task(task_from_rest_json(value)?))
@@ -548,16 +548,20 @@ pub fn stream_response_from_rest_json(value: &Value) -> CompatResult<StreamRespo
     let obj = value
         .as_object()
         .ok_or_else(|| CompatError::new(V03, "streamResponse", "expected JSON object"))?;
-    if obj.contains_key("kind") {
+    if obj.get("kind").is_some_and(Value::is_string) {
         return super::stream_response_from_v03_json(value);
     }
-    if let Some(t) = obj.get("task") {
+    if let Some(t) = obj.get("task").filter(|v| !v.is_null()) {
         return Ok(StreamResponse::Task(task_from_rest_json(t)?));
     }
-    if let Some(m) = obj.get("message") {
+    if let Some(m) = obj.get("message").filter(|v| !v.is_null()) {
         return Ok(StreamResponse::Message(message_from_rest_json(m)?));
     }
-    if let Some(su) = obj.get("statusUpdate").or_else(|| obj.get("status_update")) {
+    if let Some(su) = obj
+        .get("statusUpdate")
+        .filter(|v| !v.is_null())
+        .or_else(|| obj.get("status_update").filter(|v| !v.is_null()))
+    {
         let su_obj = su
             .as_object()
             .ok_or_else(|| CompatError::new(V03, "statusUpdate", "expected JSON object"))?;
@@ -583,7 +587,8 @@ pub fn stream_response_from_rest_json(value: &Value) -> CompatResult<StreamRespo
     }
     if let Some(au) = obj
         .get("artifactUpdate")
-        .or_else(|| obj.get("artifact_update"))
+        .filter(|v| !v.is_null())
+        .or_else(|| obj.get("artifact_update").filter(|v| !v.is_null()))
     {
         let au_obj = au
             .as_object()
@@ -1003,7 +1008,11 @@ pub fn decode_rest_response(
 #[must_use]
 pub fn create_push_config_to_rest_json(cfg: &TaskPushNotificationConfig) -> Value {
     let task_id = cfg.task_id.as_deref().unwrap_or("");
-    let config_id = cfg.id.as_deref().unwrap_or("default");
+    let config_id = cfg
+        .id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default");
     json!({
         "parent": format!("tasks/{task_id}"),
         "config_id": config_id,

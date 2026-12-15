@@ -714,3 +714,204 @@ fn upstream_schema_validation_bundle() {
         println!("A2A_SAMPLES_JSON:{bundle}");
     }
 }
+
+#[test]
+fn v03_null_siblings_websocket_filtering_and_empty_push_id_regressions() {
+    // 1. Explicit JSON `null` sibling fields in oneof wrappers must be skipped,
+    //    not treated as malformed present arms.
+    let send_with_null_task = json!({
+        "task": null,
+        "message": {
+            "kind": "message",
+            "messageId": "m-null-sib",
+            "role": "agent",
+            "parts": [{"kind": "text", "text": "ok"}]
+        }
+    });
+    assert!(matches!(
+        v03::send_response_from_v03_json(&send_with_null_task).expect("v03 send null sibling"),
+        SendMessageResponse::Message(_)
+    ));
+
+    let stream_with_null_task = json!({
+        "task": null,
+        "message": null,
+        "statusUpdate": {
+            "taskId": "t-1",
+            "contextId": "c-1",
+            "status": { "state": "completed" },
+            "final": true
+        }
+    });
+    assert!(matches!(
+        v03::stream_response_from_v03_json(&stream_with_null_task)
+            .expect("v03 stream null sibling"),
+        StreamResponse::StatusUpdate(_)
+    ));
+
+    let part_with_null_file = json!({
+        "text": null,
+        "file": null,
+        "data": { "ok": true }
+    });
+    assert!(matches!(
+        v03::part_from_v03_json(&part_with_null_file)
+            .expect("v03 part null sibling")
+            .content,
+        PartContent::Data(_)
+    ));
+
+    let rest_send_with_null_task = json!({
+        "task": null,
+        "message": {
+            "message_id": "m-rest-null",
+            "role": "ROLE_AGENT",
+            "content": [{"text": "hello rest"}]
+        }
+    });
+    assert!(matches!(
+        rest::send_response_from_rest_json(&rest_send_with_null_task)
+            .expect("rest send null sibling"),
+        SendMessageResponse::Message(_)
+    ));
+
+    let rest_stream_with_null_task = json!({
+        "task": null,
+        "message": null,
+        "statusUpdate": null,
+        "artifactUpdate": {
+            "task_id": "t-1",
+            "context_id": "c-1",
+            "artifact": { "artifact_id": "a-1", "parts": [{"text": "hi"}] }
+        }
+    });
+    assert!(matches!(
+        rest::stream_response_from_rest_json(&rest_stream_with_null_task)
+            .expect("rest stream null sibling"),
+        StreamResponse::ArtifactUpdate(_)
+    ));
+
+    let rest_part_null_data = json!({ "text": null, "file": null, "data": null });
+    assert!(
+        rest::part_from_rest_json(&rest_part_null_data).is_err(),
+        "all-null REST Part must be rejected"
+    );
+
+    let v01_stream_null_status = json!({
+        "id": "t-v01",
+        "status": null,
+        "artifact": { "index": 0, "parts": [{"type": "text", "text": "chunk"}] }
+    });
+    assert!(matches!(
+        v01::stream_response_from_v01_json(&v01_stream_null_status)
+            .expect("v01 stream null status"),
+        StreamResponse::ArtifactUpdate(_)
+    ));
+
+    // 2. WEBSOCKET interfaces must NEVER leak into v0.3 strict cards, dual
+    //    cards, or v0.3 protobuf cards — even when listed first.
+    let mut ws_first_card = AgentCard::new(
+        "WS First Agent",
+        "1.0.0",
+        AgentInterface::new("wss://agent.example.com/ws", "WEBSOCKET"),
+    )
+    .with_description("Has WebSocket first")
+    .with_interface(AgentInterface::jsonrpc("https://agent.example.com/rpc"))
+    .with_interface(AgentInterface::new(
+        "https://agent.example.com/rest",
+        "REST",
+    ));
+    ws_first_card.default_input_modes = vec!["text/plain".into()];
+    ws_first_card.default_output_modes = vec!["text/plain".into()];
+
+    let v03_ws_card = agent_card_to_v03_json(&ws_first_card);
+    assert_eq!(v03_ws_card["preferredTransport"], "JSONRPC");
+    assert_eq!(v03_ws_card["url"], "https://agent.example.com/rpc");
+    let dual_ws_card = agent_card_to_dual_json(&ws_first_card, DualCardSecurityFormat::V03);
+    assert!(
+        !dual_ws_card["supportedInterfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["protocolBinding"] == "WEBSOCKET" && i["protocolVersion"] == "0.3.0"),
+        "dual card must not mirror WEBSOCKET with protocolVersion 0.3.0: {dual_ws_card}"
+    );
+
+    #[cfg(feature = "proto")]
+    {
+        use a2a_protocol_types::compat::v03::proto as v03p;
+        let proto_ws_card =
+            v03p::AgentCard::try_from(ws_first_card).expect("v03 proto card with WS filtered");
+        assert_eq!(proto_ws_card.preferred_transport, "JSONRPC");
+        assert_eq!(proto_ws_card.url, "https://agent.example.com/rpc");
+        assert!(
+            proto_ws_card
+                .additional_interfaces
+                .iter()
+                .all(|i| matches!(i.transport.as_str(), "JSONRPC" | "HTTP+JSON" | "GRPC")),
+            "proto card must filter WEBSOCKET and normalize REST -> HTTP+JSON: {:?}",
+            proto_ws_card.additional_interfaces
+        );
+    }
+
+    // 3. Empty `config.id = Some("")` must normalize to omitted/default rather
+    //    than emitting empty `pushNotificationConfigId` or trailing-slash names.
+    let (_, get_push_wire) = v03::encode_jsonrpc_request(
+        "GetTaskPushNotificationConfig",
+        &json!({ "taskId": "t-1", "id": "" }),
+    )
+    .expect("encode empty id get push");
+    assert!(
+        get_push_wire.get("pushNotificationConfigId").is_none(),
+        "empty config id must omit pushNotificationConfigId: {get_push_wire}"
+    );
+
+    let mut empty_id_push = TaskPushNotificationConfig::new("t-1", "https://hook.example/a2a");
+    empty_id_push.id = Some(String::new());
+    let rest_create = rest::create_push_config_to_rest_json(&empty_id_push);
+    assert_eq!(rest_create["config_id"], "default");
+    assert_eq!(
+        rest_create["config"]["name"],
+        "tasks/t-1/pushNotificationConfigs/default"
+    );
+
+    #[cfg(feature = "proto")]
+    {
+        use a2a_protocol_types::compat::v03::proto as v03p;
+        let proto_cfg = v03p::TaskPushNotificationConfig::from(empty_id_push.clone());
+        assert_eq!(proto_cfg.name, "tasks/t-1/pushNotificationConfigs/default");
+        let proto_create = v03p::CreateTaskPushNotificationConfigRequest::from(empty_id_push);
+        assert_eq!(proto_create.config_id, "default");
+
+        let empty_auth_proto = v03p::PushNotificationConfig {
+            id: "c1".into(),
+            url: "https://hook.example/a2a".into(),
+            token: String::new(),
+            authentication: Some(v03p::AuthenticationInfo {
+                schemes: Vec::new(),
+                credentials: String::new(),
+            }),
+        };
+        let parsed =
+            TaskPushNotificationConfig::try_from(empty_auth_proto).expect("empty auth -> None");
+        assert!(
+            parsed.authentication.is_none(),
+            "empty proto AuthenticationInfo must map to None, got {:?}",
+            parsed.authentication
+        );
+
+        let invalid_auth_proto = v03p::PushNotificationConfig {
+            id: "c1".into(),
+            url: "https://hook.example/a2a".into(),
+            token: String::new(),
+            authentication: Some(v03p::AuthenticationInfo {
+                schemes: Vec::new(),
+                credentials: "secret-without-scheme".into(),
+            }),
+        };
+        assert!(
+            TaskPushNotificationConfig::try_from(invalid_auth_proto).is_err(),
+            "proto AuthenticationInfo with credentials but empty schemes must fail"
+        );
+    }
+}

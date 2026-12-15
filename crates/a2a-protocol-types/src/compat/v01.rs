@@ -602,13 +602,13 @@ pub fn stream_response_from_v01_json(v01_event: &Value) -> CompatResult<StreamRe
         .filter(|s| !s.is_empty())
         .unwrap_or(id);
 
-    if let Some(status_val) = obj.get("status") {
+    if let Some(status_val) = obj.get("status").filter(|v| !v.is_null()) {
         let status = task_status_from_v01_json(status_val, id)?;
         let mut su =
             TaskStatusUpdateEvent::new(TaskId::new(id), ContextId::new(context_id), status);
         su.metadata = obj.get("metadata").cloned();
         Ok(StreamResponse::StatusUpdate(su))
-    } else if let Some(artifact_val) = obj.get("artifact") {
+    } else if let Some(artifact_val) = obj.get("artifact").filter(|v| !v.is_null()) {
         let (artifact, append, last_chunk) = artifact_from_v01_json(artifact_val, 0)?;
         let mut au =
             TaskArtifactUpdateEvent::new(TaskId::new(id), ContextId::new(context_id), artifact);
