@@ -121,6 +121,55 @@ impl A2aClient {
     ///
     pub async fn send_message(
         &self,
+        params: MessageSendParams,
+    ) -> ClientResult<SendMessageResponse> {
+        let response = self.send_message_once(params).await?;
+        let Some(handler) = self.auth_required_handler.as_ref() else {
+            return Ok(response);
+        };
+        if !matches!(
+            response,
+            SendMessageResponse::Task(ref task)
+                if task.status.state == a2a_protocol_types::TaskState::AuthRequired
+        ) {
+            return Ok(response);
+        }
+        Box::pin(self.continue_auth_required(handler.as_ref(), response)).await
+    }
+
+    async fn continue_auth_required(
+        &self,
+        handler: &dyn crate::auth_required::AuthRequiredHandler,
+        mut response: SendMessageResponse,
+    ) -> ClientResult<SendMessageResponse> {
+        for _ in 0..self.max_auth_required_rounds {
+            let SendMessageResponse::Task(ref task) = response else {
+                break;
+            };
+            if task.status.state != a2a_protocol_types::TaskState::AuthRequired {
+                break;
+            }
+            match handler.on_auth_required(task).await? {
+                crate::auth_required::AuthRequiredDecision::ReturnAsIs => break,
+                crate::auth_required::AuthRequiredDecision::Continue { params, options } => {
+                    response = match options {
+                        Some(opts) => {
+                            Box::pin(crate::call_options::scope_call_options(
+                                *opts,
+                                self.send_message_once(*params),
+                            ))
+                            .await?
+                        }
+                        None => Box::pin(self.send_message_once(*params)).await?,
+                    };
+                }
+            }
+        }
+        Ok(response)
+    }
+
+    async fn send_message_once(
+        &self,
         mut params: MessageSendParams,
     ) -> ClientResult<SendMessageResponse> {
         const METHOD: &str = "SendMessage";

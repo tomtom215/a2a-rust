@@ -354,25 +354,6 @@ impl RequestHandler {
         Some(config.get(&crate::store::tenant::TenantContext::current()))
     }
 
-    /// Runs the interceptors' `before` hooks, then isolates the rest of the
-    /// request to the caller they identified
-    /// ([`enter_caller_partition`](Self::enter_caller_partition)). One call,
-    /// so no entry point can authenticate a caller and forget to scope it.
-    ///
-    /// # Errors
-    ///
-    /// An interceptor's refusal, or [`enter_caller_partition`](Self::enter_caller_partition)'s.
-    pub(crate) async fn admit(
-        &self,
-        call: &mut crate::interceptor::InterceptedCall<'_>,
-        call_ctx: &crate::call_context::CallContext,
-    ) -> ServerResult<()> {
-        self.start_reaper();
-        self.start_halt_poller();
-        call.before().await?;
-        self.enter_caller_partition(call_ctx)
-    }
-
     /// Isolates the rest of this request to the authenticated caller's
     /// partition, when the handler isolates callers. Called right after the
     /// interceptors' `before`, which is where the identity is established.

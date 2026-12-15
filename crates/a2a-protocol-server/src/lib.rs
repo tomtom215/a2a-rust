@@ -206,13 +206,16 @@ pub use agent_card::{
     AgentCardProducer, CORS_ALLOW_ALL, DynamicAgentCardHandler, ExtendedCardProvider,
     HotReloadAgentCardHandler, StaticAgentCardHandler,
 };
+#[cfg(feature = "auth-jwt")]
+pub use auth::dpop::DpopVerifier;
+pub use auth::spiffe::SpiffeId;
 pub use auth::{
     ApiKeyAuthInterceptor, AuthFailureThrottle, AuthFailureThrottleConfig,
     BearerTokenAuthInterceptor,
 };
 pub use builder::RequestHandlerBuilder;
 pub use call_context::{
-    CallContext, PEER_ADDR_KEY, PEER_CERTIFICATE_KEY, PeerAddr, PeerCertificate,
+    CallContext, PEER_ADDR_KEY, PEER_CERTIFICATE_KEY, PeerAddr, PeerCertificate, PrincipalClaims,
 };
 #[cfg(feature = "axum")]
 pub use dispatch::axum_adapter::{A2aRouter, RestRouter};
@@ -249,6 +252,8 @@ pub use push::{
     HttpPushSender, InMemoryPushConfigStore, PushConfigStore, PushRetryPolicy, PushSender,
     TenantAwareInMemoryPushConfigStore,
 };
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+pub use push::{WebhookSigningAlg, WebhookSigningConfig};
 #[cfg(feature = "postgres")]
 pub use rate_limit::PostgresRateLimitCounter;
 pub use rate_limit::{
@@ -291,7 +296,8 @@ pub use streaming::{
 };
 pub use tenant_config::{PerTenantConfig, TenantLimits};
 pub use tenant_resolver::{
-    BearerTokenTenantResolver, HeaderTenantResolver, PathSegmentTenantResolver, TenantResolver,
+    BearerTokenTenantResolver, ClaimsTenantResolver, HeaderTenantResolver,
+    PathSegmentTenantResolver, TenantResolver,
 };
 #[cfg(feature = "tool-loop")]
 pub use tool_loop::{OpenAiChatModel, Tool, ToolLoop, ToolLoopExecutor, ToolModel, ToolSet};

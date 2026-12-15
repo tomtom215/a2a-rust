@@ -37,6 +37,7 @@ default = ["tracing", "otel", "tls-rustls"]
 ## as the cryptographic backend (enabled by default through TLS/crypto features).
 crypto-aws-lc-rs = [
     "dep:aws-lc-rs",
+    "dep:zeroize",
     "a2a-protocol-net/crypto-aws-lc-rs",
     "rustls?/aws_lc_rs",
     "rustls?/prefer-post-quantum",
@@ -47,6 +48,7 @@ crypto-aws-lc-rs = [
 ## where `aws-lc-rs` is unavailable.
 crypto-ring = [
     "dep:ring",
+    "dep:zeroize",
     "a2a-protocol-net/crypto-ring",
     "rustls?/ring",
     "hyper-rustls?/ring",

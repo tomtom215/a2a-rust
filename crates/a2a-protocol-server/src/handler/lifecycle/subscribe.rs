@@ -660,24 +660,26 @@ impl RequestHandler {
         crate::rpc_span::record_task(&params.id, None);
         self.metrics.on_request("SubscribeToTask");
 
-        let tenant = self
-            .resolve_tenant_counted(start, "SubscribeToTask", headers, params.tenant.as_deref())
-            .await?;
+        let call_ctx = build_call_context("SubscribeToTask", headers, self.inbound_trace_policy)
+            .with_task_id(params.id.clone());
+        let mut call = self.interceptors.begin(&call_ctx);
         // Boxed: `SubscribeToTask` is a cold, once-per-stream path, and
         // inlining this body pushed the JSON-RPC and REST dispatch futures
         // past clippy's `large_futures` threshold.
-        let result: ServerResult<_> = crate::store::tenant::TenantContext::scope_request(
-            tenant,
-            Box::pin(async {
-                let call_ctx =
-                    build_call_context("SubscribeToTask", headers, self.inbound_trace_policy)
-                        .with_task_id(params.id.clone());
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: reject clients that do not declare support for
-                    // extensions the agent card marks required.
-                    self.ensure_required_extensions(&call_ctx)?;
+        let result: ServerResult<_> =
+            match self
+                .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
+                .await
+            {
+                Ok(tenant) => {
+                    crate::store::tenant::TenantContext::scope_request(
+                        tenant,
+                        Box::pin(async {
+                            let result = async {
+                            self.admit_post_tenant(&mut call, &call_ctx).await?;
+                            // SPEC §3.3.4: reject clients that do not declare support for
+                            // extensions the agent card marks required.
+                            self.ensure_required_extensions(&call_ctx)?;
 
                     // SPEC §3.3.4: SubscribeToTask is a streaming operation and is only
                     // permitted when the configured agent card advertises
@@ -715,11 +717,14 @@ impl RequestHandler {
                         .await
                         .map(|reader| reader.with_subscriber(slot).with_protocol_version(version))
                 }
-                .await;
-                call.finish(result).await
-            }),
-        )
-        .await;
+                        .await;
+                            call.finish(result).await
+                        }),
+                    )
+                    .await
+                }
+                Err(err) => call.finish(Err(err)).await,
+            };
 
         // Signed frame by frame as it is read (ADR 0027).
         let result = result.map(|reader| reader.with_outbound(self.outbound.clone()));

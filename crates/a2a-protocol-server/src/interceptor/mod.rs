@@ -232,6 +232,20 @@ impl ServerInterceptorChain {
         self.interceptors.push(interceptor);
     }
 
+    /// Returns the number of leading interceptors up to and including the last
+    /// authenticating interceptor (`0` when no interceptor authenticates).
+    ///
+    /// Used by [`RequestHandler`](crate::RequestHandler) to run authentication
+    /// interceptors (and any preceding pre-audit traffic gates) **before**
+    /// [`TenantResolver`](crate::TenantResolver) executes.
+    #[must_use]
+    pub(crate) fn auth_prefix_len(&self) -> usize {
+        self.interceptors
+            .iter()
+            .rposition(|i| i.authenticates())
+            .map_or(0, |idx| idx + 1)
+    }
+
     /// Places audit interceptors in the chain:
     ///
     /// - When authenticating interceptors are present:

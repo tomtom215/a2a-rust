@@ -248,6 +248,8 @@ pub struct TokenExchange {
     client_id: String,
     client_secret: zeroize::Zeroizing<String>,
     auth_style: TokenEndpointAuthStyle,
+    #[cfg(feature = "signing")]
+    client_assertion: Option<super::ClientAssertionSigner>,
     request_timeout: Duration,
     allow_insecure: bool,
     client: TokenHttpClient,
@@ -277,6 +279,8 @@ impl TokenExchange {
             client_id: client_id.into(),
             client_secret: zeroize::Zeroizing::new(client_secret.into()),
             auth_style: TokenEndpointAuthStyle::Basic,
+            #[cfg(feature = "signing")]
+            client_assertion: None,
             request_timeout: DEFAULT_TOKEN_REQUEST_TIMEOUT,
             allow_insecure: false,
             client: build_token_http_client(),
@@ -313,6 +317,29 @@ impl TokenExchange {
         self
     }
 
+    /// Creates a token-exchange client authenticated via RFC 7523
+    /// `private_key_jwt` client assertions instead of a shared client secret.
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub fn with_private_key_jwt(
+        token_url: impl Into<String>,
+        assertion: super::ClientAssertionSigner,
+    ) -> Self {
+        let client_id = assertion.client_id().to_owned();
+        let mut ex = Self::new(token_url, client_id, "");
+        ex.client_assertion = Some(assertion);
+        ex
+    }
+
+    /// Switches this client to authenticate via RFC 7523 `private_key_jwt`
+    /// client assertions signed by `assertion`.
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub fn with_client_assertion(mut self, assertion: super::ClientAssertionSigner) -> Self {
+        self.client_assertion = Some(assertion);
+        self
+    }
+
     /// Sets the time one exchange may take, headers and body together
     /// (default 30 s).
     #[must_use]
@@ -337,7 +364,8 @@ impl TokenExchange {
             "token endpoint",
         )?;
         let deadline = crate::deadline::tokio_from_now(self.request_timeout);
-        let resp = tokio::time::timeout_at(deadline, self.client.request(self.build(request)?))
+        let req = self.build(request).await?;
+        let resp = tokio::time::timeout_at(deadline, self.client.request(req))
             .await
             .map_err(|_| ClientError::Timeout("token exchange timed out".into()))?
             .map_err(|e| {
@@ -361,18 +389,40 @@ impl TokenExchange {
         })
     }
 
-    fn build(&self, request: &ExchangeRequest) -> ClientResult<hyper::Request<Full<Bytes>>> {
+    #[cfg_attr(not(feature = "signing"), allow(clippy::unused_async))]
+    async fn build(&self, request: &ExchangeRequest) -> ClientResult<hyper::Request<Full<Bytes>>> {
         let mut form = request.form();
-        if self.auth_style == TokenEndpointAuthStyle::Post {
-            form.push(("client_id".to_owned(), self.client_id.clone()));
-            form.push(("client_secret".to_owned(), (*self.client_secret).clone()));
-        }
+        #[cfg(feature = "signing")]
+        let use_basic = if let Some(ref signer) = self.client_assertion {
+            let jwt = signer.sign_assertion().await?;
+            form.push(("client_id".to_owned(), signer.client_id().to_owned()));
+            form.push((
+                "client_assertion_type".to_owned(),
+                super::JWT_BEARER_CLIENT_ASSERTION_TYPE.to_owned(),
+            ));
+            form.push(("client_assertion".to_owned(), (*jwt).clone()));
+            false
+        } else {
+            if self.auth_style == TokenEndpointAuthStyle::Post {
+                form.push(("client_id".to_owned(), self.client_id.clone()));
+                form.push(("client_secret".to_owned(), (*self.client_secret).clone()));
+            }
+            self.auth_style == TokenEndpointAuthStyle::Basic
+        };
+        #[cfg(not(feature = "signing"))]
+        let use_basic = {
+            if self.auth_style == TokenEndpointAuthStyle::Post {
+                form.push(("client_id".to_owned(), self.client_id.clone()));
+                form.push(("client_secret".to_owned(), (*self.client_secret).clone()));
+            }
+            self.auth_style == TokenEndpointAuthStyle::Basic
+        };
         let mut builder = hyper::Request::builder()
             .method(hyper::Method::POST)
             .uri(&self.token_url)
             .header("content-type", "application/x-www-form-urlencoded")
             .header("accept", "application/json");
-        if self.auth_style == TokenEndpointAuthStyle::Basic {
+        if use_basic {
             let credentials = format!(
                 "{}:{}",
                 form_urlencode(&self.client_id),

@@ -129,8 +129,10 @@ mod test_tracing;
 
 pub mod admin;
 pub mod auth;
+pub mod auth_required;
 pub mod balance;
 pub mod builder;
+pub mod call_options;
 pub mod client;
 pub mod config;
 pub mod delegation;
@@ -162,7 +164,11 @@ pub mod fuzzing;
 // ── Flat re-exports ───────────────────────────────────────────────────────────
 
 pub use auth::{AuthInterceptor, CredentialsStore, InMemoryCredentialsStore, SessionId};
+pub use auth_required::{
+    AuthRequiredDecision, AuthRequiredHandler, DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
+};
 pub use builder::ClientBuilder;
+pub use call_options::{AuthContext, CallOptions, scope_call_options};
 pub use client::A2aClient;
 pub use config::{ClientConfig, GrpcBareAddressScheme};
 pub use credential_preflight::CredentialPreflight;
@@ -179,7 +185,13 @@ pub use streaming::EventStream;
 #[cfg(feature = "tls-rustls")]
 pub use tls::{PostQuantumTlsPolicy, TlsConfigBuilder, TlsNegotiationReport, TlsPolicyError};
 pub use token_provider::{
-    BearerAuthInterceptor, OAuth2ClientCredentials, StaticTokenProvider, TokenProvider,
+    BearerAuthInterceptor, OAuth2ClientCredentials, ProjectedFileTokenProvider,
+    StaticTokenProvider, TokenProvider, WorkloadIdentityProvider, WorkloadIdentityRequest,
+    WorkloadIdentityTokenProvider, WorkloadProviderKind, WorkloadToken,
+};
+#[cfg(feature = "signing")]
+pub use token_provider::{
+    ClientAssertionSigner, DpopAuthInterceptor, DpopProofSigner, JWT_BEARER_CLIENT_ASSERTION_TYPE,
 };
 pub use trace_propagation::{CurrentTrace, TracePropagationInterceptor};
 #[cfg(feature = "compression")]
@@ -192,4 +204,7 @@ pub use transport::{
 #[cfg(feature = "websocket")]
 pub use transport::{WebSocketTransport, WebSocketTransportConfig};
 #[cfg(feature = "webhook")]
-pub use webhook::{WebhookOutcome, WebhookReceiver, WebhookRejection};
+pub use webhook::{
+    StoredWebhookRegistration, WebhookOutcome, WebhookReceiver, WebhookRegistrationStore,
+    WebhookRejection, WebhookSignaturePolicy,
+};

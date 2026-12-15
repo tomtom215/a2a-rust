@@ -260,7 +260,8 @@ impl ClientBuilder {
             .with_declared(self.declared)
             .with_peer_honouring_idempotency(self.peer_honours_idempotency)
             .with_content_keys(self.content)
-            .with_tenant_policy(self.tenant_policy))
+            .with_tenant_policy(self.tenant_policy)
+            .with_auth_required_handler(self.auth_required_handler, self.max_auth_required_rounds))
     }
 
     /// Validates configuration and asynchronously constructs an [`A2aClient`],
@@ -343,7 +344,8 @@ impl ClientBuilder {
             .with_declared(self.declared)
             .with_peer_honouring_idempotency(self.peer_honours_idempotency)
             .with_content_keys(self.content)
-            .with_tenant_policy(self.tenant_policy))
+            .with_tenant_policy(self.tenant_policy)
+            .with_auth_required_handler(self.auth_required_handler, self.max_auth_required_rounds))
     }
 
     /// Constructs any supported transport asynchronously for `(binding, endpoint)`.
@@ -718,7 +720,8 @@ impl ClientBuilder {
             .with_declared(self.declared)
             .with_peer_honouring_idempotency(self.peer_honours_idempotency)
             .with_content_keys(self.content)
-            .with_tenant_policy(self.tenant_policy))
+            .with_tenant_policy(self.tenant_policy)
+            .with_auth_required_handler(self.auth_required_handler, self.max_auth_required_rounds))
     }
 }
 

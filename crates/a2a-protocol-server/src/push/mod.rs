@@ -43,6 +43,9 @@ pub use outbox::{
 pub use request::{current_delivery_id, with_delivery_id};
 pub use sender::{HttpPushSender, PushRetryPolicy, PushSender};
 pub use tenant_config_store::TenantAwareInMemoryPushConfigStore;
+pub use webhook::{WEBHOOK_ID_HEADER, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER};
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+pub use webhook::{WebhookSigningAlg, WebhookSigningConfig};
 
 #[cfg(feature = "sqlite")]
 pub use sqlite_config_store::SqlitePushConfigStore;

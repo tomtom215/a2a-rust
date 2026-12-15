@@ -48,10 +48,13 @@ async fn a_refused_token_endpoint_is_retryable() {
     let port = closed_port().await;
     let provider =
         OAuth2ClientCredentials::new(format!("http://127.0.0.1:{port}/token"), "cid", "csec");
-    let err = tokio::time::timeout(Duration::from_secs(10), provider.access_token())
-        .await
-        .expect("a refused connection answers at once")
-        .expect_err("nothing listens");
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        provider.access_token(&a2a_protocol_client::AuthContext::new()),
+    )
+    .await
+    .expect("a refused connection answers at once")
+    .expect_err("nothing listens");
     assert_transient(err);
 }
 

@@ -47,6 +47,161 @@ pub const NOTIFICATION_TOKEN_HEADER_UNPREFIXED: &str = "a2a-notification-token";
 /// still being retried when the process stops is lost.
 pub const DELIVERY_ID_HEADER: &str = "a2a-delivery-id";
 
+/// Standard Webhooks message identifier header (`webhook-id`).
+///
+/// When webhook signing is enabled on [`HttpPushSender`](super::HttpPushSender),
+/// this header carries the same delivery id as [`DELIVERY_ID_HEADER`].
+pub const WEBHOOK_ID_HEADER: &str = "webhook-id";
+
+/// Standard Webhooks Unix timestamp (seconds) header (`webhook-timestamp`).
+pub const WEBHOOK_TIMESTAMP_HEADER: &str = "webhook-timestamp";
+
+/// Standard Webhooks HMAC signature header (`webhook-signature`), carrying
+/// space-delimited `<version>,<base64>` signatures (e.g. `v1,<hmac-sha256>`
+/// and/or `v1-sha384,<hmac-sha384>`).
+pub const WEBHOOK_SIGNATURE_HEADER: &str = "webhook-signature";
+
+/// HMAC algorithm used by [`WebhookSigningConfig`] to sign outbound push
+/// notifications under the Standard Webhooks signing format
+/// (`"{webhook-id}.{webhook-timestamp}.{body}"`).
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum WebhookSigningAlg {
+    /// Standard Webhooks `v1` (`HMAC-SHA-256`, default).
+    #[default]
+    HmacSha256,
+    /// CNSA 2.0 `v1-sha384` (`HMAC-SHA-384`).
+    HmacSha384,
+    /// Dual signatures (`v1,<sha256> v1-sha384,<sha384>`) for seamless migration
+    /// from SHA-256 to CNSA 2.0 SHA-384 receivers.
+    DualSha256AndSha384,
+}
+
+/// Cryptographic signing configuration for outbound [`HttpPushSender`](super::HttpPushSender)
+/// webhook deliveries (Standard Webhooks `webhook-id`, `webhook-timestamp`,
+/// `webhook-signature`).
+///
+/// The shared secret is held in a [`zeroize::Zeroizing`] buffer (wiped on drop)
+/// and redacted from [`std::fmt::Debug`].
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+#[derive(Clone)]
+pub struct WebhookSigningConfig {
+    secret: zeroize::Zeroizing<Vec<u8>>,
+    alg: WebhookSigningAlg,
+}
+
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+impl std::fmt::Debug for WebhookSigningConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebhookSigningConfig")
+            .field("secret", &"<redacted>")
+            .field("alg", &self.alg)
+            .finish()
+    }
+}
+
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+impl WebhookSigningConfig {
+    /// Creates a Standard Webhooks `v1` (`HMAC-SHA-256`) signing config from
+    /// raw secret bytes (prefer at least 32 bytes / 256 bits of entropy).
+    #[must_use]
+    pub fn new(secret: impl Into<Vec<u8>>) -> Self {
+        Self {
+            secret: zeroize::Zeroizing::new(secret.into()),
+            alg: WebhookSigningAlg::HmacSha256,
+        }
+    }
+
+    /// Creates a CNSA 2.0 `v1-sha384` (`HMAC-SHA-384`) signing config from raw
+    /// secret bytes (prefer at least 48 bytes / 384 bits of entropy).
+    #[must_use]
+    pub fn cnsa20(secret: impl Into<Vec<u8>>) -> Self {
+        Self {
+            secret: zeroize::Zeroizing::new(secret.into()),
+            alg: WebhookSigningAlg::HmacSha384,
+        }
+    }
+
+    /// Parses a Standard Webhooks `whsec_<base64>` secret string.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the string is not valid base64 or decodes to empty bytes.
+    pub fn from_whsec(whsec: &str) -> Result<Self, String> {
+        use base64::Engine as _;
+        let encoded = whsec.strip_prefix("whsec_").unwrap_or(whsec);
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|e| format!("invalid base64 in webhook signing secret: {e}"))?;
+        if decoded.is_empty() {
+            return Err("webhook signing secret must not be empty".to_owned());
+        }
+        Ok(Self::new(decoded))
+    }
+
+    /// Selects the signing algorithm (default: [`WebhookSigningAlg::HmacSha256`]).
+    #[must_use]
+    pub const fn with_algorithm(mut self, alg: WebhookSigningAlg) -> Self {
+        self.alg = alg;
+        self
+    }
+
+    /// Returns the configured signing algorithm.
+    #[must_use]
+    pub const fn algorithm(&self) -> WebhookSigningAlg {
+        self.alg
+    }
+
+    /// Computes the `webhook-signature` header value over
+    /// `"{msg_id}.{timestamp_secs}.{body}"`.
+    #[must_use]
+    pub fn sign_header(&self, msg_id: &str, timestamp_secs: i64, body: &[u8]) -> String {
+        use base64::Engine as _;
+        let ts = timestamp_secs.to_string();
+        let mut payload = Vec::with_capacity(msg_id.len() + ts.len() + body.len() + 2);
+        payload.extend_from_slice(msg_id.as_bytes());
+        payload.push(b'.');
+        payload.extend_from_slice(ts.as_bytes());
+        payload.push(b'.');
+        payload.extend_from_slice(body);
+
+        match self.alg {
+            WebhookSigningAlg::HmacSha256 => {
+                let key =
+                    crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &self.secret);
+                let tag = crate::crypto::hmac::sign(&key, &payload);
+                format!(
+                    "v1,{}",
+                    base64::engine::general_purpose::STANDARD.encode(tag.as_ref())
+                )
+            }
+            WebhookSigningAlg::HmacSha384 => {
+                let key =
+                    crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA384, &self.secret);
+                let tag = crate::crypto::hmac::sign(&key, &payload);
+                format!(
+                    "v1-sha384,{}",
+                    base64::engine::general_purpose::STANDARD.encode(tag.as_ref())
+                )
+            }
+            WebhookSigningAlg::DualSha256AndSha384 => {
+                let k256 =
+                    crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA256, &self.secret);
+                let t256 = crate::crypto::hmac::sign(&k256, &payload);
+                let k384 =
+                    crate::crypto::hmac::Key::new(crate::crypto::hmac::HMAC_SHA384, &self.secret);
+                let t384 = crate::crypto::hmac::sign(&k384, &payload);
+                format!(
+                    "v1,{} v1-sha384,{}",
+                    base64::engine::general_purpose::STANDARD.encode(t256.as_ref()),
+                    base64::engine::general_purpose::STANDARD.encode(t384.as_ref()),
+                )
+            }
+        }
+    }
+}
+
 /// Reads the delivery id from a webhook request's headers
 /// ([`DELIVERY_ID_HEADER`]).
 ///

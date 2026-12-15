@@ -65,8 +65,13 @@ const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
 const ML_DSA_87_SIGNATURE_LEN: usize = 4627;
 const ML_DSA_SEED_LEN: usize = 32;
 
-use super::{AuthenticatedPrincipal, BEARER_CHALLENGE, auth_rejected, extract_bearer};
-use crate::call_context::CallContext;
+use super::dpop::DpopVerifier;
+use super::spiffe::SpiffeId;
+use super::{
+    AuthenticatedPrincipal, BEARER_CHALLENGE, auth_rejected, constant_time_eq, extract_bearer,
+    extract_dpop_token,
+};
+use crate::call_context::{CallContext, PrincipalClaims};
 use crate::interceptor::ServerInterceptor;
 
 /// Default clock-skew leeway applied to `exp`/`nbf` checks.
@@ -140,10 +145,16 @@ impl VerifyKey {
 
 #[derive(Clone)]
 enum KeyMaterial {
-    /// RSA public key in PKCS#1 `RSAPublicKey` DER form, for RS256.
+    /// RSA public key in PKCS#1 `RSAPublicKey` DER form, for RS256 / PS256.
     Rsa(Vec<u8>),
     /// EC P-256 public key as the uncompressed point `0x04 || x || y`, for ES256.
     EcP256(Vec<u8>),
+    /// EC P-384 public key as the uncompressed point `0x04 || x || y`, for ES384.
+    EcP384(Vec<u8>),
+    /// EC P-521 public key as the uncompressed point `0x04 || x || y`, for ES512.
+    EcP521(Vec<u8>),
+    /// Ed25519 raw 32-byte public key (`kty: "OKP"`, `crv: "Ed25519"`), for `EdDSA`.
+    Ed25519(Vec<u8>),
     /// FIPS 204 / RFC 9964 `ML-DSA-44` raw public key (1,312 bytes).
     MlDsa44(Vec<u8>),
     /// FIPS 204 / RFC 9964 `ML-DSA-65` raw public key (1,952 bytes).
@@ -198,6 +209,7 @@ impl Jwks {
     /// Returns an [`A2aError`] when the document is not valid JSON, a member
     /// has the wrong type (`key_ops` that is not an array of strings), or a
     /// loaded key's parameters are malformed.
+    #[allow(clippy::too_many_lines)]
     pub fn from_json(json: &[u8]) -> A2aResult<Self> {
         fn de_opt_zeroizing<'de, D>(de: D) -> Result<Option<zeroize::Zeroizing<String>>, D::Error>
         where
@@ -277,6 +289,39 @@ impl Jwks {
                         return Err(A2aError::invalid_params("EC JWK missing x/y"));
                     };
                     jwks = jwks.with_ec_p256_declared(k.kid, k.alg, x, y)?;
+                }
+                "EC" if k.crv.as_deref() == Some("P-384") => {
+                    if k.public_key.is_some() || k.private_key.is_some() {
+                        return Err(A2aError::invalid_params(
+                            "EC JWK must not carry AKP pub/priv members",
+                        ));
+                    }
+                    let (Some(x), Some(y)) = (k.x.as_deref(), k.y.as_deref()) else {
+                        return Err(A2aError::invalid_params("EC P-384 JWK missing x/y"));
+                    };
+                    jwks = jwks.with_ec_p384_declared(k.kid, k.alg, x, y)?;
+                }
+                "EC" if k.crv.as_deref() == Some("P-521") => {
+                    if k.public_key.is_some() || k.private_key.is_some() {
+                        return Err(A2aError::invalid_params(
+                            "EC JWK must not carry AKP pub/priv members",
+                        ));
+                    }
+                    let (Some(x), Some(y)) = (k.x.as_deref(), k.y.as_deref()) else {
+                        return Err(A2aError::invalid_params("EC P-521 JWK missing x/y"));
+                    };
+                    jwks = jwks.with_ec_p521_declared(k.kid, k.alg, x, y)?;
+                }
+                "OKP" if k.crv.as_deref() == Some("Ed25519") => {
+                    if k.public_key.is_some() || k.private_key.is_some() {
+                        return Err(A2aError::invalid_params(
+                            "OKP JWK must not carry AKP pub/priv members",
+                        ));
+                    }
+                    let Some(x) = k.x.as_deref() else {
+                        return Err(A2aError::invalid_params("OKP Ed25519 JWK missing x"));
+                    };
+                    jwks = jwks.with_ed25519_declared(k.kid, k.alg, x)?;
                 }
                 "AKP" => {
                     if k.crv.is_some()
@@ -375,6 +420,111 @@ impl Jwks {
             alg,
             issuer: None,
             material: KeyMaterial::EcP256(point),
+        });
+        Ok(self)
+    }
+
+    /// Adds an EC P-384 verification key (`ES384`) from base64url `x` and `y`
+    /// (48 bytes each).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`] when `x`/`y` are invalid base64url or not 48 bytes.
+    pub fn with_ec_p384(self, kid: impl Into<String>, x: &str, y: &str) -> A2aResult<Self> {
+        self.with_ec_p384_declared(Some(kid.into()), None, x, y)
+    }
+
+    fn with_ec_p384_declared(
+        mut self,
+        kid: Option<String>,
+        alg: Option<String>,
+        x: &str,
+        y: &str,
+    ) -> A2aResult<Self> {
+        let x = b64url(x, "EC P-384 x")?;
+        let y = b64url(y, "EC P-384 y")?;
+        if x.len() != 48 || y.len() != 48 {
+            return Err(A2aError::invalid_params(
+                "EC P-384 coordinates must be 48 bytes each",
+            ));
+        }
+        let mut point = Vec::with_capacity(97);
+        point.push(0x04);
+        point.extend_from_slice(&x);
+        point.extend_from_slice(&y);
+        self.keys.push(VerifyKey {
+            kid,
+            alg,
+            issuer: None,
+            material: KeyMaterial::EcP384(point),
+        });
+        Ok(self)
+    }
+
+    /// Adds an EC P-521 verification key (`ES512`) from base64url `x` and `y`
+    /// (66 bytes each).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`] when `x`/`y` are invalid base64url or not 66 bytes.
+    pub fn with_ec_p521(self, kid: impl Into<String>, x: &str, y: &str) -> A2aResult<Self> {
+        self.with_ec_p521_declared(Some(kid.into()), None, x, y)
+    }
+
+    fn with_ec_p521_declared(
+        mut self,
+        kid: Option<String>,
+        alg: Option<String>,
+        x: &str,
+        y: &str,
+    ) -> A2aResult<Self> {
+        let x = b64url(x, "EC P-521 x")?;
+        let y = b64url(y, "EC P-521 y")?;
+        if x.len() != 66 || y.len() != 66 {
+            return Err(A2aError::invalid_params(
+                "EC P-521 coordinates must be 66 bytes each",
+            ));
+        }
+        let mut point = Vec::with_capacity(133);
+        point.push(0x04);
+        point.extend_from_slice(&x);
+        point.extend_from_slice(&y);
+        self.keys.push(VerifyKey {
+            kid,
+            alg,
+            issuer: None,
+            material: KeyMaterial::EcP521(point),
+        });
+        Ok(self)
+    }
+
+    /// Adds an Ed25519 verification key (`EdDSA`, RFC 8037 `kty: "OKP"`,
+    /// `crv: "Ed25519"`) from base64url `x` (32 bytes).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`] when `x` is invalid base64url or not 32 bytes.
+    pub fn with_ed25519(self, kid: impl Into<String>, x: &str) -> A2aResult<Self> {
+        self.with_ed25519_declared(Some(kid.into()), None, x)
+    }
+
+    fn with_ed25519_declared(
+        mut self,
+        kid: Option<String>,
+        alg: Option<String>,
+        x: &str,
+    ) -> A2aResult<Self> {
+        let raw = b64url(x, "OKP Ed25519 x")?;
+        if raw.len() != 32 {
+            return Err(A2aError::invalid_params(
+                "Ed25519 public key must be 32 bytes",
+            ));
+        }
+        self.keys.push(VerifyKey {
+            kid,
+            alg,
+            issuer: None,
+            material: KeyMaterial::Ed25519(raw),
         });
         Ok(self)
     }
@@ -518,6 +668,7 @@ pub const MIN_HS256_SECRET_LEN: usize = 32;
 /// API) let any of its tokens in. Until this release both checks were
 /// skipped when unset.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct JwtValidator {
     issuers: HashSet<String>,
     audiences: HashSet<String>,
@@ -537,6 +688,15 @@ pub struct JwtValidator {
     hs256_secret: Option<Arc<zeroize::Zeroizing<Vec<u8>>>>,
     /// Cryptographic algorithm policy enforced on incoming JWT signatures.
     signature_policy: SignaturePolicy,
+    /// Optional explicit custom claim name read into `PrincipalClaims::org_id`.
+    org_id_claim: Option<String>,
+    /// When `true`, every JWT MUST carry `cnf.x5t#S256` matching the client's
+    /// mutual-TLS leaf certificate (RFC 8705).
+    require_mtls_binding: bool,
+    /// Allowed SPIFFE trust domains when validating SPIFFE JWT-SVIDs. When
+    /// non-empty, every token's `sub` MUST parse as a valid SPIFFE ID whose
+    /// trust domain is in this set.
+    spiffe_trust_domains: HashSet<String>,
 }
 
 impl std::fmt::Debug for JwtValidator {
@@ -555,6 +715,9 @@ impl std::fmt::Debug for JwtValidator {
                 &self.hs256_secret.as_ref().map(|_| "<redacted>"),
             )
             .field("signature_policy", &self.signature_policy)
+            .field("org_id_claim", &self.org_id_claim)
+            .field("require_mtls_binding", &self.require_mtls_binding)
+            .field("spiffe_trust_domains", &self.spiffe_trust_domains)
             .finish()
     }
 }
@@ -582,7 +745,46 @@ impl JwtValidator {
             required_typ: None,
             hs256_secret: None,
             signature_policy: SignaturePolicy::HybridOrClassical,
+            org_id_claim: None,
+            require_mtls_binding: false,
+            spiffe_trust_domains: HashSet::new(),
         }
+    }
+
+    /// Configures a custom JWT claim name whose string value populates
+    /// [`PrincipalClaims::org_id`] (default checks `"org_id"`, `"tid"`,
+    /// `"tenant_id"`, `"tenant"` in order).
+    #[must_use]
+    pub fn with_org_id_claim(mut self, claim: impl Into<String>) -> Self {
+        self.org_id_claim = Some(claim.into());
+        self
+    }
+
+    /// Requires every JWT to carry an RFC 8705 `cnf.x5t#S256` confirmation
+    /// thumbprint matching the SHA-256 of the caller's mutual-TLS leaf
+    /// certificate.
+    ///
+    /// Even without calling this method, any JWT that *does* carry
+    /// `cnf.x5t#S256` is strictly verified against the peer certificate
+    /// (failing closed if absent or mismatched).
+    #[must_use]
+    pub const fn require_mtls_binding(mut self) -> Self {
+        self.require_mtls_binding = true;
+        self
+    }
+
+    /// Enables SPIFFE JWT-SVID validation for `trust_domain`: every token's
+    /// `sub` MUST be a valid `spiffe://<trust-domain>/<workload>` URI whose
+    /// trust domain is in the allowlist.
+    ///
+    /// Also relaxes `iss` checking when no explicit issuer was configured,
+    /// because SPIFFE JWT-SVIDs do not require an `iss` claim (the trust
+    /// domain is carried inside `sub` and verified by the trust bundle JWKS).
+    #[must_use]
+    pub fn with_spiffe_trust_domain(mut self, trust_domain: impl Into<String>) -> Self {
+        self.spiffe_trust_domains.insert(trust_domain.into());
+        self.any_issuer = true;
+        self
     }
 
     /// Sets the [`SignaturePolicy`] governing which JWT signature algorithms
@@ -787,10 +989,24 @@ impl JwtValidator {
     /// *why* a token was rejected leaks to the caller.
     /// [`ValidateOutcome::InsufficientScope`] only for a token that passed
     /// every other check.
+    #[cfg(test)]
     pub(crate) fn validate(
         &self,
         token: &str,
         jwks: &Jwks,
+    ) -> Result<AuthenticatedPrincipal, ValidateOutcome> {
+        self.validate_with_context(token, jwks, None, None, false, None)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn validate_with_context(
+        &self,
+        token: &str,
+        jwks: &Jwks,
+        peer_cert_der: Option<&[u8]>,
+        dpop_verifier: Option<&DpopVerifier>,
+        used_dpop_scheme: bool,
+        dpop_proof_header: Option<&str>,
     ) -> Result<AuthenticatedPrincipal, ValidateOutcome> {
         let parts: Vec<&str> = token.split('.').collect();
         if parts.len() != 3 {
@@ -825,7 +1041,8 @@ impl JwtValidator {
                     .map_err(|_| ValidateOutcome::Rejected)?;
                 None
             }
-            "RS256" | "ES256" | ALG_ML_DSA_44 | ALG_ML_DSA_65 | ALG_ML_DSA_87 => {
+            "RS256" | "PS256" | "ES256" | "ES384" | "ES512" | "EdDSA" | ALG_ML_DSA_44
+            | ALG_ML_DSA_65 | ALG_ML_DSA_87 => {
                 let (candidates, kid_matched) = jwks.candidates(header.kid.as_deref());
                 if candidates.is_empty() {
                     // No keys at all → signal a possible rotation to the caller.
@@ -849,7 +1066,17 @@ impl JwtValidator {
         };
 
         // Signature verified — now the claims.
-        let claims: JwtClaims = decode_json(claims_b64).map_err(|()| ValidateOutcome::Rejected)?;
+        // Deserialize `JwtClaims` directly from the decoded bytes AND enforce
+        // unique keys across all top-level JWT claims (RFC 7519 §4) so duplicate
+        // members (including `iss`, `aud`, `exp`, `org_id`, `roles`, or custom
+        // claims) are always rejected.
+        let claims_bytes = URL_SAFE_NO_PAD
+            .decode(claims_b64)
+            .map_err(|_| ValidateOutcome::Rejected)?;
+        let claims: JwtClaims =
+            serde_json::from_slice(&claims_bytes).map_err(|_| ValidateOutcome::Rejected)?;
+        let claims_map: UniqueJsonObject =
+            serde_json::from_slice(&claims_bytes).map_err(|_| ValidateOutcome::Rejected)?;
         // RFC 8725 §3.8: verify that the cryptographically verifying key
         // belongs to the token's claimed issuer whenever the key is issuer-bound.
         if let Some(keys) = verifying_keys
@@ -861,7 +1088,53 @@ impl JwtValidator {
         }
         self.check_claims(&claims)
             .map_err(|()| ValidateOutcome::Rejected)?;
-        let missing = self.missing_scopes(claims.scope.as_deref().unwrap_or_default());
+
+        // SPIFFE JWT-SVID validation when trust domains are configured.
+        let spiffe_domain = if self.spiffe_trust_domains.is_empty() {
+            None
+        } else {
+            let sub = claims.sub.as_deref().ok_or(ValidateOutcome::Rejected)?;
+            let spiffe = SpiffeId::parse(sub).ok_or(ValidateOutcome::Rejected)?;
+            if !self.spiffe_trust_domains.contains(spiffe.trust_domain()) {
+                return Err(ValidateOutcome::Rejected);
+            }
+            Some(spiffe.trust_domain().to_owned())
+        };
+
+        // RFC 8705 mTLS certificate-bound JWT (`cnf.x5t#S256`).
+        let expected_x5t = claims.cnf.as_ref().and_then(|c| c.x5t_s256.as_deref());
+        if self.require_mtls_binding || expected_x5t.is_some() {
+            let want = expected_x5t.ok_or(ValidateOutcome::Rejected)?;
+            let cert_der = peer_cert_der.ok_or(ValidateOutcome::Rejected)?;
+            let actual = URL_SAFE_NO_PAD.encode(
+                crate::crypto::digest::digest(&crate::crypto::digest::SHA256, cert_der).as_ref(),
+            );
+            if !constant_time_eq(actual.as_bytes(), want.as_bytes()) {
+                return Err(ValidateOutcome::Rejected);
+            }
+        }
+
+        // RFC 9449 DPoP sender-constrained token (`cnf.jkt` or `Authorization: DPoP`).
+        let expected_jkt = claims.cnf.as_ref().and_then(|c| c.jkt.as_deref());
+        if used_dpop_scheme || expected_jkt.is_some() {
+            // A DPoP-bound token (`cnf.jkt`) MUST NOT be accepted as a plain Bearer token
+            // without verifying a matching DPoP proof!
+            let verifier = dpop_verifier.ok_or(ValidateOutcome::Rejected)?;
+            let proof = dpop_proof_header.ok_or(ValidateOutcome::Rejected)?;
+            verifier
+                .verify_proof(proof, token, expected_jkt, None, self.signature_policy)
+                .map_err(|()| ValidateOutcome::Rejected)?;
+        }
+
+        let mut granted_scopes = claims.scope.unwrap_or_default();
+        if let Some(scp) = claims.scp {
+            for s in scp {
+                if !granted_scopes.contains(&s) {
+                    granted_scopes.push(s);
+                }
+            }
+        }
+        let missing = self.missing_scopes(&granted_scopes);
         if !missing.is_empty() {
             return Err(ValidateOutcome::InsufficientScope(missing));
         }
@@ -875,10 +1148,20 @@ impl JwtValidator {
                 "JWT verified using classical-only signature algorithm; plan migration to ML-DSA-65 or ML-DSA-87"
             );
         }
+        let principal_claims = build_principal_claims(
+            &claims_map.0,
+            claims.sub.clone(),
+            claims.iss.clone(),
+            claims.aud.unwrap_or_default(),
+            granted_scopes,
+            self.org_id_claim.as_deref(),
+            spiffe_domain,
+        );
         Ok(AuthenticatedPrincipal {
             subject: claims.sub,
             issuer: claims.iss,
             actors,
+            claims: principal_claims,
         })
     }
 
@@ -1019,6 +1302,16 @@ where
 }
 
 #[derive(serde::Deserialize)]
+struct ConfirmationClaim {
+    /// RFC 8705 §3.1 mutual-TLS X.509 certificate SHA-256 thumbprint.
+    #[serde(rename = "x5t#S256", default)]
+    x5t_s256: Option<String>,
+    /// RFC 9449 §6.1 `DPoP` public JWK SHA-256 thumbprint.
+    #[serde(default)]
+    jkt: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
 struct JwtClaims {
     #[serde(default)]
     iss: Option<String>,
@@ -1035,9 +1328,129 @@ struct JwtClaims {
     iat: Option<Duration>,
     #[serde(default, deserialize_with = "de_scope")]
     scope: Option<Vec<String>>,
+    /// Alternative `OAuth2` scope claim used by Entra ID / Okta (`scp`).
+    #[serde(default, deserialize_with = "de_scope")]
+    scp: Option<Vec<String>>,
     /// RFC 8693 §4.1 actor chain, read by [`super::actors`].
     #[serde(default)]
     act: Option<serde_json::Value>,
+    /// RFC 7800 confirmation claim (`cnf.x5t#S256` / `cnf.jkt`).
+    #[serde(default)]
+    cnf: Option<ConfirmationClaim>,
+}
+
+/// JSON object deserializer that rejects duplicate top-level keys (RFC 7519 §4).
+struct UniqueJsonObject(serde_json::Map<String, serde_json::Value>);
+
+impl<'de> serde::Deserialize<'de> for UniqueJsonObject {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = UniqueJsonObject;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object with unique claim names")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut out = serde_json::Map::new();
+                while let Some((key, value)) = map.next_entry::<String, serde_json::Value>()? {
+                    if out.contains_key(&key) {
+                        return Err(serde::de::Error::custom(format!(
+                            "duplicate JWT claim member {key:?}"
+                        )));
+                    }
+                    out.insert(key, value);
+                }
+                Ok(UniqueJsonObject(out))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+fn build_principal_claims(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    sub: Option<String>,
+    iss: Option<String>,
+    aud: Vec<String>,
+    scopes: Vec<String>,
+    org_id_claim: Option<&str>,
+    spiffe_domain: Option<String>,
+) -> PrincipalClaims {
+    let mut roles = Vec::new();
+    let mut org_id = None;
+    let mut custom = serde_json::Map::new();
+
+    // Extract roles from common enterprise claims (`roles`, `role`, `groups`).
+    for key in ["roles", "role", "groups"] {
+        if let Some(val) = obj.get(key) {
+            match val {
+                serde_json::Value::String(s) if !s.is_empty() => {
+                    if !roles.contains(s) {
+                        roles.push(s.clone());
+                    }
+                }
+                serde_json::Value::Array(arr) => {
+                    for item in arr {
+                        if let Some(s) = item.as_str()
+                            && !s.is_empty()
+                            && !roles.iter().any(|r| r == s)
+                        {
+                            roles.push(s.to_owned());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // Extract org_id from explicit configured claim or standard enterprise tenant claims.
+    if let Some(claim_name) = org_id_claim {
+        org_id = obj
+            .get(claim_name)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+    } else {
+        for candidate in ["org_id", "tid", "tenant_id", "tenant"] {
+            if let Some(val) = obj
+                .get(candidate)
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                org_id = Some(val.to_owned());
+                break;
+            }
+        }
+    }
+    for (k, v) in obj {
+        if !matches!(
+            k.as_str(),
+            "iss" | "sub" | "aud" | "exp" | "nbf" | "iat" | "scope" | "scp"
+        ) {
+            custom.insert(k.clone(), v.clone());
+        }
+    }
+    if org_id.is_none() {
+        org_id = spiffe_domain;
+    }
+
+    let mut claims = PrincipalClaims::new()
+        .with_aud(aud)
+        .with_scopes(scopes)
+        .with_roles(roles);
+    claims.sub = sub;
+    claims.iss = iss;
+    claims.org_id = org_id;
+    claims.custom = custom;
+    claims
 }
 
 /// Validates RFC 7517 §4.3 `key_ops` for signature verification: non-empty,
@@ -1266,6 +1679,10 @@ struct CachedJwks {
 pub struct JwtAuthInterceptor {
     validator: JwtValidator,
     keys: KeySource,
+    dpop: Option<DpopVerifier>,
+    require_dpop: bool,
+    #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
+    forwarded_cert: Option<super::forwarded_cert::ForwardedClientCert>,
 }
 
 impl std::fmt::Debug for JwtAuthInterceptor {
@@ -1279,7 +1696,9 @@ impl std::fmt::Debug for JwtAuthInterceptor {
                     KeySource::Remote(_) => "remote-jwks",
                 },
             )
-            .finish()
+            .field("dpop_enabled", &self.dpop.is_some())
+            .field("require_dpop", &self.require_dpop)
+            .finish_non_exhaustive()
     }
 }
 
@@ -1294,6 +1713,10 @@ impl JwtAuthInterceptor {
         Self {
             validator,
             keys: KeySource::Static(jwks),
+            dpop: None,
+            require_dpop: false,
+            #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
+            forwarded_cert: None,
         }
     }
 
@@ -1356,6 +1779,10 @@ impl JwtAuthInterceptor {
                 refetch_interval: DEFAULT_JWKS_REFETCH_INTERVAL,
                 fetch_budget: DEFAULT_JWKS_FETCH_BUDGET,
             })),
+            dpop: None,
+            require_dpop: false,
+            #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
+            forwarded_cert: None,
         }
     }
 
@@ -1454,21 +1881,92 @@ impl JwtAuthInterceptor {
         self
     }
 
+    /// Enables RFC 9449 `DPoP` proof verification (`Authorization: DPoP <jwt>`
+    /// plus `DPoP: <proof>`).
+    ///
+    /// Tokens carrying `cnf.jkt` are verified against the request's `DPoP`
+    /// proof; plain `Bearer` tokens without `cnf.jkt` continue to be accepted
+    /// unless [`require_dpop`](Self::require_dpop) is used.
+    #[must_use]
+    pub fn with_dpop(mut self, verifier: DpopVerifier) -> Self {
+        self.dpop = Some(verifier);
+        self
+    }
+
+    /// Requires every request to present an RFC 9449 DPoP-bound token
+    /// (`Authorization: DPoP <jwt>` + valid `DPoP` proof header matching
+    /// `cnf.jkt`).
+    #[must_use]
+    pub fn require_dpop(mut self, verifier: DpopVerifier) -> Self {
+        self.dpop = Some(verifier);
+        self.require_dpop = true;
+        self
+    }
+
+    /// Allows RFC 8705 mTLS-bound JWT verification (`cnf.x5t#S256`) to fall
+    /// back to a forwarded client certificate from a trusted TLS-terminating
+    /// proxy when the listener itself did not terminate mTLS.
+    #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
+    #[must_use]
+    pub fn with_forwarded_client_cert(
+        mut self,
+        forwarded: super::forwarded_cert::ForwardedClientCert,
+    ) -> Self {
+        self.forwarded_cert = Some(forwarded);
+        self
+    }
+
+    fn peer_cert_der(&self, ctx: &CallContext) -> Option<Vec<u8>> {
+        let direct = ctx.peer_certificate();
+        #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
+        {
+            direct.or_else(|| {
+                self.forwarded_cert
+                    .as_ref()
+                    .and_then(|fwd| fwd.certificate(ctx))
+            })
+        }
+        #[cfg(not(any(feature = "tls-rustls", feature = "grpc-tls")))]
+        {
+            direct
+        }
+    }
+
     async fn authenticate(&self, ctx: &CallContext) -> A2aResult<AuthenticatedPrincipal> {
         let header = ctx
             .http_headers()
             .get("authorization")
             .ok_or_else(|| auth_rejected(BEARER_CHALLENGE))?;
-        let token = extract_bearer(header).ok_or_else(|| auth_rejected(BEARER_CHALLENGE))?;
+        let (token, used_dpop_scheme) = if let Some(dpop_tok) = extract_dpop_token(header) {
+            if self.dpop.is_none() {
+                return Err(auth_rejected(BEARER_CHALLENGE));
+            }
+            (dpop_tok, true)
+        } else if !self.require_dpop {
+            let bearer = extract_bearer(header).ok_or_else(|| auth_rejected(BEARER_CHALLENGE))?;
+            (bearer, false)
+        } else {
+            return Err(auth_rejected("DPoP realm=\"a2a\""));
+        };
+        let peer_cert = self.peer_cert_der(ctx);
+        let dpop_proof = ctx.http_headers().get("dpop").map(String::as_str);
+
+        let validate = |jwks: &Jwks| {
+            self.validator.validate_with_context(
+                token,
+                jwks,
+                peer_cert.as_deref(),
+                self.dpop.as_ref(),
+                used_dpop_scheme,
+                dpop_proof,
+            )
+        };
 
         match &self.keys {
-            KeySource::Static(jwks) => self
-                .validator
-                .validate(token, jwks)
-                .map_err(ValidateOutcome::into_error),
+            KeySource::Static(jwks) => validate(jwks).map_err(ValidateOutcome::into_error),
             KeySource::Remote(remote) => {
                 let (jwks, seen_generation) = remote.get().await?;
-                match self.validator.validate(token, &jwks) {
+                match validate(&jwks) {
                     Ok(principal) => Ok(principal),
                     Err(ValidateOutcome::KeyMiss) => {
                         // Possible key rotation: refetch, unless a fetch was
@@ -1478,9 +1976,7 @@ impl JwtAuthInterceptor {
                         let Some(fresh) = remote.refetch(seen_generation).await else {
                             return Err(ValidateOutcome::KeyMiss.into_error());
                         };
-                        self.validator
-                            .validate(token, &fresh)
-                            .map_err(ValidateOutcome::into_error)
+                        validate(&fresh).map_err(ValidateOutcome::into_error)
                     }
                     Err(other) => Err(other.into_error()),
                 }
@@ -1517,6 +2013,7 @@ impl ServerInterceptor for JwtAuthInterceptor {
             if !principal.actors.is_empty() {
                 ctx.set_actors(principal.actors);
             }
+            ctx.set_principal_claims(principal.claims);
             ctx.set_auth_scheme("jwt");
             Ok(())
         })
@@ -2237,6 +2734,26 @@ fn ml_dsa_material(alg: &str, raw: &[u8]) -> A2aResult<KeyMaterial> {
     }
 }
 
+/// Marker error returned by [`verify_jwk_value`] when a JWK cannot be parsed.
+pub(super) struct VerifyMaterialError;
+
+/// Parses a single public JWK JSON value and verifies `sig` over `msg` using
+/// `alg` (used by RFC 9449 `DPoP` proof verification).
+pub(super) fn verify_jwk_value(
+    jwk: &serde_json::Value,
+    alg: &str,
+    msg: &[u8],
+    sig: &[u8],
+) -> Result<bool, VerifyMaterialError> {
+    let wrapped = serde_json::json!({ "keys": [jwk] });
+    let bytes = serde_json::to_vec(&wrapped).map_err(|_| VerifyMaterialError)?;
+    let jwks = Jwks::from_json(&bytes).map_err(|_| VerifyMaterialError)?;
+    let Some(key) = jwks.keys.first() else {
+        return Err(VerifyMaterialError);
+    };
+    Ok(key.verifies(alg, msg, sig))
+}
+
 fn verify_asymmetric(alg: &str, key: &KeyMaterial, msg: &[u8], sig: &[u8]) -> bool {
     match (alg, key) {
         ("RS256", KeyMaterial::Rsa(der)) => signature::UnparsedPublicKey::new(
@@ -2245,8 +2762,29 @@ fn verify_asymmetric(alg: &str, key: &KeyMaterial, msg: &[u8], sig: &[u8]) -> bo
         )
         .verify(msg, sig)
         .is_ok(),
+        ("PS256", KeyMaterial::Rsa(der)) => {
+            signature::UnparsedPublicKey::new(&signature::RSA_PSS_2048_8192_SHA256, der.as_slice())
+                .verify(msg, sig)
+                .is_ok()
+        }
         ("ES256", KeyMaterial::EcP256(point)) => {
             signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, point.as_slice())
+                .verify(msg, sig)
+                .is_ok()
+        }
+        ("ES384", KeyMaterial::EcP384(point)) => {
+            signature::UnparsedPublicKey::new(&signature::ECDSA_P384_SHA384_FIXED, point.as_slice())
+                .verify(msg, sig)
+                .is_ok()
+        }
+        #[cfg(feature = "crypto-aws-lc-rs")]
+        ("ES512", KeyMaterial::EcP521(point)) => {
+            signature::UnparsedPublicKey::new(&signature::ECDSA_P521_SHA512_FIXED, point.as_slice())
+                .verify(msg, sig)
+                .is_ok()
+        }
+        ("EdDSA", KeyMaterial::Ed25519(pk)) => {
+            signature::UnparsedPublicKey::new(&signature::ED25519, pk.as_slice())
                 .verify(msg, sig)
                 .is_ok()
         }
@@ -2271,8 +2809,8 @@ fn verify_asymmetric(alg: &str, key: &KeyMaterial, msg: &[u8], sig: &[u8]) -> bo
                     .verify(msg, sig)
                     .is_ok()
         }
-        // Algorithm/key-type mismatch (or ML-DSA without crypto-aws-lc-rs) never
-        // verifies — fail-closed confusion-attack defense.
+        // Algorithm/key-type mismatch (or ES512/ML-DSA without crypto-aws-lc-rs)
+        // never verifies — fail-closed confusion-attack defense.
         _ => false,
     }
 }
@@ -2901,7 +3439,7 @@ mod tests {
             r#"{{"keys":[
                 {{"kty":"RSA","kid":"enc1","use":"enc","n":"{RS256_N}","e":"{RS256_E}"}},
                 {{"kty":"oct","kid":"sym","k":"abc"}},
-                {{"kty":"EC","crv":"P-384","kid":"e384","x":"{ES256_X}","y":"{ES256_Y}"}},
+                {{"kty":"EC","crv":"secp256k1","kid":"eunk","x":"{ES256_X}","y":"{ES256_Y}"}},
                 {{"kty":"RSA","kid":"sig1","use":"sig","n":"{RS256_N}","e":"{RS256_E}"}}
             ]}}"#
         );
@@ -2995,7 +3533,9 @@ mod tests {
             nbf: nbf.map(Duration::from_secs),
             iat: None,
             scope: None,
+            scp: None,
             act: None,
+            cnf: None,
         }
     }
 

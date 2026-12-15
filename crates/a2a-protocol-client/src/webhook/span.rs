@@ -85,9 +85,13 @@ const fn kind(rejection: WebhookRejection) -> &'static str {
         WebhookRejection::MissingToken => "missing_token",
         WebhookRejection::UnknownToken => "unknown_token",
         WebhookRejection::BadAuthorization => "bad_authorization",
+        WebhookRejection::InvalidSignature => "invalid_signature",
+        WebhookRejection::StaleTimestamp => "stale_timestamp",
+        WebhookRejection::MissingDeliveryId => "missing_delivery_id",
         WebhookRejection::MalformedBody => "malformed_body",
         WebhookRejection::TaskMismatch => "task_mismatch",
         WebhookRejection::RateLimited => "rate_limited",
+        WebhookRejection::StoreError => "store_error",
     }
 }
 

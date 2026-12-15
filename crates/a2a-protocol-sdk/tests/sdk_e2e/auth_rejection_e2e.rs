@@ -33,7 +33,10 @@ struct RotatingProvider {
 }
 
 impl TokenProvider for RotatingProvider {
-    fn access_token(&self) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + '_>> {
+    fn access_token<'a>(
+        &'a self,
+        _ctx: &'a a2a_protocol_client::AuthContext,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + 'a>> {
         let stale = self.invalidated.lock().unwrap().is_empty();
         Box::pin(async move { Ok(if stale { "stale" } else { "fresh" }.to_owned()) })
     }

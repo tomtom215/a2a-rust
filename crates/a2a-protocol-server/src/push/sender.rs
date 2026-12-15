@@ -293,6 +293,10 @@ pub struct HttpPushSender {
     /// Whether a name this process cannot resolve is sent to the proxy that
     /// carries it, for the proxy to resolve.
     proxy_resolved_names: bool,
+    /// Optional Standard Webhooks HMAC signing configuration stamped onto each
+    /// outbound attempt (`webhook-id`, `webhook-timestamp`, `webhook-signature`).
+    #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+    webhook_signing: Option<super::webhook::WebhookSigningConfig>,
 }
 
 impl Default for HttpPushSender {
@@ -330,6 +334,8 @@ impl HttpPushSender {
             allowed_hosts: None,
             https_only: cfg!(feature = "tls-rustls"),
             proxy_resolved_names: false,
+            #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+            webhook_signing: None,
         }
     }
 
@@ -360,6 +366,8 @@ impl HttpPushSender {
             allowed_hosts: None,
             https_only: true,
             proxy_resolved_names: false,
+            #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+            webhook_signing: None,
         }
     }
 
@@ -461,6 +469,19 @@ impl HttpPushSender {
     #[must_use]
     pub const fn with_proxy_resolved_names(mut self) -> Self {
         self.proxy_resolved_names = true;
+        self
+    }
+
+    /// Enables Standard Webhooks HMAC signing (`webhook-id`,
+    /// `webhook-timestamp`, `webhook-signature`) on every outbound delivery
+    /// attempt.
+    ///
+    /// Supports both Standard Webhooks `v1` (`HMAC-SHA-256`) and CNSA 2.0
+    /// `v1-sha384` (`HMAC-SHA-384`), as well as dual-algorithm signing.
+    #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+    #[must_use]
+    pub fn with_webhook_signing(mut self, signing: super::webhook::WebhookSigningConfig) -> Self {
+        self.webhook_signing = Some(signing);
         self
     }
 
@@ -805,6 +826,10 @@ impl HttpPushSender {
         // directly (§4.3.3).
         let attempts = self.retry_policy.max_attempts.max(1);
         for attempt in 0..attempts {
+            #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+            let mut req =
+                prepared.request_with_signing(url, None, None, self.webhook_signing.as_ref())?;
+            #[cfg(not(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring")))]
             let mut req = prepared.request(url, None, None)?;
 
             // Each attempt in its HTTP `CLIENT` span, carrying that span

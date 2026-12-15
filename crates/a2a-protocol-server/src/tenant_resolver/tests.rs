@@ -70,6 +70,7 @@ async fn a_mapper_is_not_hashed() {
 /// Known answers from an independent SHA-256 (Python's `hashlib`), including
 /// the three FIPS 180 vectors' leading bytes, a multi-byte token and a long one.
 #[test]
+#[allow(deprecated)]
 fn the_tenant_id_is_the_first_16_bytes_of_the_sha_256_in_lowercase_hex() {
     for (token, expected) in [
         ("abc", "sha256:ba7816bf8f01cfea414140de5dae2223"),
@@ -91,6 +92,7 @@ fn the_tenant_id_is_the_first_16_bytes_of_the_sha_256_in_lowercase_hex() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn a_tenant_id_has_one_shape_whatever_the_token() {
     let a = tenant_id_for_token("one");
     let b = tenant_id_for_token("two");
@@ -189,6 +191,7 @@ async fn path_resolver_missing_path() {
 
 /// `Default` is the resolver with no mapper: it names the token by its digest.
 #[tokio::test]
+#[allow(deprecated)]
 async fn bearer_resolver_default_hashes_the_token() {
     let resolver = BearerTokenTenantResolver::default();
     let ctx = make_ctx().with_http_header("authorization", "Bearer test-token");
@@ -213,6 +216,7 @@ async fn path_resolver_uses_fallback_path_header() {
 
 /// The lowercase scheme is read like the usual one.
 #[tokio::test]
+#[allow(deprecated)]
 async fn bearer_resolver_lowercase_bearer() {
     let resolver = BearerTokenTenantResolver::default();
     let ctx = make_ctx().with_http_header("authorization", "bearer lowercase_tok");

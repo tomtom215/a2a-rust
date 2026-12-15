@@ -73,6 +73,12 @@ pub struct A2aClient {
     /// Whether a request may name only the selected interface's tenant
     /// (`ClientBuilder::with_strict_interface_tenant`).
     pub(crate) tenant_policy: TenantPolicy,
+    /// Optional interactive step-up / consent hook invoked when `SendMessage`
+    /// returns a task in `TaskState::AuthRequired`.
+    pub(crate) auth_required_handler:
+        Option<std::sync::Arc<dyn crate::auth_required::AuthRequiredHandler>>,
+    /// Maximum consecutive `AuthRequired` step-up continuations per `send_message`.
+    pub(crate) max_auth_required_rounds: usize,
 }
 
 /// What a request's `tenant` may be (spec §8.3.2 rule 4; adversarial review
@@ -169,7 +175,20 @@ impl A2aClient {
             content: crate::content::ContentKeys::default(),
             honours_idempotency: false,
             tenant_policy: TenantPolicy::Fill,
+            auth_required_handler: None,
+            max_auth_required_rounds: crate::auth_required::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
         }
+    }
+
+    /// Configures the optional interactive `AuthRequired` consent/step-up hook.
+    pub(crate) fn with_auth_required_handler(
+        mut self,
+        handler: Option<std::sync::Arc<dyn crate::auth_required::AuthRequiredHandler>>,
+        max_rounds: usize,
+    ) -> Self {
+        self.auth_required_handler = handler;
+        self.max_auth_required_rounds = max_rounds;
+        self
     }
 
     /// What a request's tenant may be.
@@ -291,6 +310,7 @@ impl A2aClient {
         validate: impl FnOnce(crate::transport::TypedResponse) -> ClientResult<T>,
     ) -> ClientResult<T> {
         let method = request.method_name();
+        crate::call_options::apply_scoped_options(extra_headers);
         let mut call = crate::call_span::InFlight::open_typed(self, request);
         call.propagate(extra_headers);
         let send =
@@ -324,6 +344,7 @@ impl A2aClient {
         query_params: &[(String, String)],
     ) -> ClientResult<EventStream> {
         let method = request.method_name();
+        crate::call_options::apply_scoped_options(extra_headers);
         let call = crate::call_span::InFlight::open_typed(self, request);
         call.propagate(extra_headers);
         let send = self.transport.send_typed_streaming_request_with_query(
@@ -363,6 +384,7 @@ impl A2aClient {
         decode: impl FnOnce(serde_json::Value) -> ClientResult<T>,
     ) -> ClientResult<T> {
         let params = std::mem::take(&mut req.params);
+        crate::call_options::apply_scoped_options(&mut req.extra_headers);
         let mut call = crate::call_span::InFlight::open(self, method, &params);
         call.propagate(&mut req.extra_headers);
         let send = self.transport.send_request_with_query(
@@ -403,6 +425,7 @@ impl A2aClient {
         req: &mut ClientRequest,
     ) -> ClientResult<EventStream> {
         let params = std::mem::take(&mut req.params);
+        crate::call_options::apply_scoped_options(&mut req.extra_headers);
         let call = crate::call_span::InFlight::open(self, method, &params);
         call.propagate(&mut req.extra_headers);
         let send = self.transport.send_streaming_request_with_query(

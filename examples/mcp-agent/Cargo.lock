@@ -111,6 +111,7 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

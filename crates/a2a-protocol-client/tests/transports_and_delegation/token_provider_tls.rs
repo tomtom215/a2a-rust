@@ -125,14 +125,14 @@ async fn client_credentials_trust_a_private_ca_when_given_its_config() {
     let url = format!("https://localhost:{port}/token");
 
     let refused = OAuth2ClientCredentials::new(&url, "cid", "csec")
-        .access_token()
+        .access_token(&a2a_protocol_client::AuthContext::new())
         .await
         .expect_err("an unknown CA is refused by default");
     assert!(refused.to_string().contains("UnknownIssuer"), "{refused}");
 
     let token = OAuth2ClientCredentials::new(&url, "cid", "csec")
         .with_tls_config(roots_only(&pki))
-        .access_token()
+        .access_token(&a2a_protocol_client::AuthContext::new())
         .await
         .expect("trusted with the CA given");
     assert_eq!(token, "tok");
@@ -146,7 +146,7 @@ async fn client_credentials_present_a_client_certificate_when_given_one() {
 
     let without = OAuth2ClientCredentials::new(&url, "cid", "csec")
         .with_tls_config(roots_only(&pki))
-        .access_token()
+        .access_token(&a2a_protocol_client::AuthContext::new())
         .await;
     assert!(
         without.is_err(),
@@ -155,7 +155,7 @@ async fn client_credentials_present_a_client_certificate_when_given_one() {
 
     let token = OAuth2ClientCredentials::new(&url, "cid", "csec")
         .with_tls_config(with_client_cert(&pki))
-        .access_token()
+        .access_token(&a2a_protocol_client::AuthContext::new())
         .await
         .expect("mutual TLS");
     assert_eq!(token, "tok");

@@ -19,7 +19,10 @@ use crate::interceptor::{CallInterceptor, ClientRequest};
 struct Recorder(Mutex<Vec<String>>);
 
 impl TokenProvider for Recorder {
-    fn access_token(&self) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + '_>> {
+    fn access_token<'a>(
+        &'a self,
+        _ctx: &'a crate::AuthContext,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + 'a>> {
         Box::pin(async { Ok("tok".to_owned()) })
     }
 
@@ -92,5 +95,10 @@ async fn a_non_bearer_or_missing_header_names_no_token() {
 async fn a_static_provider_keeps_its_token() {
     let p = StaticTokenProvider::new("fixed");
     p.invalidate("fixed");
-    assert_eq!(p.access_token().await.expect("token"), "fixed");
+    assert_eq!(
+        p.access_token(&crate::AuthContext::new())
+            .await
+            .expect("token"),
+        "fixed"
+    );
 }

@@ -101,13 +101,24 @@ const DEFAULT_REFRESH_LEEWAY: Duration = Duration::from_secs(30);
 /// waiting on an attempt share its outcome regardless of this value.
 const DEFAULT_FAILURE_BACKOFF: Duration = Duration::from_secs(1);
 
+#[cfg(feature = "signing")]
+mod assertion;
 mod exchange;
 pub(crate) mod flight;
 mod trusted_hosts;
+mod workload;
 
+#[cfg(feature = "signing")]
+pub use assertion::{
+    ClientAssertionSigner, DpopAuthInterceptor, DpopProofSigner, JWT_BEARER_CLIENT_ASSERTION_TYPE,
+};
 pub use exchange::{
     ACCESS_TOKEN_TYPE, ExchangeRequest, ExchangedToken, JWT_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT,
     TokenExchange,
+};
+pub use workload::{
+    ProjectedFileTokenProvider, WorkloadIdentityProvider, WorkloadIdentityRequest,
+    WorkloadIdentityTokenProvider, WorkloadProviderKind, WorkloadToken,
 };
 pub use zeroize::Zeroizing;
 
@@ -144,13 +155,22 @@ fn cache_ttl(expires_in: Option<u64>, leeway: Duration) -> Duration {
 /// [`BearerAuthInterceptor`] calls [`access_token`](Self::access_token) before
 /// every request.
 pub trait TokenProvider: Send + Sync + 'static {
-    /// Returns a currently-valid access token.
+    /// Returns a currently-valid access token for the given per-call
+    /// [`AuthContext`](crate::AuthContext).
+    ///
+    /// Providers that support RFC 8693 on-behalf-of (OBO) delegation or
+    /// per-tenant token scoping can inspect `ctx` (`principal`, `subject_token`,
+    /// `tenant`, `scopes`, `method`, `endpoint`) while sharing a single
+    /// [`A2aClient`](crate::A2aClient) connection pool.
     ///
     /// # Errors
     ///
     /// Returns a [`ClientError`] when a token cannot be produced (e.g. the
     /// token endpoint rejected the credentials or is unreachable).
-    fn access_token(&self) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + '_>>;
+    fn access_token<'a>(
+        &'a self,
+        ctx: &'a crate::call_options::AuthContext,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + 'a>>;
 
     /// Tells the provider the agent rejected `token` (HTTP `401`), so it
     /// should not hand that token out again.
@@ -196,7 +216,10 @@ impl fmt::Debug for StaticTokenProvider {
 }
 
 impl TokenProvider for StaticTokenProvider {
-    fn access_token(&self) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + '_>> {
+    fn access_token<'a>(
+        &'a self,
+        _ctx: &'a crate::call_options::AuthContext,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + 'a>> {
         Box::pin(async move { Ok((*self.token).clone()) })
     }
 }
@@ -250,7 +273,12 @@ impl CallInterceptor for BearerAuthInterceptor {
         req: &'a mut ClientRequest,
     ) -> impl Future<Output = ClientResult<()>> + Send + 'a {
         async move {
-            let token = self.provider.access_token().await?;
+            let token = if let Some(override_tok) = crate::call_options::scoped_bearer_override() {
+                (*override_tok).clone()
+            } else {
+                let ctx = crate::call_options::active_auth_context(&req.method, None);
+                self.provider.access_token(&ctx).await?
+            };
             req.extra_headers
                 .insert("authorization".to_owned(), format!("Bearer {token}"));
             Ok(())
@@ -260,12 +288,17 @@ impl CallInterceptor for BearerAuthInterceptor {
     #[allow(clippy::manual_async_fn)]
     fn before_headers<'a>(
         &'a self,
-        _method: &'a str,
+        method: &'a str,
         extra_headers: &'a mut std::collections::HashMap<String, String>,
         _query_params: &'a mut Vec<(String, String)>,
     ) -> impl Future<Output = ClientResult<()>> + Send + 'a {
         async move {
-            let token = self.provider.access_token().await?;
+            let token = if let Some(override_tok) = crate::call_options::scoped_bearer_override() {
+                (*override_tok).clone()
+            } else {
+                let ctx = crate::call_options::active_auth_context(method, None);
+                self.provider.access_token(&ctx).await?
+            };
             extra_headers.insert("authorization".to_owned(), format!("Bearer {token}"));
             Ok(())
         }
@@ -319,7 +352,8 @@ impl BearerAuthInterceptor {
         extra_headers: &std::collections::HashMap<String, String>,
         err: &ClientError,
     ) {
-        if matches!(err, ClientError::UnexpectedStatus { status: 401, .. })
+        if crate::call_options::scoped_bearer_override().is_none()
+            && matches!(err, ClientError::UnexpectedStatus { status: 401, .. })
             && let Some(token) = extra_headers
                 .get("authorization")
                 .and_then(|v| v.strip_prefix("Bearer "))
@@ -376,6 +410,8 @@ pub struct OAuth2ClientCredentials {
     audience: Option<String>,
     extra_params: Vec<(String, String)>,
     auth_style: TokenEndpointAuthStyle,
+    #[cfg(feature = "signing")]
+    client_assertion: Option<ClientAssertionSigner>,
     refresh_leeway: Duration,
     request_timeout: Duration,
     failure_backoff: Duration,
@@ -420,6 +456,8 @@ impl OAuth2ClientCredentials {
             audience: None,
             extra_params: Vec::new(),
             auth_style: TokenEndpointAuthStyle::Basic,
+            #[cfg(feature = "signing")]
+            client_assertion: None,
             refresh_leeway: DEFAULT_REFRESH_LEEWAY,
             request_timeout: DEFAULT_TOKEN_REQUEST_TIMEOUT,
             failure_backoff: DEFAULT_FAILURE_BACKOFF,
@@ -554,6 +592,29 @@ impl OAuth2ClientCredentials {
         self
     }
 
+    /// Creates a provider authenticated via RFC 7523 `private_key_jwt` client
+    /// assertions instead of a shared client secret.
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub fn with_private_key_jwt(
+        token_url: impl Into<String>,
+        assertion: ClientAssertionSigner,
+    ) -> Self {
+        let client_id = assertion.client_id().to_owned();
+        let mut provider = Self::new(token_url, client_id, "");
+        provider.client_assertion = Some(assertion);
+        provider
+    }
+
+    /// Switches this provider to authenticate with RFC 7523 `private_key_jwt`
+    /// client assertions signed by `assertion`.
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub fn with_client_assertion(mut self, assertion: ClientAssertionSigner) -> Self {
+        self.client_assertion = Some(assertion);
+        self
+    }
+
     /// Sets how long before expiry a cached token is refreshed (default 30 s).
     ///
     /// Capped at half the token's lifetime: a token that lives 20 s is
@@ -593,7 +654,7 @@ impl OAuth2ClientCredentials {
             "token endpoint",
         )?;
 
-        let req = self.build_token_request()?;
+        let req = self.build_token_request().await?;
         // One deadline for headers and body together. Until 2026-09-10 the
         // body read took a fresh `request_timeout` after the headers had
         // already spent one, so "the token-request timeout (default 30 s)"
@@ -676,8 +737,10 @@ impl OAuth2ClientCredentials {
         Ok((token_resp.access_token, ttl))
     }
 
-    /// Builds the token-endpoint POST (form body + optional Basic auth header).
-    fn build_token_request(&self) -> ClientResult<hyper::Request<Full<Bytes>>> {
+    /// Builds the token-endpoint POST (form body + optional Basic auth header
+    /// or RFC 7523 `private_key_jwt` client assertion).
+    #[cfg_attr(not(feature = "signing"), allow(clippy::unused_async))]
+    async fn build_token_request(&self) -> ClientResult<hyper::Request<Full<Bytes>>> {
         let mut form: Vec<(String, String)> =
             vec![("grant_type".to_owned(), "client_credentials".to_owned())];
         if !self.scopes.is_empty() {
@@ -689,17 +752,39 @@ impl OAuth2ClientCredentials {
         for (k, v) in &self.extra_params {
             form.push((k.clone(), v.clone()));
         }
-        if self.auth_style == TokenEndpointAuthStyle::Post {
-            form.push(("client_id".to_owned(), self.client_id.clone()));
-            form.push(("client_secret".to_owned(), (*self.client_secret).clone()));
-        }
+
+        #[cfg(feature = "signing")]
+        let use_basic = if let Some(ref signer) = self.client_assertion {
+            let jwt = signer.sign_assertion().await?;
+            form.push(("client_id".to_owned(), signer.client_id().to_owned()));
+            form.push((
+                "client_assertion_type".to_owned(),
+                JWT_BEARER_CLIENT_ASSERTION_TYPE.to_owned(),
+            ));
+            form.push(("client_assertion".to_owned(), (*jwt).clone()));
+            false
+        } else {
+            if self.auth_style == TokenEndpointAuthStyle::Post {
+                form.push(("client_id".to_owned(), self.client_id.clone()));
+                form.push(("client_secret".to_owned(), (*self.client_secret).clone()));
+            }
+            self.auth_style == TokenEndpointAuthStyle::Basic
+        };
+        #[cfg(not(feature = "signing"))]
+        let use_basic = {
+            if self.auth_style == TokenEndpointAuthStyle::Post {
+                form.push(("client_id".to_owned(), self.client_id.clone()));
+                form.push(("client_secret".to_owned(), (*self.client_secret).clone()));
+            }
+            self.auth_style == TokenEndpointAuthStyle::Basic
+        };
 
         let mut builder = hyper::Request::builder()
             .method(hyper::Method::POST)
             .uri(&self.token_url)
             .header("content-type", "application/x-www-form-urlencoded")
             .header("accept", "application/json");
-        if self.auth_style == TokenEndpointAuthStyle::Basic {
+        if use_basic {
             // RFC 6749 §2.3.1: form-urlencode id and secret *before* base64.
             let credentials = format!(
                 "{}:{}",
@@ -731,7 +816,10 @@ fn token_error(status: hyper::StatusCode, body: &[u8]) -> ClientError {
 }
 
 impl TokenProvider for OAuth2ClientCredentials {
-    fn access_token(&self) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + '_>> {
+    fn access_token<'a>(
+        &'a self,
+        _ctx: &'a crate::call_options::AuthContext,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + 'a>> {
         // Single-flight with a shared outcome; see `flight` for the rules
         // and for why this is cancellation-safe.
         Box::pin(self.tokens.get(self.failure_backoff, || self.refresh()))
@@ -1213,7 +1301,10 @@ mod tests {
     #[tokio::test]
     async fn static_provider_returns_token() {
         let p = StaticTokenProvider::new("tok-1");
-        assert_eq!(p.access_token().await.unwrap(), "tok-1");
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "tok-1"
+        );
     }
 
     #[tokio::test]
@@ -1287,7 +1378,10 @@ mod tests {
         // would hang until the connect timeout. The refusal is immediate.
         let provider = OAuth2ClientCredentials::new("http://198.51.100.1/token", "id", "sec");
         let started = std::time::Instant::now();
-        let err = provider.access_token().await.expect_err("refused");
+        let err = provider
+            .access_token(&crate::AuthContext::new())
+            .await
+            .expect_err("refused");
         assert!(matches!(err, ClientError::InvalidEndpoint(_)), "{err:?}");
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -1604,8 +1698,14 @@ mod tests {
 
         let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "csec")
             .with_scopes(["read", "write"]);
-        assert_eq!(p.access_token().await.unwrap(), "tok-a");
-        assert_eq!(p.access_token().await.unwrap(), "tok-a");
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "tok-a"
+        );
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "tok-a"
+        );
         assert_eq!(
             hits.load(Ordering::SeqCst),
             1,
@@ -1638,7 +1738,10 @@ mod tests {
 
         let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "csec")
             .with_auth_style(TokenEndpointAuthStyle::Post);
-        assert_eq!(p.access_token().await.unwrap(), "tok-b");
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "tok-b"
+        );
 
         let (auth, body) = { captured.lock().unwrap()[0].clone() };
         assert!(auth.is_empty(), "no Authorization header in Post style");
@@ -1663,8 +1766,14 @@ mod tests {
         .await;
 
         let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "csec");
-        assert_eq!(p.access_token().await.unwrap(), "tok-1");
-        assert_eq!(p.access_token().await.unwrap(), "tok-2");
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "tok-1"
+        );
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "tok-2"
+        );
         assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 
@@ -1683,8 +1792,14 @@ mod tests {
         .await;
 
         let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "csec");
-        assert_eq!(p.access_token().await.unwrap(), "short");
-        assert_eq!(p.access_token().await.unwrap(), "short");
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "short"
+        );
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new()).await.unwrap(),
+            "short"
+        );
         assert_eq!(
             hits.load(Ordering::SeqCst),
             1,
@@ -1732,7 +1847,9 @@ mod tests {
         let tasks: Vec<_> = (0..8)
             .map(|_| {
                 let p = Arc::clone(&p);
-                tokio::spawn(async move { p.access_token().await.unwrap() })
+                tokio::spawn(
+                    async move { p.access_token(&crate::AuthContext::new()).await.unwrap() },
+                )
             })
             .collect();
         for t in tasks {
@@ -1767,7 +1884,7 @@ mod tests {
         let tasks: Vec<_> = (0..5)
             .map(|_| {
                 let p = Arc::clone(&p);
-                tokio::spawn(async move { p.access_token().await })
+                tokio::spawn(async move { p.access_token(&crate::AuthContext::new()).await })
             })
             .collect();
         for t in tasks {
@@ -1796,7 +1913,7 @@ mod tests {
         let tasks: Vec<_> = (0..5)
             .map(|_| {
                 let p = Arc::clone(&p);
-                tokio::spawn(async move { p.access_token().await })
+                tokio::spawn(async move { p.access_token(&crate::AuthContext::new()).await })
             })
             .collect();
         for t in tasks {
@@ -1825,7 +1942,10 @@ mod tests {
         .await;
 
         let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "super-secret");
-        let err = p.access_token().await.expect_err("400 must fail");
+        let err = p
+            .access_token(&crate::AuthContext::new())
+            .await
+            .expect_err("400 must fail");
         let msg = err.to_string();
         assert!(msg.contains("invalid_client"), "{msg}");
         assert!(msg.contains("bad credentials"), "{msg}");
@@ -1844,7 +1964,10 @@ mod tests {
         .await;
 
         let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "csec");
-        let err = p.access_token().await.expect_err("MAC tokens unsupported");
+        let err = p
+            .access_token(&crate::AuthContext::new())
+            .await
+            .expect_err("MAC tokens unsupported");
         assert!(err.to_string().contains("token_type"));
     }
 
@@ -2062,7 +2185,7 @@ mod tests {
 
         let p = OAuth2ClientCredentials::new(format!("http://{addr}/token"), "cid", "csec");
         assert_eq!(
-            p.access_token()
+            p.access_token(&crate::AuthContext::new())
                 .await
                 .expect("a 4 KiB token response is well within the 64 KiB limit"),
             "tok-big"
@@ -2089,13 +2212,18 @@ mod tests {
             .with_request_timeout(Duration::MAX)
             .with_failure_backoff(Duration::MAX);
         assert_eq!(
-            p.access_token()
+            p.access_token(&crate::AuthContext::new())
                 .await
                 .expect("u64::MAX expires_in must be clamped safely"),
             "tok-u64-max"
         );
         // Second call serves from cache (clamped TTL is still in the future).
-        assert_eq!(p.access_token().await.expect("cached"), "tok-u64-max");
+        assert_eq!(
+            p.access_token(&crate::AuthContext::new())
+                .await
+                .expect("cached"),
+            "tok-u64-max"
+        );
         assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }

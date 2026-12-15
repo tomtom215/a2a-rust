@@ -17,6 +17,10 @@ use super::sender::{authorization_header, validate_header_value};
 use super::webhook::{
     DELIVERY_ID_HEADER, NOTIFICATION_TOKEN_HEADER, NOTIFICATION_TOKEN_HEADER_UNPREFIXED,
 };
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+use super::webhook::{
+    WEBHOOK_ID_HEADER, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER, WebhookSigningConfig,
+};
 
 tokio::task_local! {
     /// The delivery id the request being prepared is to carry, set by
@@ -104,7 +108,64 @@ impl Prepared {
     /// The request for one attempt: to `uri` when the caller has rewritten
     /// the address (with `host` as the `Host` header that goes with it), and
     /// to `url` as it stands otherwise.
+    #[cfg_attr(
+        any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"),
+        allow(dead_code)
+    )]
     pub(super) fn request(
+        &self,
+        url: &str,
+        uri: Option<hyper::Uri>,
+        host: Option<&str>,
+    ) -> A2aResult<hyper::Request<Full<Bytes>>> {
+        #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+        {
+            self.request_with_signing(url, uri, host, None)
+        }
+        #[cfg(not(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring")))]
+        {
+            self.build_request(url, uri, host)
+        }
+    }
+
+    /// Builds a request for one attempt, optionally stamping fresh Standard
+    /// Webhooks `webhook-id`, `webhook-timestamp`, and `webhook-signature`
+    /// headers using `signing`.
+    #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+    pub(super) fn request_with_signing(
+        &self,
+        url: &str,
+        uri: Option<hyper::Uri>,
+        host: Option<&str>,
+        signing: Option<&WebhookSigningConfig>,
+    ) -> A2aResult<hyper::Request<Full<Bytes>>> {
+        let mut req = self.build_request(url, uri, host)?;
+        if let Some(cfg) = signing {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            let signature = cfg.sign_header(&self.delivery_id, now, &self.body);
+            let headers = req.headers_mut();
+            headers.insert(
+                WEBHOOK_ID_HEADER,
+                hyper::header::HeaderValue::from_str(&self.delivery_id)
+                    .map_err(|e| A2aError::internal(format!("webhook-id header: {e}")))?,
+            );
+            headers.insert(
+                WEBHOOK_TIMESTAMP_HEADER,
+                hyper::header::HeaderValue::from_str(&now.to_string())
+                    .map_err(|e| A2aError::internal(format!("webhook-timestamp header: {e}")))?,
+            );
+            headers.insert(
+                WEBHOOK_SIGNATURE_HEADER,
+                hyper::header::HeaderValue::from_str(&signature)
+                    .map_err(|e| A2aError::internal(format!("webhook-signature header: {e}")))?,
+            );
+        }
+        Ok(req)
+    }
+
+    fn build_request(
         &self,
         url: &str,
         uri: Option<hyper::Uri>,

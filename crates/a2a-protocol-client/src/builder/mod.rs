@@ -183,6 +183,12 @@ pub struct ClientBuilder {
         std::sync::Arc<dyn crate::balance::EndpointSource>,
         crate::balance::BalancePolicy,
     )>,
+    /// Optional interactive consent / step-up hook invoked on
+    /// `TaskState::AuthRequired`.
+    pub(super) auth_required_handler:
+        Option<std::sync::Arc<dyn crate::auth_required::AuthRequiredHandler>>,
+    /// Maximum consecutive `AuthRequired` continuations per `send_message`.
+    pub(super) max_auth_required_rounds: usize,
 }
 
 impl ClientBuilder {
@@ -226,7 +232,31 @@ impl ClientBuilder {
             #[cfg(feature = "tls-rustls")]
             connect_timeout_set: false,
             balancing: None,
+            auth_required_handler: None,
+            max_auth_required_rounds: crate::auth_required::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
         }
+    }
+
+    /// Configures an async [`AuthRequiredHandler`](crate::AuthRequiredHandler)
+    /// invoked whenever [`A2aClient::send_message`](crate::A2aClient::send_message)
+    /// receives a [`Task`](a2a_protocol_types::Task) in
+    /// [`TaskState::AuthRequired`](a2a_protocol_types::TaskState::AuthRequired).
+    #[must_use]
+    pub fn with_auth_required_handler(
+        mut self,
+        handler: std::sync::Arc<dyn crate::auth_required::AuthRequiredHandler>,
+    ) -> Self {
+        self.auth_required_handler = Some(handler);
+        self
+    }
+
+    /// Sets the maximum number of consecutive `AuthRequired` step-up
+    /// continuations attempted during a single `send_message` call
+    /// (default: [`DEFAULT_MAX_AUTH_REQUIRED_ROUNDS`](crate::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS)).
+    #[must_use]
+    pub const fn with_max_auth_required_rounds(mut self, max_rounds: usize) -> Self {
+        self.max_auth_required_rounds = max_rounds;
+        self
     }
 
     /// Discovers the agent's [`AgentCard`] at `base_url` (fetching
@@ -386,6 +416,8 @@ impl ClientBuilder {
             #[cfg(feature = "tls-rustls")]
             connect_timeout_set: false,
             balancing: None,
+            auth_required_handler: None,
+            max_auth_required_rounds: crate::auth_required::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
         })
     }
 

@@ -50,11 +50,34 @@ pub struct InterceptedCall<'a> {
 }
 
 impl InterceptedCall<'_> {
+    /// Runs the authentication prefix of the chain (`0..auth_prefix_len`) in
+    /// insertion order, stopping at the first refusal.
+    ///
+    /// Returns immediately when no interceptor in the chain authenticates.
+    pub async fn before_auth(&mut self) -> a2a_protocol_types::error::A2aResult<()> {
+        let prefix = self.chain.auth_prefix_len();
+        self.run_before_range(prefix).await
+    }
+
+    /// Runs any remaining `before` hooks after [`before_auth`](Self::before_auth)
+    /// (or all hooks when `before_auth` was not called), stopping at the first
+    /// refusal.
+    pub async fn before_rest(&mut self) -> a2a_protocol_types::error::A2aResult<()> {
+        let total = self.chain.interceptors.len();
+        self.run_before_range(total).await
+    }
+
     /// Runs every `before` hook in insertion order, stopping at the first
     /// that refuses the call.
     pub async fn before(&mut self) -> a2a_protocol_types::error::A2aResult<()> {
+        self.before_rest().await
+    }
+
+    async fn run_before_range(&mut self, end: usize) -> a2a_protocol_types::error::A2aResult<()> {
         let chain = self.chain;
-        for interceptor in &chain.interceptors {
+        let end = end.min(chain.interceptors.len());
+        while self.entered < end {
+            let interceptor = &chain.interceptors[self.entered];
             // Counted before the await: an interceptor whose `before` was
             // called is owed `on_complete`, whether it then refuses the call
             // or the call is dropped inside it.

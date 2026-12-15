@@ -57,14 +57,18 @@ impl RequestHandler {
         headers: Option<&HashMap<String, String>>,
         unreadable: ServerError,
     ) -> Result<ServerError, ServerError> {
+        let call_ctx = build_call_context(method, headers, self.inbound_trace_policy);
+        let mut call = self.interceptors.begin(&call_ctx);
+        if let Err(refused) = call.before_auth().await {
+            let Err(answered) = call.finish::<Infallible>(Err(refused.into())).await;
+            return Err(answered);
+        }
         let tenant = self
-            .resolve_tenant_unadmitted(method, headers, None)
+            .resolve_tenant_for_context(&call_ctx, None)
             .await
             .unwrap_or_default();
         crate::store::tenant::TenantContext::scope_request(tenant, async {
-            let call_ctx = build_call_context(method, headers, self.inbound_trace_policy);
-            let mut call = self.interceptors.begin(&call_ctx);
-            let (admitted, answer) = match self.admit(&mut call, &call_ctx).await {
+            let (admitted, answer) = match self.admit_post_tenant(&mut call, &call_ctx).await {
                 Ok(()) => (true, unreadable),
                 Err(refused) => (false, refused),
             };

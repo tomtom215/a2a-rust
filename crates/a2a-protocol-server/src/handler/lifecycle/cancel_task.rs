@@ -37,27 +37,23 @@ impl RequestHandler {
         trace_debug!(method = "CancelTask", task_id = %params.id, "handling cancel task");
         self.metrics.on_request("CancelTask");
 
-        let tenant = self
-            .resolve_tenant_counted(start, "CancelTask", headers, params.tenant.as_deref())
-            .await?;
-        // Boxed for clippy's `large_futures`, which estimates this future at
-        // about 16 KiB and every dispatcher's that awaits it inline over its
-        // 16 KiB limit once `serde_json`'s `preserve_order` (genai 0.7 in the
-        // examples) grows `Value`. Its estimate, not the layout: `size_of_val`
-        // measures the unboxed future at 656 bytes, 736 with `preserve_order`
-        // (2026-10-20). One allocation per cancel; the gate is CI's workspace
-        // clippy.
-        let result: ServerResult<_> = Box::pin(crate::store::tenant::TenantContext::scope_request(
-            tenant,
-            async {
-                let call_ctx = build_call_context("CancelTask", headers, self.inbound_trace_policy)
-                    .with_task_id(params.id.clone());
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: reject clients that do not declare support for
-                    // extensions the agent card marks required.
-                    self.ensure_required_extensions(&call_ctx)?;
+        let call_ctx = build_call_context("CancelTask", headers, self.inbound_trace_policy)
+            .with_task_id(params.id.clone());
+        let mut call = self.interceptors.begin(&call_ctx);
+        // Boxed for clippy's `large_futures`.
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
+            .await
+        {
+            Ok(tenant) => {
+                Box::pin(crate::store::tenant::TenantContext::scope_request(
+                    tenant,
+                    async {
+                        let result = async {
+                            self.admit_post_tenant(&mut call, &call_ctx).await?;
+                            // SPEC §3.3.4: reject clients that do not declare support for
+                            // extensions the agent card marks required.
+                            self.ensure_required_extensions(&call_ctx)?;
 
                     let task_id = task_id_param(&params.id, self.limits.max_id_length)?;
                     let task = self
@@ -424,11 +420,14 @@ impl RequestHandler {
                         (_, settled) => settled.map_err(ServerError::after_acceptance),
                     }
                 }
-                .await;
-                call.finish(result).await
-            },
-        ))
-        .await;
+                        .await;
+                        call.finish(result).await
+                    },
+                ))
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         #[cfg(feature = "tracing")]
         match &result {

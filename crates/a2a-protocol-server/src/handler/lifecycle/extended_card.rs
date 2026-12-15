@@ -58,30 +58,32 @@ impl RequestHandler {
         let start = Instant::now();
         self.metrics.on_request("GetExtendedAgentCard");
 
-        let result: ServerResult<_> = async {
-            let tenant = self
-                .resolve_tenant_counted(start, "GetExtendedAgentCard", headers, tenant)
-                .await?;
-            crate::store::tenant::TenantContext::scope_request(tenant, async {
-                let call_ctx =
-                    build_call_context("GetExtendedAgentCard", headers, self.inbound_trace_policy);
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: as for every other operation, a client that
-                    // does not declare an extension the card marks required is
-                    // refused. This was the one operation that skipped it.
-                    self.ensure_required_extensions(&call_ctx)?;
-
-                    let card = self.extended_card_for_this_call()?;
-                    crate::agent_card::for_caller(self, &call_ctx, card).await
-                }
-                .await;
-                call.finish(result).await
-            })
+        let call_ctx =
+            build_call_context("GetExtendedAgentCard", headers, self.inbound_trace_policy);
+        let mut call = self.interceptors.begin(&call_ctx);
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, tenant)
             .await
-        }
-        .await;
+        {
+            Ok(tenant) => {
+                crate::store::tenant::TenantContext::scope_request(tenant, async {
+                    let result = async {
+                        self.admit_post_tenant(&mut call, &call_ctx).await?;
+                        // SPEC §3.3.4: as for every other operation, a client that
+                        // does not declare an extension the card marks required is
+                        // refused. This was the one operation that skipped it.
+                        self.ensure_required_extensions(&call_ctx)?;
+
+                        let card = self.extended_card_for_this_call()?;
+                        crate::agent_card::for_caller(self, &call_ctx, card).await
+                    }
+                    .await;
+                    call.finish(result).await
+                })
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         let elapsed = start.elapsed();
         match &result {

@@ -262,6 +262,7 @@ async fn typed_fast_path_runs_for_all_11_methods_and_builtin_header_interceptors
     impl TokenProvider for TrackingTokenProvider {
         fn access_token<'a>(
             &'a self,
+            _ctx: &'a a2a_protocol_sdk::client::AuthContext,
         ) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + 'a>> {
             Box::pin(async { Ok("tok-xyz".to_owned()) })
         }

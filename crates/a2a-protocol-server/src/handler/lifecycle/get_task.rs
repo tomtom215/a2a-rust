@@ -31,25 +31,29 @@ impl RequestHandler {
         trace_debug!(method = "GetTask", task_id = %params.id, "handling get task");
         self.metrics.on_request("GetTask");
 
-        let tenant = self
-            .resolve_tenant_counted(start, "GetTask", headers, params.tenant.as_deref())
-            .await?;
-        let result: ServerResult<_> =
-            crate::store::tenant::TenantContext::scope_request(tenant, async {
-                let call_ctx = build_call_context("GetTask", headers, self.inbound_trace_policy)
-                    .with_task_id(params.id.clone());
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: reject clients that do not declare support for
-                    // extensions the agent card marks required.
-                    self.ensure_required_extensions(&call_ctx)?;
-                    self.fetch_or_renew_task(&call_ctx, &params).await
-                }
-                .await;
-                call.finish(result).await
-            })
-            .await;
+        let call_ctx = build_call_context("GetTask", headers, self.inbound_trace_policy)
+            .with_task_id(params.id.clone());
+        let mut call = self.interceptors.begin(&call_ctx);
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
+            .await
+        {
+            Ok(tenant) => {
+                crate::store::tenant::TenantContext::scope_request(tenant, async {
+                    let result = async {
+                        self.admit_post_tenant(&mut call, &call_ctx).await?;
+                        // SPEC §3.3.4: reject clients that do not declare support for
+                        // extensions the agent card marks required.
+                        self.ensure_required_extensions(&call_ctx)?;
+                        self.fetch_or_renew_task(&call_ctx, &params).await
+                    }
+                    .await;
+                    call.finish(result).await
+                })
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         #[cfg(feature = "tracing")]
         match &result {

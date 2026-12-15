@@ -66,6 +66,17 @@ pub enum WebhookRejection {
     /// The config was registered with authentication, and the request's
     /// `Authorization` header is absent or does not match it (401).
     BadAuthorization,
+    /// The Standard Webhooks `webhook-signature` header is missing, malformed,
+    /// does not satisfy the configured signature policy, or fails HMAC
+    /// verification (401).
+    InvalidSignature,
+    /// The Standard Webhooks `webhook-timestamp` header is missing, malformed,
+    /// or outside the configured replay window (401).
+    StaleTimestamp,
+    /// The request omitted a delivery identifier (`A2A-Delivery-Id` /
+    /// `webhook-id`) when `require_delivery_id` is enabled, or carried
+    /// conflicting values across `A2A-Delivery-Id` and `webhook-id` (400).
+    MissingDeliveryId,
     /// The body is not a `StreamResponse` (400).
     MalformedBody,
     /// The event is about a task other than the one the config was
@@ -74,6 +85,9 @@ pub enum WebhookRejection {
     /// The config's rate limit is spent (429). A conforming sender retries
     /// a 429 after backing off.
     RateLimited,
+    /// The configured distributed [`WebhookRegistrationStore`](super::WebhookRegistrationStore)
+    /// returned an error (503). A conforming sender retries a 503 after backing off.
+    StoreError,
 }
 
 impl WebhookRejection {
@@ -81,10 +95,15 @@ impl WebhookRejection {
     #[must_use]
     pub const fn status(self) -> u16 {
         match self {
-            Self::MissingToken | Self::UnknownToken | Self::BadAuthorization => 401,
-            Self::MalformedBody => 400,
+            Self::MissingToken
+            | Self::UnknownToken
+            | Self::BadAuthorization
+            | Self::InvalidSignature
+            | Self::StaleTimestamp => 401,
+            Self::MalformedBody | Self::MissingDeliveryId => 400,
             Self::TaskMismatch => 403,
             Self::RateLimited => 429,
+            Self::StoreError => 503,
         }
     }
 }
@@ -95,9 +114,15 @@ impl fmt::Display for WebhookRejection {
             Self::MissingToken => "no notification token, or two different ones",
             Self::UnknownToken => "notification token matches no registered push config",
             Self::BadAuthorization => "Authorization header absent or wrong for the push config",
+            Self::InvalidSignature => "webhook signature missing, disallowed, or invalid",
+            Self::StaleTimestamp => {
+                "webhook timestamp missing, malformed, or outside replay window"
+            }
+            Self::MissingDeliveryId => "delivery id header missing or mismatched",
             Self::MalformedBody => "body is not a StreamResponse",
             Self::TaskMismatch => "event is not about the push config's task",
             Self::RateLimited => "push config's rate limit is spent",
+            Self::StoreError => "distributed webhook registration store failed",
         })
     }
 }
@@ -125,6 +150,9 @@ pub enum WebhookError {
     TokenInUse,
     /// The receiver has reached its configured `max_registrations` limit.
     CapacityExceeded,
+    /// The backing distributed [`WebhookRegistrationStore`](super::WebhookRegistrationStore)
+    /// failed to persist or remove the registration.
+    StoreError,
 }
 
 impl fmt::Display for WebhookError {
@@ -138,6 +166,7 @@ impl fmt::Display for WebhookError {
                 "notification token is already registered for another push config (spec §13.2)"
             }
             Self::CapacityExceeded => "webhook receiver registration limit reached",
+            Self::StoreError => "distributed webhook registration store failed",
         })
     }
 }

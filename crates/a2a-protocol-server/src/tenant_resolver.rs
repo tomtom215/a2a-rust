@@ -74,7 +74,7 @@ use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::call_context::CallContext;
+use crate::call_context::{CallContext, PrincipalClaims};
 
 // ── Trait ────────────────────────────────────────────────────────────────────
 
@@ -160,34 +160,35 @@ impl TenantResolver for HeaderTenantResolver {
 
 // ── BearerTokenTenantResolver ────────────────────────────────────────────────
 
-/// Type alias for the optional mapping function applied to the bearer token.
-type TokenMapper = Arc<dyn Fn(&str) -> Option<String> + Send + Sync + 'static>;
+/// Type alias for a synchronous mapping function applied to the bearer token.
+type SyncTokenMapper = Arc<dyn Fn(&str) -> Option<String> + Send + Sync + 'static>;
+
+/// Type alias for an asynchronous mapping function applied to the bearer token.
+type AsyncTokenMapper = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync + 'static,
+>;
+
+enum BearerMapper {
+    Sync(SyncTokenMapper),
+    Async(AsyncTokenMapper),
+}
 
 /// The tenant id [`BearerTokenTenantResolver`] derives from a bearer token it
 /// has not verified: `sha256:` and the first 16 bytes of the token's SHA-256
 /// digest as lowercase hex (39 characters).
 ///
-/// A tenant id is stored (every task row carries it), exported (telemetry
-/// attributes), and chained into the audit log, so a resolver that used the
-/// token itself put a live credential in each of those (audit SEC-11). The
-/// digest does not: SHA-256 cannot be run backwards, and 128 bits of it are
-/// plenty to keep two tokens apart. It is a name for the token, not a check of
-/// it; see [`BearerTokenTenantResolver`].
-///
-/// The format is part of the contract, so that a deployment that moves data
-/// from the raw-token tenant of earlier releases can compute the new id of each
-/// token it holds.
-///
-/// # Example
-///
-/// ```rust
-/// use a2a_protocol_server::tenant_resolver::tenant_id_for_token;
-///
-/// assert_eq!(
-///     tenant_id_for_token("abc"),
-///     "sha256:ba7816bf8f01cfea414140de5dae2223"
-/// );
-/// ```
+/// **Deprecated:** hashing a raw bearer token ties tenant partitions to a
+/// specific token value and strands tasks whenever `OAuth2` tokens rotate or
+/// refresh. Prefer [`ClaimsTenantResolver`] (reading verified claims attached
+/// by an authentication interceptor) or
+/// [`BearerTokenTenantResolver::with_async_mapper`] backed by an IdP/directory
+/// lookup.
+#[deprecated(
+    since = "0.18.0",
+    note = "hashing an unverified bearer token strands tasks on OAuth2 rotation; use \
+            ClaimsTenantResolver over verified CallContext::principal_claims or \
+            BearerTokenTenantResolver::with_async_mapper"
+)]
 #[must_use]
 pub fn tenant_id_for_token(token: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -203,45 +204,22 @@ pub fn tenant_id_for_token(token: &str) -> String {
 
 /// Extracts a tenant ID from the `Authorization: Bearer <token>` header.
 ///
-/// # Use [`with_mapper`](Self::with_mapper); the default is for tests
+/// # Prefer [`ClaimsTenantResolver`] or [`with_async_mapper`](Self::with_async_mapper)
 ///
-/// [`Default`] (and the deprecated [`new`](Self::new)) derive the tenant from
-/// the **unverified** bearer token with [`tenant_id_for_token`]. No signature is
-/// checked and no expiry is honoured, so the tenant is a string the caller
-/// chose — which is the same as having no tenancy, and worse, because it looks
-/// like having some. Until 2026-10-31 the tenant was the raw token, which also
-/// stored the credential in the task store, telemetry and the audit chain
-/// (audit SEC-11); it is now a digest of it.
+/// [`RequestHandler`](crate::RequestHandler) runs authentication interceptors
+/// **before** [`TenantResolver::resolve`], so deployments using
+/// `JwtAuthInterceptor` or SPIFFE SVIDs should read verified claims via
+/// [`ClaimsTenantResolver`] rather than re-parsing raw bearer headers.
 ///
-/// **Moving from 0.15:** data stored under a raw-token tenant is not found under
-/// the digest. Rewrite the tenant of those rows to what [`tenant_id_for_token`]
-/// returns for each token, or keep the old behaviour, credential in storage
-/// included, with `with_mapper(|token| Some(token.to_owned()))`.
-///
-/// [`with_mapper`](Self::with_mapper) is the constructor for a deployment: give
-/// it a closure that verifies the token (checks the signature, checks expiry)
-/// and returns the tenant claim, or `None` to reject. The mapper is where the
-/// trust in this module's security section is established or is not.
-///
-/// # Example
-///
-/// ```rust
-/// use a2a_protocol_server::tenant_resolver::BearerTokenTenantResolver;
-///
-/// // Use a digest of the (unverified) token as tenant ID:
-/// let resolver = BearerTokenTenantResolver::default();
-///
-/// // With a custom mapping. The tenant lands in storage, telemetry and the
-/// // audit chain, so it is a claim the token carries, never the token:
-/// let resolver = BearerTokenTenantResolver::with_mapper(|token| {
-///     // e.g. verify a JWT's signature and expiry, then read its tenant
-///     // claim; `None` rejects the token. This stand-in knows one token.
-///     (token == "s3cret-for-acme").then(|| "acme".to_owned())
-/// });
-/// ```
+/// [`Default`] (and the deprecated [`new`](Self::new)) derive the tenant by
+/// hashing the **unverified** bearer token, which both trusts client input and
+/// strands tasks whenever `OAuth2` access tokens rotate. Use
+/// [`with_mapper`](Self::with_mapper) or
+/// [`with_async_mapper`](Self::with_async_mapper) for opaque tokens that
+/// require introspection or directory lookups.
 #[derive(Default)]
 pub struct BearerTokenTenantResolver {
-    mapper: Option<TokenMapper>,
+    mapper: Option<BearerMapper>,
 }
 
 impl std::fmt::Debug for BearerTokenTenantResolver {
@@ -254,19 +232,18 @@ impl std::fmt::Debug for BearerTokenTenantResolver {
 
 impl BearerTokenTenantResolver {
     /// Creates a resolver that uses a digest of the unverified bearer token as
-    /// the tenant ID ([`tenant_id_for_token`]). Equal to [`Default`].
+    /// the tenant ID. Equal to [`Default`].
     #[deprecated(
         since = "0.16.0",
-        note = "the tenant is whatever the caller sent, verified by nothing; use `with_mapper` \
-                with a closure that checks the token and returns its tenant claim (`default()` \
-                is the same resolver, for tests)"
+        note = "the tenant is hashed from an unverified bearer token and strands tasks on \
+                OAuth2 rotation; use `ClaimsTenantResolver`, `with_mapper`, or `with_async_mapper`"
     )]
     #[must_use]
     pub const fn new() -> Self {
         Self { mapper: None }
     }
 
-    /// Creates a resolver with a custom mapping function.
+    /// Creates a resolver with a synchronous mapping function.
     ///
     /// The mapper receives the bearer token (without the `Bearer ` prefix) and
     /// returns an optional tenant ID. Return `None` to indicate that the token
@@ -277,7 +254,23 @@ impl BearerTokenTenantResolver {
         F: Fn(&str) -> Option<String> + Send + Sync + 'static,
     {
         Self {
-            mapper: Some(Arc::new(mapper)),
+            mapper: Some(BearerMapper::Sync(Arc::new(mapper))),
+        }
+    }
+
+    /// Creates a resolver with an asynchronous mapping function (for example
+    /// OAuth 2.0 token introspection, Redis/Postgres session lookup, or `IdP`
+    /// directory resolution).
+    #[must_use]
+    pub fn with_async_mapper<F, Fut>(mapper: F) -> Self
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Option<String>> + Send + 'static,
+    {
+        Self {
+            mapper: Some(BearerMapper::Async(Arc::new(move |token| {
+                Box::pin(mapper(token))
+            }))),
         }
     }
 }
@@ -295,9 +288,135 @@ impl TenantResolver for BearerTokenTenantResolver {
             // whitespace (adversarial review R5, 2026-11-12).
             let token = crate::auth::extract_bearer(auth)?;
 
-            self.mapper
-                .as_ref()
-                .map_or_else(|| Some(tenant_id_for_token(token)), |mapper| mapper(token))
+            match &self.mapper {
+                Some(BearerMapper::Sync(mapper)) => mapper(token),
+                Some(BearerMapper::Async(mapper)) => mapper(token.to_owned()).await,
+                #[allow(deprecated)]
+                None => Some(tenant_id_for_token(token)),
+            }
+        })
+    }
+}
+
+// ── ClaimsTenantResolver ─────────────────────────────────────────────────────
+
+type SyncClaimsMapper = Arc<dyn Fn(&PrincipalClaims) -> Option<String> + Send + Sync + 'static>;
+type AsyncClaimsMapper = Arc<
+    dyn Fn(PrincipalClaims) -> Pin<Box<dyn Future<Output = Option<String>> + Send>>
+        + Send
+        + Sync
+        + 'static,
+>;
+
+enum ClaimsMapper {
+    /// Reads `PrincipalClaims::org_id`.
+    OrgId,
+    /// Reads a named string claim from `PrincipalClaims::custom` (falling back
+    /// to standard `org_id`/`sub`/`iss` if named explicitly).
+    NamedClaim(String),
+    /// Synchronous custom projection over verified [`PrincipalClaims`].
+    Sync(SyncClaimsMapper),
+    /// Asynchronous custom projection over verified [`PrincipalClaims`].
+    Async(AsyncClaimsMapper),
+}
+
+/// Extracts the authoritative tenant identifier from verified
+/// [`PrincipalClaims`] attached to [`CallContext`] by an authentication
+/// interceptor (for example `JwtAuthInterceptor` or SPIFFE SVID authentication).
+///
+/// Because [`RequestHandler`](crate::RequestHandler) runs authenticating
+/// interceptors **before** [`TenantResolver::resolve`], this resolver derives
+/// tenancy solely from cryptographically verified claims — eliminating raw
+/// header spoofing and preventing task stranding across `OAuth2` token rotation.
+pub struct ClaimsTenantResolver {
+    mapper: ClaimsMapper,
+}
+
+impl Default for ClaimsTenantResolver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for ClaimsTenantResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mode = match &self.mapper {
+            ClaimsMapper::OrgId => "org_id",
+            ClaimsMapper::NamedClaim(name) => name.as_str(),
+            ClaimsMapper::Sync(_) => "sync_mapper",
+            ClaimsMapper::Async(_) => "async_mapper",
+        };
+        f.debug_struct("ClaimsTenantResolver")
+            .field("mode", &mode)
+            .finish()
+    }
+}
+
+impl ClaimsTenantResolver {
+    /// Creates a resolver reading [`PrincipalClaims::org_id`] (populated from
+    /// `org_id`, `tid`, `tenant_id`, or `tenant` JWT claims, or SPIFFE trust
+    /// domain).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            mapper: ClaimsMapper::OrgId,
+        }
+    }
+
+    /// Creates a resolver reading a specific string claim from
+    /// [`PrincipalClaims::custom`] (or `"org_id"`, `"sub"`, `"iss"`).
+    #[must_use]
+    pub fn from_claim(claim_name: impl Into<String>) -> Self {
+        Self {
+            mapper: ClaimsMapper::NamedClaim(claim_name.into()),
+        }
+    }
+
+    /// Creates a resolver applying a synchronous projection to verified
+    /// [`PrincipalClaims`].
+    #[must_use]
+    pub fn with_mapper<F>(mapper: F) -> Self
+    where
+        F: Fn(&PrincipalClaims) -> Option<String> + Send + Sync + 'static,
+    {
+        Self {
+            mapper: ClaimsMapper::Sync(Arc::new(mapper)),
+        }
+    }
+
+    /// Creates a resolver applying an asynchronous lookup (for example a
+    /// directory or database mapping from `sub`/`org_id` to tenant ID) over
+    /// verified [`PrincipalClaims`].
+    #[must_use]
+    pub fn with_async_mapper<F, Fut>(mapper: F) -> Self
+    where
+        F: Fn(PrincipalClaims) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Option<String>> + Send + 'static,
+    {
+        Self {
+            mapper: ClaimsMapper::Async(Arc::new(move |claims| Box::pin(mapper(claims)))),
+        }
+    }
+}
+
+impl TenantResolver for ClaimsTenantResolver {
+    fn resolve<'a>(
+        &'a self,
+        ctx: &'a CallContext,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        Box::pin(async move {
+            let claims = ctx.principal_claims()?;
+            match &self.mapper {
+                ClaimsMapper::OrgId => claims.org_id.clone(),
+                ClaimsMapper::NamedClaim(name) => match name.as_str() {
+                    "org_id" => claims.org_id.clone(),
+                    "sub" => claims.sub.clone(),
+                    "iss" => claims.iss.clone(),
+                    other => claims.claim_str(other).map(str::to_owned),
+                },
+                ClaimsMapper::Sync(f) => f(claims),
+                ClaimsMapper::Async(f) => f(claims.clone()).await,
+            }
         })
     }
 }

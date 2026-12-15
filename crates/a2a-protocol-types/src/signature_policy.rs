@@ -45,8 +45,8 @@ pub fn is_cnsa20_alg(alg: &str) -> bool {
 #[non_exhaustive]
 pub enum SignaturePolicy {
     /// Accepts both post-quantum (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and
-    /// classical (`EdDSA`, `ES256`, `ES384`, `RS256`, `PS256`, and `HS256`
-    /// where explicitly configured) algorithms.
+    /// classical (`EdDSA`, `ES256`, `ES384`, `ES512`, `RS256`, `PS256`, and
+    /// `HS256` where explicitly configured) algorithms.
     ///
     /// Verifiers report or log classical-only verification to support
     /// cryptographic-inventory tracking during post-quantum migration.
@@ -73,7 +73,7 @@ impl SignaturePolicy {
                 is_post_quantum_alg(alg)
                     || matches!(
                         alg,
-                        "EdDSA" | "ES256" | "ES384" | "RS256" | "PS256" | "HS256"
+                        "EdDSA" | "ES256" | "ES384" | "ES512" | "RS256" | "PS256" | "HS256"
                     )
             }
             Self::PostQuantumOnly => is_post_quantum_alg(alg),
@@ -94,7 +94,7 @@ impl SignaturePolicy {
         }
         let requirement = match self {
             Self::HybridOrClassical => {
-                "a supported signature algorithm (ML-DSA-44, ML-DSA-65, ML-DSA-87, EdDSA, ES256, ES384, RS256, PS256, or HS256)"
+                "a supported signature algorithm (ML-DSA-44, ML-DSA-65, ML-DSA-87, EdDSA, ES256, ES384, ES512, RS256, PS256, or HS256)"
             }
             Self::PostQuantumOnly => {
                 "a post-quantum signature algorithm (ML-DSA-44, ML-DSA-65, or ML-DSA-87)"

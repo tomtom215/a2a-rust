@@ -202,49 +202,48 @@ impl RequestHandler {
         }
         self.metrics.on_request("CreateTaskPushNotificationConfig");
 
-        let tenant = self
-            .resolve_tenant_counted(
-                start,
-                "CreateTaskPushNotificationConfig",
-                headers,
-                config.tenant.as_deref(),
-            )
-            .await?;
-        let result: ServerResult<_> =
-            crate::store::tenant::TenantContext::scope_request(tenant, async {
-                let mut call_ctx = build_call_context(
-                    "CreateTaskPushNotificationConfig",
-                    headers,
-                    self.inbound_trace_policy,
-                );
-                if let Some(task_id) = config.task_id.as_deref() {
-                    call_ctx = call_ctx.with_task_id(task_id);
-                }
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: reject clients that do not declare support for
-                    // extensions the agent card marks required.
-                    self.ensure_required_extensions(&call_ctx)?;
-                    // taskId is optional on the wire (a config nested in
-                    // SendMessageConfiguration omits it), but a standalone
-                    // create has no task to infer it from, so it is refused,
-                    // after admission: until 2026-10-20 before it, to callers
-                    // with no credential too.
-                    if config.task_id.as_deref().unwrap_or("").is_empty() {
-                        return Err(ServerError::InvalidField {
-                            field: "taskId".into(),
-                            message: "taskId is required for CreateTaskPushNotificationConfig"
-                                .into(),
-                        });
-                    }
-                    self.validate_and_store_push_config(config).await
-                }
-                .await;
-                call.finish(result).await
-            })
+        let mut call_ctx = build_call_context(
+            "CreateTaskPushNotificationConfig",
+            headers,
+            self.inbound_trace_policy,
+        );
+        if let Some(task_id) = config.task_id.as_deref() {
+            call_ctx = call_ctx.with_task_id(task_id);
+        }
+        let mut call = self.interceptors.begin(&call_ctx);
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, config.tenant.as_deref())
             .await
-            .map_err(ServerError::not_retry_safe);
+        {
+            Ok(tenant) => {
+                crate::store::tenant::TenantContext::scope_request(tenant, async {
+                    let result = async {
+                        self.admit_post_tenant(&mut call, &call_ctx).await?;
+                        // SPEC §3.3.4: reject clients that do not declare support for
+                        // extensions the agent card marks required.
+                        self.ensure_required_extensions(&call_ctx)?;
+                        // taskId is optional on the wire (a config nested in
+                        // SendMessageConfiguration omits it), but a standalone
+                        // create has no task to infer it from, so it is refused,
+                        // after admission: until 2026-10-20 before it, to callers
+                        // with no credential too.
+                        if config.task_id.as_deref().unwrap_or("").is_empty() {
+                            return Err(ServerError::InvalidField {
+                                field: "taskId".into(),
+                                message: "taskId is required for CreateTaskPushNotificationConfig"
+                                    .into(),
+                            });
+                        }
+                        self.validate_and_store_push_config(config).await
+                    }
+                    .await;
+                    call.finish(result).await
+                })
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        }
+        .map_err(ServerError::not_retry_safe);
 
         let elapsed = start.elapsed();
         match &result {
@@ -281,50 +280,51 @@ impl RequestHandler {
         crate::rpc_span::record_task(&params.task_id, None);
         self.metrics.on_request("GetTaskPushNotificationConfig");
 
-        let tenant = self
-            .resolve_tenant_counted(
-                start,
-                "GetTaskPushNotificationConfig",
-                headers,
-                params.tenant.as_deref(),
-            )
-            .await?;
-        let result: ServerResult<_> =
-            crate::store::tenant::TenantContext::scope_request(tenant, async {
-                let call_ctx = build_call_context(
-                    "GetTaskPushNotificationConfig",
-                    headers,
-                    self.inbound_trace_policy,
-                )
-                .with_task_id(params.task_id.clone());
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: reject clients that do not declare support for
-                    // extensions the agent card marks required.
-                    self.ensure_required_extensions(&call_ctx)?;
-                    // SPEC §3.3.4: reject when the agent card does not advertise
-                    // push support. After authentication, as for Create: an
-                    // unauthenticated caller is refused for its credential, not
-                    // told what the agent supports (spec §3.3.2).
-                    self.ensure_push_supported()?;
+        let call_ctx = build_call_context(
+            "GetTaskPushNotificationConfig",
+            headers,
+            self.inbound_trace_policy,
+        )
+        .with_task_id(params.task_id.clone());
+        let mut call = self.interceptors.begin(&call_ctx);
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
+            .await
+        {
+            Ok(tenant) => {
+                crate::store::tenant::TenantContext::scope_request(tenant, async {
+                    let result = async {
+                        self.admit_post_tenant(&mut call, &call_ctx).await?;
+                        // SPEC §3.3.4: reject clients that do not declare support for
+                        // extensions the agent card marks required.
+                        self.ensure_required_extensions(&call_ctx)?;
+                        // SPEC §3.3.4: reject when the agent card does not advertise
+                        // push support. After authentication, as for Create: an
+                        // unauthenticated caller is refused for its credential, not
+                        // told what the agent supports (spec §3.3.2).
+                        self.ensure_push_supported()?;
 
-                    require_field("taskId", &params.task_id)?;
-                    require_field("id", &params.id)?;
-                    // SPEC §3.1.8: a missing push notification configuration MUST be
-                    // reported as TaskNotFoundError, not InvalidParams.
-                    let config = self
-                        .push_config_store
-                        .get(&params.task_id, &params.id)
-                        .await?
-                        .ok_or_else(|| ServerError::TaskNotFound(TaskId::new(&params.task_id)))?;
+                        require_field("taskId", &params.task_id)?;
+                        require_field("id", &params.id)?;
+                        // SPEC §3.1.8: a missing push notification configuration MUST be
+                        // reported as TaskNotFoundError, not InvalidParams.
+                        let config = self
+                            .push_config_store
+                            .get(&params.task_id, &params.id)
+                            .await?
+                            .ok_or_else(|| {
+                                ServerError::TaskNotFound(TaskId::new(&params.task_id))
+                            })?;
 
-                    Ok(config)
-                }
-                .await;
-                call.finish(result).await
-            })
-            .await;
+                        Ok(config)
+                    }
+                    .await;
+                    call.finish(result).await
+                })
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         let elapsed = start.elapsed();
         match &result {
@@ -362,41 +362,45 @@ impl RequestHandler {
         crate::rpc_span::record_task(task_id, None);
         self.metrics.on_request("ListTaskPushNotificationConfigs");
 
-        let tenant_owned = self
-            .resolve_tenant_counted(start, "ListTaskPushNotificationConfigs", headers, tenant)
-            .await?;
-        let result: ServerResult<_> =
-            crate::store::tenant::TenantContext::scope_request(tenant_owned, async {
-                let call_ctx = build_call_context(
-                    "ListTaskPushNotificationConfigs",
-                    headers,
-                    self.inbound_trace_policy,
-                )
-                .with_task_id(task_id);
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: reject clients that do not declare support for
-                    // extensions the agent card marks required.
-                    self.ensure_required_extensions(&call_ctx)?;
-                    // SPEC §3.3.4: reject when the agent card does not advertise
-                    // push support. After authentication, as for Create: an
-                    // unauthenticated caller is refused for its credential, not
-                    // told what the agent supports (spec §3.3.2).
-                    self.ensure_push_supported()?;
-                    // SPEC §3.1.9: TaskNotFoundError when "the task ID does not
-                    // exist or is not accessible". An unknown task answered an
-                    // empty list until 2026-10-10, which a peer cannot tell
-                    // from a known task with no webhooks.
-                    require_field("taskId", task_id)?;
-                    self.require_task(task_id).await?;
-                    let configs = self.push_config_store.list(task_id).await?;
-                    Ok(configs)
-                }
-                .await;
-                call.finish(result).await
-            })
-            .await;
+        let call_ctx = build_call_context(
+            "ListTaskPushNotificationConfigs",
+            headers,
+            self.inbound_trace_policy,
+        )
+        .with_task_id(task_id);
+        let mut call = self.interceptors.begin(&call_ctx);
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, tenant)
+            .await
+        {
+            Ok(tenant_owned) => {
+                crate::store::tenant::TenantContext::scope_request(tenant_owned, async {
+                    let result = async {
+                        self.admit_post_tenant(&mut call, &call_ctx).await?;
+                        // SPEC §3.3.4: reject clients that do not declare support for
+                        // extensions the agent card marks required.
+                        self.ensure_required_extensions(&call_ctx)?;
+                        // SPEC §3.3.4: reject when the agent card does not advertise
+                        // push support. After authentication, as for Create: an
+                        // unauthenticated caller is refused for its credential, not
+                        // told what the agent supports (spec §3.3.2).
+                        self.ensure_push_supported()?;
+                        // SPEC §3.1.9: TaskNotFoundError when "the task ID does not
+                        // exist or is not accessible". An unknown task answered an
+                        // empty list until 2026-10-10, which a peer cannot tell
+                        // from a known task with no webhooks.
+                        require_field("taskId", task_id)?;
+                        self.require_task(task_id).await?;
+                        let configs = self.push_config_store.list(task_id).await?;
+                        Ok(configs)
+                    }
+                    .await;
+                    call.finish(result).await
+                })
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         let elapsed = start.elapsed();
         match &result {
@@ -433,48 +437,47 @@ impl RequestHandler {
         crate::rpc_span::record_task(&params.task_id, None);
         self.metrics.on_request("DeleteTaskPushNotificationConfig");
 
-        let tenant = self
-            .resolve_tenant_counted(
-                start,
-                "DeleteTaskPushNotificationConfig",
-                headers,
-                params.tenant.as_deref(),
-            )
-            .await?;
-        let result: ServerResult<_> =
-            crate::store::tenant::TenantContext::scope_request(tenant, async {
-                let call_ctx = build_call_context(
-                    "DeleteTaskPushNotificationConfig",
-                    headers,
-                    self.inbound_trace_policy,
-                )
-                .with_task_id(params.task_id.clone());
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: reject clients that do not declare support for
-                    // extensions the agent card marks required.
-                    self.ensure_required_extensions(&call_ctx)?;
-                    // SPEC §3.3.4: reject when the agent card does not advertise
-                    // push support. After authentication, as for Create: an
-                    // unauthenticated caller is refused for its credential, not
-                    // told what the agent supports (spec §3.3.2).
-                    self.ensure_push_supported()?;
-                    // SPEC §3.1.10: TaskNotFoundError when the task does not
-                    // exist; deleting a config that is already gone still
-                    // succeeds, since the operation MUST be idempotent.
-                    require_field("taskId", &params.task_id)?;
-                    require_field("id", &params.id)?;
-                    self.require_task(&params.task_id).await?;
-                    self.push_config_store
-                        .delete(&params.task_id, &params.id)
-                        .await?;
-                    Ok(())
-                }
-                .await;
-                call.finish(result).await
-            })
-            .await;
+        let call_ctx = build_call_context(
+            "DeleteTaskPushNotificationConfig",
+            headers,
+            self.inbound_trace_policy,
+        )
+        .with_task_id(params.task_id.clone());
+        let mut call = self.interceptors.begin(&call_ctx);
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
+            .await
+        {
+            Ok(tenant) => {
+                crate::store::tenant::TenantContext::scope_request(tenant, async {
+                    let result = async {
+                        self.admit_post_tenant(&mut call, &call_ctx).await?;
+                        // SPEC §3.3.4: reject clients that do not declare support for
+                        // extensions the agent card marks required.
+                        self.ensure_required_extensions(&call_ctx)?;
+                        // SPEC §3.3.4: reject when the agent card does not advertise
+                        // push support. After authentication, as for Create: an
+                        // unauthenticated caller is refused for its credential, not
+                        // told what the agent supports (spec §3.3.2).
+                        self.ensure_push_supported()?;
+                        // SPEC §3.1.10: TaskNotFoundError when the task does not
+                        // exist; deleting a config that is already gone still
+                        // succeeds, since the operation MUST be idempotent.
+                        require_field("taskId", &params.task_id)?;
+                        require_field("id", &params.id)?;
+                        self.require_task(&params.task_id).await?;
+                        self.push_config_store
+                            .delete(&params.task_id, &params.id)
+                            .await?;
+                        Ok(())
+                    }
+                    .await;
+                    call.finish(result).await
+                })
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         let elapsed = start.elapsed();
         match &result {

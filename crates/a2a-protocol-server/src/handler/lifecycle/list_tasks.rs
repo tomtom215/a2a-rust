@@ -33,9 +33,6 @@ impl RequestHandler {
         trace_debug!(method = "ListTasks", "handling list tasks");
         self.metrics.on_request("ListTasks");
 
-        let tenant = self
-            .resolve_tenant_counted(start, "ListTasks", headers, params.tenant.as_deref())
-            .await?;
         let mut params = params;
         // a2a.proto: `contextId`, `status` and `pageToken` have no presence,
         // so their defaults mean "no filter" and "first page", as the gRPC
@@ -49,48 +46,55 @@ impl RequestHandler {
         }
         let history_length = params.history_length;
         let include_artifacts = params.include_artifacts;
-        let result: ServerResult<_> =
-            crate::store::tenant::TenantContext::scope_request(tenant, async {
-                let call_ctx = build_call_context("ListTasks", headers, self.inbound_trace_policy);
-                let mut call = self.interceptors.begin(&call_ctx);
-                let result = async {
-                    self.admit(&mut call, &call_ctx).await?;
-                    // SPEC §3.3.4: refuse a client not declaring a required extension.
-                    self.ensure_required_extensions(&call_ctx)?;
-                    refuse_unlistable(&params)?;
-                    super::super::ids::refuse_control_chars_in_filter(&params)?;
-                    let mut result = self.task_store.list(&params).await?;
+        let call_ctx = build_call_context("ListTasks", headers, self.inbound_trace_policy);
+        let mut call = self.interceptors.begin(&call_ctx);
+        let result: ServerResult<_> = match self
+            .admit_auth_and_resolve(&mut call, &call_ctx, params.tenant.as_deref())
+            .await
+        {
+            Ok(tenant) => {
+                crate::store::tenant::TenantContext::scope_request(tenant, async {
+                    let result = async {
+                        self.admit_post_tenant(&mut call, &call_ctx).await?;
+                        // SPEC §3.3.4: refuse a client not declaring a required extension.
+                        self.ensure_required_extensions(&call_ctx)?;
+                        refuse_unlistable(&params)?;
+                        super::super::ids::refuse_control_chars_in_filter(&params)?;
+                        let mut result = self.task_store.list(&params).await?;
 
-                    // Apply historyLength: truncate each task's history to the
-                    // requested number of most recent messages. 0 means "no history".
-                    if let Some(hl) = history_length {
-                        for task in &mut result.tasks {
-                            task.history = truncate_history(task.history.take(), hl);
-                        }
-                    }
-
-                    // Per Section 3.1.4: when includeArtifacts is true, always
-                    // emit the `artifacts` array (using `[]` when a task has no
-                    // artifacts); when false or omitted (default), omit the
-                    // `artifacts` field entirely from each Task.
-                    if include_artifacts.unwrap_or(false) {
-                        for task in &mut result.tasks {
-                            if task.artifacts.is_none() {
-                                task.artifacts = Some(Vec::new());
+                        // Apply historyLength: truncate each task's history to the
+                        // requested number of most recent messages. 0 means "no history".
+                        if let Some(hl) = history_length {
+                            for task in &mut result.tasks {
+                                task.history = truncate_history(task.history.take(), hl);
                             }
                         }
-                    } else {
-                        for task in &mut result.tasks {
-                            task.artifacts = None;
-                        }
-                    }
 
-                    Ok(result)
-                }
-                .await;
-                call.finish(result).await
-            })
-            .await;
+                        // Per Section 3.1.4: when includeArtifacts is true, always
+                        // emit the `artifacts` array (using `[]` when a task has no
+                        // artifacts); when false or omitted (default), omit the
+                        // `artifacts` field entirely from each Task.
+                        if include_artifacts.unwrap_or(false) {
+                            for task in &mut result.tasks {
+                                if task.artifacts.is_none() {
+                                    task.artifacts = Some(Vec::new());
+                                }
+                            }
+                        } else {
+                            for task in &mut result.tasks {
+                                task.artifacts = None;
+                            }
+                        }
+
+                        Ok(result)
+                    }
+                    .await;
+                    call.finish(result).await
+                })
+                .await
+            }
+            Err(err) => call.finish(Err(err)).await,
+        };
 
         // Signed on the way out (ADR 0027), after the page was trimmed.
         let result = match result {

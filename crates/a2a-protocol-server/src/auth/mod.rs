@@ -63,23 +63,29 @@ mod actors;
 pub mod caller_id;
 mod credentials;
 pub(crate) mod declared;
+#[cfg(feature = "auth-jwt")]
+pub mod dpop;
 #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
 mod forwarded_cert;
 #[cfg(feature = "auth-jwt")]
 pub mod jwt;
 #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
 mod mtls;
+pub mod spiffe;
 pub mod throttle;
 
 #[cfg(feature = "auth-jwt")]
 pub use actors::MAX_ACTORS;
 pub use credentials::CredentialSet;
+#[cfg(feature = "auth-jwt")]
+pub use dpop::{DpopVerifier, access_token_hash, jwk_thumbprint_sha256};
 #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
 pub use forwarded_cert::{AWS_ALB_CERT_HEADER, ENVOY_XFCC_HEADER, ForwardedClientCert};
 #[cfg(feature = "auth-jwt")]
 pub use jwt::{Jwks, JwtAuthInterceptor, JwtValidator, MIN_HS256_SECRET_LEN, SignaturePolicy};
 #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
 pub use mtls::MutualTlsAuthInterceptor;
+pub use spiffe::{SpiffeId, extract_spiffe_id_from_x509_der};
 pub use throttle::{AuthFailureThrottle, AuthFailureThrottleConfig};
 
 /// The challenge the bearer-token interceptors send with a `401`.
@@ -404,6 +410,18 @@ pub(crate) fn extract_bearer(auth_header: &str) -> Option<&str> {
     (!token.is_empty()).then_some(token)
 }
 
+/// Extracts the token from an `Authorization: DPoP <token>` header value
+/// (RFC 9449 §7.1), matching the scheme case-insensitively.
+#[cfg(feature = "auth-jwt")]
+pub(crate) fn extract_dpop_token(auth_header: &str) -> Option<&str> {
+    let rest = auth_header.strip_prefix("DPoP ").or_else(|| {
+        let (scheme, rest) = auth_header.split_once(' ')?;
+        scheme.eq_ignore_ascii_case("dpop").then_some(rest)
+    })?;
+    let token = rest.trim();
+    (!token.is_empty()).then_some(token)
+}
+
 impl ServerInterceptor for BearerTokenAuthInterceptor {
     fn before<'a>(
         &'a self,
@@ -466,6 +484,9 @@ pub struct AuthenticatedPrincipal {
     /// The RFC 8693 `act` chain: the agents acting for the subject, nearest
     /// first, each as [`caller_id::jwt`]; empty for a token that names none.
     pub actors: Vec<String>,
+    /// Verified [`PrincipalClaims`](crate::call_context::PrincipalClaims)
+    /// extracted from the credential and attached onto [`CallContext`].
+    pub claims: crate::call_context::PrincipalClaims,
 }
 
 /// Convenience alias for a shared principal.
@@ -475,7 +496,10 @@ pub type SharedPrincipal = Arc<AuthenticatedPrincipal>;
 
 #[cfg(test)]
 mod declared_tests;
+#[cfg(all(test, feature = "auth-jwt"))]
+mod enterprise_auth_tests;
 #[cfg(test)]
 mod identity_tests;
+
 #[cfg(test)]
 mod tests;
