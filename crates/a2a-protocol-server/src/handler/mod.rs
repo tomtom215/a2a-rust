@@ -205,6 +205,9 @@ pub struct RequestHandler {
     /// `(TenantContext::partition(), TaskId)` ([`PartitionedTaskKey`]).
     pub(crate) cancellation_tokens:
         Arc<tokio::sync::RwLock<HashMap<PartitionedTaskKey, CancellationEntry>>>,
+    /// Age-ordered eviction metadata for [`cancellation_tokens`](Self::cancellation_tokens)
+    /// enabling O(1) stale-token reclamation at capacity.
+    pub(crate) token_eviction: std::sync::Mutex<messaging::TokenEvictionQueue>,
     /// Sharded, tenant-scoped per-key locks that serialise check-then-act
     /// sequences for the messaging and push-config paths. See
     /// [`locks`](self::locks) for striping, automatic drop reclamation, and

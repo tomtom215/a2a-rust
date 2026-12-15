@@ -137,15 +137,17 @@
 //! or use a reverse proxy (nginx, Envoy).
 
 use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
 use std::future::Future;
+use std::hash::BuildHasher as _;
 use std::pin::Pin;
 #[cfg(test)]
 use std::sync::atomic::AtomicU32;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{PoisonError, RwLock};
 use std::time::Instant;
 
 use a2a_protocol_types::error::A2aResult;
-use tokio::sync::RwLock;
 
 use crate::call_context::CallContext;
 use crate::error::{ServerError, ServerResult};
@@ -203,6 +205,146 @@ impl CallerBucket {
     }
 }
 
+/// Number of synchronous lock shards for per-caller rate-limit buckets.
+///
+/// Power of two so shard selection uses a single bitmask.
+const BUCKET_SHARDS: usize = 64;
+
+/// Sharded synchronous bucket table guarded by `std::sync::RwLock` (never
+/// held across `.await`) with a dedicated lock-free overflow bucket.
+struct ShardedBuckets {
+    shard_seed: u64,
+    shards: Box<[RwLock<HashMap<String, CallerBucket>>; BUCKET_SHARDS]>,
+    active_buckets: AtomicUsize,
+    overflow_bucket: CallerBucket,
+    overflow_active: AtomicBool,
+    /// Window number for which a full cross-shard sweep already found zero
+    /// stale buckets (`u64::MAX` sentinel = none yet), avoiding repeated
+    /// 64-shard scans on every overflow request within the same window.
+    last_full_sweep_window: AtomicU64,
+}
+
+impl ShardedBuckets {
+    fn new() -> Self {
+        let shard_seed = RandomState::new().hash_one(0x9E37_79B9_7F4A_7C15_u64);
+        Self {
+            shard_seed,
+            shards: Box::new(std::array::from_fn(|_| RwLock::new(HashMap::new()))),
+            active_buckets: AtomicUsize::new(0),
+            overflow_bucket: CallerBucket::new(0, 0),
+            overflow_active: AtomicBool::new(false),
+            last_full_sweep_window: AtomicU64::new(u64::MAX),
+        }
+    }
+
+    #[inline]
+    fn shard_for(&self, key: &str) -> &RwLock<HashMap<String, CallerBucket>> {
+        let mut h = self.shard_seed ^ 0xcbf2_9ce4_8422_2325_u64;
+        for &b in key.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3_u64);
+        }
+        h ^= h >> 33;
+        #[allow(clippy::cast_possible_truncation)]
+        let idx = (h as usize) & (BUCKET_SHARDS - 1);
+        &self.shards[idx]
+    }
+
+    fn try_reserve_slot(&self, max_buckets: usize) -> bool {
+        let mut cur = self.active_buckets.load(Ordering::Acquire);
+        loop {
+            if cur >= max_buckets {
+                return false;
+            }
+            match self.active_buckets.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    fn evict_stale_in_shard(
+        buckets: &mut HashMap<String, CallerBucket>,
+        current_window: u32,
+    ) -> usize {
+        let before = buckets.len();
+        let floor = current_window.saturating_sub(1);
+        buckets.retain(|_, bucket| bucket.load(Ordering::Relaxed).0 >= floor);
+        before - buckets.len()
+    }
+
+    fn cleanup_stale(&self, current_window: u32) -> usize {
+        let mut total_removed = 0;
+        for shard_lock in &self.shards {
+            // Fast empty skip under a brief read lock avoids taking a write
+            // lock on unused shards.
+            if shard_lock
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+            {
+                continue;
+            }
+            let mut shard = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+            let removed = Self::evict_stale_in_shard(&mut shard, current_window);
+            drop(shard);
+            if removed > 0 {
+                self.active_buckets.fetch_sub(removed, Ordering::AcqRel);
+                total_removed += removed;
+            }
+        }
+        let floor = current_window.saturating_sub(1);
+        if self.overflow_active.load(Ordering::Acquire)
+            && self.overflow_bucket.load(Ordering::Relaxed).0 < floor
+        {
+            self.overflow_active.store(false, Ordering::Release);
+        }
+        total_removed
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.active_buckets.load(Ordering::Acquire)
+            + usize::from(self.overflow_active.load(Ordering::Acquire))
+    }
+
+    #[cfg(test)]
+    fn insert_for_test(&self, key: String, bucket: CallerBucket) {
+        let mut shard = self
+            .shard_for(&key)
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if shard.insert(key, bucket).is_none() {
+            self.active_buckets.fetch_add(1, Ordering::AcqRel);
+        }
+        drop(shard);
+        self.last_full_sweep_window
+            .store(u64::MAX, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &str) -> bool {
+        self.shard_for(key)
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(key)
+    }
+
+    #[cfg(test)]
+    fn get_state(&self, key: &str) -> Option<(u32, u32)> {
+        self.shard_for(key)
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .map(|b| b.load(Ordering::Relaxed))
+    }
+}
+
 /// A fixed-window rate limiting [`ServerInterceptor`].
 ///
 /// Tracks request counts per caller key using a simple fixed-window counter.
@@ -218,7 +360,7 @@ impl CallerBucket {
 /// 4. `anon` fallback (shared bucket)
 pub struct RateLimitInterceptor {
     config: RateLimitConfig,
-    buckets: RwLock<HashMap<String, CallerBucket>>,
+    buckets: ShardedBuckets,
     /// Counter for amortized stale-bucket cleanup.
     check_count: AtomicU64,
     /// Requests charged to the overflow bucket since this limiter was made;
@@ -298,7 +440,7 @@ impl RateLimitInterceptor {
         }
         Ok(Self {
             config,
-            buckets: RwLock::new(HashMap::new()),
+            buckets: ShardedBuckets::new(),
             shared: None,
             tenant_config: None,
             base_instant: Instant::now(),

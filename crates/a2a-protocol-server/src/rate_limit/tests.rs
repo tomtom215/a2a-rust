@@ -208,7 +208,7 @@ async fn default_config_ignores_forged_x_forwarded_for() {
         "forged x-forwarded-for must not evade the limit"
     );
     // And no per-address buckets were created.
-    assert_eq!(limiter.buckets.read().await.len(), 1);
+    assert_eq!(limiter.buckets.len(), 1);
 }
 
 /// With one trusted proxy hop, the caller key is the *rightmost* entry
@@ -345,7 +345,7 @@ async fn bucket_map_is_bounded_and_overflows_to_one_shared_bucket() {
     }
     assert_eq!(limiter.overflowed(), 3);
     assert_eq!(
-        limiter.buckets.read().await.len(),
+        limiter.buckets.len(),
         3,
         "two callers and the overflow bucket"
     );
@@ -363,7 +363,7 @@ async fn bucket_map_is_bounded_and_overflows_to_one_shared_bucket() {
     // Callers with a bucket of their own are not locked out by the newcomers.
     assert!(limiter.before(&make_ctx(Some("a"))).await.is_ok());
     assert!(limiter.before(&make_ctx(Some("b"))).await.is_ok());
-    assert_eq!(limiter.buckets.read().await.len(), 3);
+    assert_eq!(limiter.buckets.len(), 3);
 }
 
 /// When the map is full but holds stale (old-window) buckets, capacity is
@@ -380,20 +380,17 @@ async fn full_map_evicts_stale_buckets_before_rejecting() {
     limiter.set_window_bias_for_test(10);
     // One live bucket + one ancient bucket fills the map.
     assert!(limiter.before(&make_ctx(Some("live"))).await.is_ok());
-    {
-        let mut buckets = limiter.buckets.write().await;
-        buckets.insert("ancient".to_string(), CallerBucket::new(0, 1));
-    }
+    limiter
+        .buckets
+        .insert_for_test("ancient".to_string(), CallerBucket::new(0, 1));
     // A new caller triggers inline eviction of the stale bucket.
     assert!(
         limiter.before(&make_ctx(Some("newcomer"))).await.is_ok(),
         "stale bucket should be evicted to admit the new caller"
     );
-    let buckets = limiter.buckets.read().await;
-    assert!(!buckets.contains_key("ancient"));
-    assert!(buckets.contains_key("id:live"));
-    assert!(buckets.contains_key("id:newcomer"));
-    drop(buckets);
+    assert!(!limiter.buckets.contains_key("ancient"));
+    assert!(limiter.buckets.contains_key("id:live"));
+    assert!(limiter.buckets.contains_key("id:newcomer"));
 }
 
 /// Concurrency: with many distinct callers racing, the map never exceeds
@@ -436,7 +433,7 @@ async fn concurrent_distinct_callers_respect_bucket_cap() {
         "max_buckets callers with a bucket, and one caller's budget for the rest"
     );
     assert_eq!(err_count, 30);
-    assert_eq!(limiter.buckets.read().await.len(), 11);
+    assert_eq!(limiter.buckets.len(), 11);
     assert_eq!(limiter.overflowed(), 40, "every newcomer was charged to it");
 }
 
@@ -493,12 +490,12 @@ async fn stale_bucket_cleanup() {
     assert!(limiter.before(&ctx_a).await.is_ok());
     assert!(limiter.before(&ctx_b).await.is_ok());
 
-    assert_eq!(limiter.buckets.read().await.len(), 2);
+    assert_eq!(limiter.buckets.len(), 2);
 
     // Cleanup shouldn't remove current-window buckets.
-    limiter.cleanup_stale_buckets().await;
+    limiter.cleanup_stale_buckets();
     assert_eq!(
-        limiter.buckets.read().await.len(),
+        limiter.buckets.len(),
         2,
         "current-window buckets should not be evicted"
     );
@@ -572,19 +569,14 @@ async fn cleanup_stale_buckets_removes_old_entries() {
     limiter.set_window_bias_for_test(10);
 
     // Manually insert a bucket with an ancient window.
-    {
-        let mut buckets = limiter.buckets.write().await;
-        buckets.insert("ancient-user".to_string(), CallerBucket::new(0, 5));
-    }
-    assert_eq!(limiter.buckets.read().await.len(), 1);
+    limiter
+        .buckets
+        .insert_for_test("ancient-user".to_string(), CallerBucket::new(0, 5));
+    assert_eq!(limiter.buckets.len(), 1);
 
     // Cleanup should remove the ancient bucket.
-    limiter.cleanup_stale_buckets().await;
-    assert_eq!(
-        limiter.buckets.read().await.len(),
-        0,
-        "ancient bucket should be evicted"
-    );
+    limiter.cleanup_stale_buckets();
+    assert_eq!(limiter.buckets.len(), 0, "ancient bucket should be evicted");
 }
 
 #[tokio::test]
@@ -598,10 +590,9 @@ async fn check_triggers_cleanup_at_interval() {
     limiter.set_window_bias_for_test(10);
 
     // Insert a stale bucket manually.
-    {
-        let mut buckets = limiter.buckets.write().await;
-        buckets.insert("stale-for-cleanup".to_string(), CallerBucket::new(0, 1));
-    }
+    limiter
+        .buckets
+        .insert_for_test("stale-for-cleanup".to_string(), CallerBucket::new(0, 1));
 
     // Set check_count so the next fetch_add returns CLEANUP_INTERVAL (a multiple),
     // which triggers cleanup.
@@ -614,11 +605,8 @@ async fn check_triggers_cleanup_at_interval() {
     assert!(limiter.before(&ctx).await.is_ok());
 
     // The stale bucket should have been cleaned up.
-    let buckets = limiter.buckets.read().await;
-    let has_stale = buckets.contains_key("stale-for-cleanup");
-    drop(buckets);
     assert!(
-        !has_stale,
+        !limiter.buckets.contains_key("stale-for-cleanup"),
         "stale bucket should be cleaned up after CLEANUP_INTERVAL checks"
     );
 }
@@ -659,10 +647,9 @@ async fn slow_path_double_check_stale_window() {
     // Manually insert a bucket with an old window so that the
     // slow-path re-check finds it with a stale window.
     let key = "slow-path-stale";
-    {
-        let mut buckets = limiter.buckets.write().await;
-        buckets.insert(key.to_string(), CallerBucket::new(1, 5));
-    }
+    limiter
+        .buckets
+        .insert_for_test(key.to_string(), CallerBucket::new(1, 5));
 
     // Now remove from the fast-path perspective by holding a write lock
     // briefly; the check method will fall through to the slow path where
@@ -677,11 +664,8 @@ async fn slow_path_double_check_stale_window() {
     assert_eq!(
         limiter
             .buckets
-            .read()
-            .await
-            .get(key)
+            .get_state(key)
             .expect("bucket should exist")
-            .load(Ordering::Relaxed)
             .1,
         1,
         "count should be reset to 1 after window advance"
@@ -703,10 +687,9 @@ async fn slow_path_rate_limit_exceeded() {
 
     // Manually insert a bucket already at the limit in the current window.
     let key = "slow-path-exceeded";
-    {
-        let mut buckets = limiter.buckets.write().await;
-        buckets.insert(key.to_string(), CallerBucket::new(current_window, 1));
-    }
+    limiter
+        .buckets
+        .insert_for_test(key.to_string(), CallerBucket::new(current_window, 1));
 
     // check() should hit the slow-path double-check and see that
     // the count exceeds the limit.
@@ -758,10 +741,9 @@ async fn fast_path_window_advancement_resets_count() {
 
     let key = "fast-path-window-advance";
     // Manually insert a bucket with an old window so the fast-path CAS fires.
-    {
-        let mut buckets = limiter.buckets.write().await;
-        buckets.insert(key.to_string(), CallerBucket::new(1, 999));
-    }
+    limiter
+        .buckets
+        .insert_for_test(key.to_string(), CallerBucket::new(1, 999));
 
     // check() should find the bucket in the fast-path read lock, see the old
     // window, succeed the CAS, and reset count to 1.
@@ -775,11 +757,8 @@ async fn fast_path_window_advancement_resets_count() {
     assert_eq!(
         limiter
             .buckets
-            .read()
-            .await
-            .get(key)
+            .get_state(key)
             .expect("bucket should exist")
-            .load(Ordering::Relaxed)
             .1,
         1,
         "count should be reset to 1 after window advance"
@@ -802,10 +781,9 @@ async fn cleanup_does_not_run_on_first_call() {
     limiter.set_window_bias_for_test(10);
 
     // Insert a stale bucket before any calls.
-    {
-        let mut buckets = limiter.buckets.write().await;
-        buckets.insert("stale-first-call".to_string(), CallerBucket::new(0, 1));
-    }
+    limiter
+        .buckets
+        .insert_for_test("stale-first-call".to_string(), CallerBucket::new(0, 1));
 
     // Make one call. check_count starts at 0; fetch_add returns 0.
     // With correct code: count(0) > 0 is false → no cleanup.
@@ -814,11 +792,7 @@ async fn cleanup_does_not_run_on_first_call() {
 
     // The stale bucket should still exist (no cleanup on first call).
     assert!(
-        limiter
-            .buckets
-            .read()
-            .await
-            .contains_key("stale-first-call"),
+        limiter.buckets.contains_key("stale-first-call"),
         "stale bucket should not be cleaned up on the very first call"
     );
 }

@@ -1796,6 +1796,7 @@ impl RequestHandlerBuilder {
             cancellation_tokens: Arc::new(tokio::sync::RwLock::new(
                 std::collections::HashMap::new(),
             )),
+            token_eviction: std::sync::Mutex::default(),
             context_locks: Arc::new(crate::handler::locks::ShardedKeyLocks::new(
                 max_context_locks,
             )),

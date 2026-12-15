@@ -46,7 +46,7 @@ pub fn open(url: &str) -> tracing::Span {
 /// `Error` status on failure.
 pub fn ended(span: &tracing::Span, error: Option<&crate::error::ClientError>) {
     if let Some(error) = error {
-        span.record("error.type", crate::call_span::error_type(error).as_str());
+        span.record("error.type", crate::call_span::error_type(error));
         span.record("otel.status_code", "ERROR");
     }
 }

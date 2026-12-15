@@ -25,6 +25,11 @@ pub struct Peer {
     /// in-band JSON-RPC metadata (such as WebSocket `params._meta`).
     #[cfg_attr(not(feature = "otel"), allow(dead_code))]
     pub(crate) carries_trace_context: bool,
+    /// Pre-computed, cardinality-bounded `(server.address, server.port)` metric
+    /// labels populated at client build time to avoid per-RPC locking and
+    /// allocation in `CallMetric::record`.
+    #[cfg(feature = "otel")]
+    pub(crate) metric_endpoint: Option<crate::call_metric::BoundedEndpoint>,
 }
 
 impl Peer {
@@ -43,6 +48,8 @@ impl Peer {
             agent,
             carries_headers: false,
             carries_trace_context: false,
+            #[cfg(feature = "otel")]
+            metric_endpoint: None,
         }
     }
 
@@ -82,6 +89,8 @@ impl Peer {
             agent,
             carries_headers,
             carries_trace_context,
+            #[cfg(feature = "otel")]
+            metric_endpoint: None,
         }
     }
 }

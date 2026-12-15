@@ -152,10 +152,17 @@ impl<'a> InFlight<'a> {
     pub async fn send<T>(&self, send: impl Future<Output = ClientResult<T>>) -> ClientResult<T> {
         #[cfg(feature = "tracing")]
         {
+            if self.call.span.is_disabled() {
+                return send.await;
+            }
             let send = tracing::Instrument::instrument(send, self.call.span.clone());
-            let (result, request_id) = super::noting_request_id(send).await;
-            self.call.request_id(request_id.as_deref());
-            result
+            if self.call.system == Some("jsonrpc") {
+                let (result, request_id) = super::noting_request_id(send).await;
+                self.call.request_id(request_id.as_deref());
+                result
+            } else {
+                send.await
+            }
         }
         #[cfg(not(feature = "tracing"))]
         {

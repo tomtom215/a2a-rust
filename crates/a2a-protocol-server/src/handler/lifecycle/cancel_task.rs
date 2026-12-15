@@ -128,6 +128,14 @@ impl RequestHandler {
                         // and publishing `Canceled` to the live queue.
                         turn.request_cancel();
                         token.cancel();
+                        let cancel_key = crate::store::tenant::PartitionedTaskKey::new(
+                            TenantContext::partition(),
+                            task_id.clone(),
+                        );
+                        self.token_eviction
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .note_cancelled(cancel_key, self.limits.max_cancellation_tokens);
 
                         let ctx = RequestContext::new(
                             a2a_protocol_types::message::Message::new(

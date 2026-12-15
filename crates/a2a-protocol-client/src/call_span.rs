@@ -272,12 +272,14 @@ tokio::task_local! {
 /// transport used directly) there is no scope and nothing is noted.
 #[cfg(feature = "tracing")]
 pub fn note_request_id(id: &serde_json::Value) {
-    let rendered = match id {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Null => return,
-        other => other.to_string(),
-    };
+    if id.is_null() {
+        return;
+    }
     let _ = REQUEST_ID.try_with(|slot| {
+        let rendered = match id {
+            serde_json::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
         if let Ok(mut slot) = slot.lock() {
             *slot = Some(rendered);
         }
@@ -299,46 +301,46 @@ pub async fn noting_request_id<F: std::future::Future>(send: F) -> (F::Output, O
 /// twice is exported twice.
 #[cfg(feature = "tracing")]
 pub fn ended(span: &tracing::Span, status: &Status) {
-    if let Some(code) = &status.code {
-        span.record("rpc.status_code", code.as_str());
+    if let Some(code) = status.code {
+        span.record("rpc.status_code", code);
     }
-    if let Some(error) = &status.error {
-        span.record("error.type", error.as_str());
+    if let Some(error) = status.error {
+        span.record("error.type", error);
         span.record("otel.status_code", "ERROR");
     }
 }
 
 /// How a call ended, as `rpc.status_code` and `error.type`.
 #[cfg(feature = "tracing")]
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Status {
     /// The status the agent answered with, in its binding's terms: the
     /// JSON-RPC error code, the HTTP status, the gRPC status name (`OK` on
     /// success) — as the server records the same call — or `None` where the
     /// binding has none (a successful JSON-RPC or HTTP+JSON call, or a call
     /// that failed before the agent answered).
-    pub(crate) code: Option<String>,
+    pub(crate) code: Option<&'static str>,
     /// For a failure, the status, or the failure's class when there is none
     /// (`docs/rpc/rpc-metrics.md`: "If a status code is returned and it
     /// indicates an error, `error.type` SHOULD be set to that status code").
-    pub(crate) error: Option<String>,
+    pub(crate) error: Option<&'static str>,
 }
 
 #[cfg(feature = "tracing")]
 impl Status {
     /// A call on `system` that succeeded.
-    pub(crate) fn ok(system: Option<&str>) -> Self {
+    pub(crate) const fn ok(system: Option<&str>) -> Self {
         Self {
-            code: grpc_coded(system).then(|| "OK".to_owned()),
+            code: if grpc_coded(system) { Some("OK") } else { None },
             error: None,
         }
     }
 
     /// A call whose caller dropped it unfinished: no status came back.
-    pub(crate) fn cancelled() -> Self {
+    pub(crate) const fn cancelled() -> Self {
         Self {
             code: None,
-            error: Some("cancelled".to_owned()),
+            error: Some("cancelled"),
         }
     }
 
@@ -346,16 +348,94 @@ impl Status {
     pub(crate) fn failed(system: Option<&str>, error: &crate::error::ClientError) -> Self {
         use crate::error::ClientError as E;
         let code = match (error, system) {
-            (E::Protocol(e), Some("jsonrpc")) => Some(e.code.as_i32().to_string()),
-            (E::Protocol(e), Some("a2a_http_json")) => Some(e.code.http_status().to_string()),
-            (E::Protocol(e), _) if grpc_coded(system) => Some(e.code.grpc_status().to_owned()),
-            (E::UnexpectedStatus { status, .. }, Some("a2a_http_json")) => Some(status.to_string()),
+            (E::Protocol(e), Some("jsonrpc")) => Some(error_code_str(e.code)),
+            (E::Protocol(e), Some("a2a_http_json")) => {
+                Some(http_status_label(e.code.http_status()))
+            }
+            (E::Protocol(e), _) if grpc_coded(system) => Some(e.code.grpc_status()),
+            (E::UnexpectedStatus { status, .. }, Some("a2a_http_json")) => {
+                Some(http_status_label(*status))
+            }
             _ => None,
         };
         Self {
-            error: Some(code.clone().unwrap_or_else(|| error_type(error))),
+            error: Some(code.unwrap_or_else(|| error_type(error))),
             code,
         }
+    }
+}
+
+/// Maps a standard JSON-RPC / A2A [`ErrorCode`] to its static wire number
+/// string without heap allocation.
+#[cfg(feature = "tracing")]
+const fn error_code_str(code: a2a_protocol_types::error::ErrorCode) -> &'static str {
+    use a2a_protocol_types::error::ErrorCode as C;
+    match code {
+        C::ParseError => "-32700",
+        C::InvalidRequest => "-32600",
+        C::MethodNotFound => "-32601",
+        C::InvalidParams => "-32602",
+        C::InternalError => "-32603",
+        C::TaskNotFound => "-32001",
+        C::TaskNotCancelable => "-32002",
+        C::PushNotificationNotSupported => "-32003",
+        C::UnsupportedOperation => "-32004",
+        C::ContentTypeNotSupported => "-32005",
+        C::InvalidAgentResponse => "-32006",
+        C::ExtendedAgentCardNotConfigured => "-32007",
+        C::ExtensionSupportRequired => "-32008",
+        C::VersionNotSupported => "-32009",
+        _ => "_OTHER",
+    }
+}
+
+/// Returns a bounded, zero-allocation metric label for a peer HTTP status code.
+///
+/// Standard RFC 9110 error statuses retain their exact code; non-standard codes
+/// are bucketed into `"4xx"`, `"5xx"`, or `"other"` so quirky or hostile peers
+/// returning arbitrary 3-digit codes cannot inflate metric series cardinality.
+#[cfg(feature = "tracing")]
+#[allow(clippy::match_overlapping_arm)]
+pub(crate) const fn http_status_label(status: u16) -> &'static str {
+    match status {
+        400 => "400",
+        401 => "401",
+        402 => "402",
+        403 => "403",
+        404 => "404",
+        405 => "405",
+        406 => "406",
+        407 => "407",
+        408 => "408",
+        409 => "409",
+        410 => "410",
+        411 => "411",
+        412 => "412",
+        413 => "413",
+        414 => "414",
+        415 => "415",
+        416 => "416",
+        417 => "417",
+        421 => "421",
+        422 => "422",
+        426 => "426",
+        428 => "428",
+        429 => "429",
+        431 => "431",
+        451 => "451",
+        500 => "500",
+        501 => "501",
+        502 => "502",
+        503 => "503",
+        504 => "504",
+        505 => "505",
+        507 => "507",
+        508 => "508",
+        510 => "510",
+        511 => "511",
+        400..=499 => "4xx",
+        500..=599 => "5xx",
+        _ => "other",
     }
 }
 
@@ -380,8 +460,14 @@ const fn task_state_wire_name(state: a2a_protocol_types::task::TaskState) -> &'s
 /// Whether `system` answers with gRPC's status codes, `OK` included: gRPC,
 /// and SLIMRPC, which uses them.
 #[cfg(feature = "tracing")]
-fn grpc_coded(system: Option<&str>) -> bool {
-    matches!(system, Some("grpc" | "slimrpc"))
+const fn grpc_coded(system: Option<&str>) -> bool {
+    match system {
+        Some(s) => {
+            let b = s.as_bytes();
+            matches!(b, b"grpc" | b"slimrpc")
+        }
+        None => false,
+    }
 }
 
 /// `gen_ai.agent.*` from the card the client was built from — "when
@@ -425,22 +511,22 @@ pub fn qualified(method: &str) -> &'static str {
 }
 
 /// The failure's class: the JSON-RPC error code an agent answered with, the
-/// HTTP status, or what went wrong — `error.type` when the binding has no
-/// status for it ([`Status::failed`]).
+/// bounded HTTP status, or what went wrong — `error.type` when the binding has
+/// no status for it ([`Status::failed`]).
 #[cfg(feature = "tracing")]
-pub fn error_type(error: &crate::error::ClientError) -> String {
+pub const fn error_type(error: &crate::error::ClientError) -> &'static str {
     use crate::error::ClientError as E;
     match error {
-        E::Protocol(e) => e.code.as_i32().to_string(),
-        E::UnexpectedStatus { status, .. } => status.to_string(),
-        E::Timeout(_) => "timeout".to_owned(),
-        E::Http(_) | E::HttpClient(_) | E::Transport(_) => "transport".to_owned(),
-        E::Serialization(_) => "serialization".to_owned(),
-        E::InvalidEndpoint(_) => "invalid_endpoint".to_owned(),
-        E::AuthRequired { .. } => "auth_required".to_owned(),
-        E::InvalidAgentResponse(_) => "invalid_response".to_owned(),
-        E::ContentNotVerified(_) => "content_not_verified".to_owned(),
-        _ => "_OTHER".to_owned(),
+        E::Protocol(e) => error_code_str(e.code),
+        E::UnexpectedStatus { status, .. } => http_status_label(*status),
+        E::Timeout(_) => "timeout",
+        E::Http(_) | E::HttpClient(_) | E::Transport(_) => "transport",
+        E::Serialization(_) => "serialization",
+        E::InvalidEndpoint(_) => "invalid_endpoint",
+        E::AuthRequired { .. } => "auth_required",
+        E::InvalidAgentResponse(_) => "invalid_response",
+        E::ContentNotVerified(_) => "content_not_verified",
+        _ => "_OTHER",
     }
 }
 

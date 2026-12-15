@@ -8,6 +8,9 @@
 //! Emptying a partition, for
 //! [`TenantAwareInMemoryTaskStore::erase_caller`](crate::store::TenantAwareInMemoryTaskStore::erase_caller).
 
+use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
+
 use a2a_protocol_types::task::TaskId;
 
 use super::InMemoryTaskStore;
@@ -15,28 +18,40 @@ use super::InMemoryTaskStore;
 impl InMemoryTaskStore {
     /// Removes every task, with its logged events, and every idempotency
     /// key; returns how many tasks and keys went. Each task leaves through
-    /// `remove`, so a shared total budget gets its slot back.
+    /// `remove_in_shard`, so a shared total budget gets its slot back.
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(crate) async fn erase_all(&self) -> u64 {
-        let mut data = self.data.write().await;
-        let ids: Vec<TaskId> = data.entries.keys().cloned().collect();
-        let mut rows = 0;
-        for id in ids {
-            if data.remove(&id).is_some() {
-                rows += 1;
+        let mut rows = 0u64;
+        for shard_lock in &self.shards {
+            let mut data = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+            let ids: Vec<TaskId> = data.entries.keys().cloned().collect();
+            for id in ids {
+                if self.remove_in_shard(&mut data, &id).is_some() {
+                    rows += 1;
+                }
             }
         }
-        rows += data.idempotency_index.len() as u64;
-        data.idempotency_index.clear();
+        for idem_lock in &self.idempotency {
+            let mut idem = idem_lock.write().unwrap_or_else(PoisonError::into_inner);
+            let count = idem.len();
+            if count > 0 {
+                idem.clear();
+                self.idempotency_count.fetch_sub(count, Ordering::AcqRel);
+                rows += count as u64;
+            }
+        }
         rows
     }
 
     /// Returns a deterministic clone of every task currently stored in this
-    /// partition (for GDPR Art. 15 / 20 data-subject export; `AUD-P0-06`).
+    /// partition (for GDPR Art. 15 / 20 data-subject export).
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(crate) async fn all_tasks(&self) -> Vec<a2a_protocol_types::task::Task> {
-        let data = self.data.read().await;
-        let mut tasks: Vec<a2a_protocol_types::task::Task> =
-            data.entries.values().map(|e| e.task.clone()).collect();
-        drop(data);
+        let mut tasks = Vec::new();
+        for shard_lock in &self.shards {
+            let data = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
+            tasks.extend(data.entries.values().map(|e| e.task.clone()));
+        }
         tasks.sort_by(|a, b| a.id.0.cmp(&b.id.0));
         tasks
     }

@@ -121,6 +121,10 @@ impl RequestHandler {
         {
             let mut tokens = self.cancellation_tokens.write().await;
             tokens.clear();
+            self.token_eviction
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
         }
 
         // One deadline for the claims and the cleanup hook together, so the
@@ -230,6 +234,10 @@ impl RequestHandler {
         {
             let mut tokens = self.cancellation_tokens.write().await;
             tokens.clear();
+            self.token_eviction
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
         }
 
         // Free this replica's turn claims for the others, from what is left

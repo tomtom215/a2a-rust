@@ -213,7 +213,12 @@ impl A2aClient {
     }
 
     /// Sets what the client's spans say about the agent it calls.
-    pub(crate) fn with_peer(mut self, peer: crate::call_span::Peer) -> Self {
+    pub(crate) fn with_peer(
+        mut self,
+        #[allow(unused_mut)] mut peer: crate::call_span::Peer,
+    ) -> Self {
+        #[cfg(feature = "otel")]
+        self.metric.bind_peer(&mut peer);
         self.peer = peer;
         self
     }

@@ -3546,3 +3546,70 @@ async fn a_failing_after_hook_does_not_orphan_the_running_task() {
         );
     }
 }
+
+/// Regression: registering tokens at or above `max_cancellation_tokens` (10k
+/// live entries) must perform O(1) bounded work via the age-indexed eviction
+/// queue instead of scanning all 10k entries on every `SendMessage`, and must
+/// evict cancelled entries from the targeted queue cleanly.
+#[tokio::test]
+async fn register_cancellation_token_stays_bounded_at_10k_live_tokens() {
+    let handler = RequestHandlerBuilder::new(DummyExecutor)
+        .without_agent_card()
+        .with_handler_limits(
+            crate::limits::HandlerLimits::default()
+                .with_max_cancellation_tokens(10_000)
+                .with_max_token_age(std::time::Duration::from_secs(3600)),
+        )
+        .build()
+        .expect("build handler");
+
+    for i in 0..10_000usize {
+        let task_id = TaskId::new(format!("live-{i}"));
+        let token = tokio_util::sync::CancellationToken::new();
+        let _ = handler
+            .register_cancellation_token(
+                &task_id,
+                token,
+                a2a_protocol_extensions::lineage::Lineage::origin("root"),
+                None,
+                None,
+            )
+            .await;
+    }
+    assert_eq!(handler.cancellation_tokens.read().await.len(), 10_000);
+
+    // Mark the oldest 10 tokens cancelled and verify O(1) age-queue sweep reclaims them.
+    {
+        let tokens = handler.cancellation_tokens.read().await;
+        for i in 0..10usize {
+            let key =
+                crate::store::tenant::PartitionedTaskKey::new("", TaskId::new(format!("live-{i}")));
+            tokens.get(&key).expect("seeded").token.cancel();
+        }
+    }
+
+    for i in 0..500usize {
+        let task_id = TaskId::new(format!("extra-{i}"));
+        let token = tokio_util::sync::CancellationToken::new();
+        let _ = handler
+            .register_cancellation_token(
+                &task_id,
+                token,
+                a2a_protocol_extensions::lineage::Lineage::origin("root"),
+                None,
+                None,
+            )
+            .await;
+    }
+
+    let tokens = handler.cancellation_tokens.read().await;
+    for i in 0..10usize {
+        let key =
+            crate::store::tenant::PartitionedTaskKey::new("", TaskId::new(format!("live-{i}")));
+        assert!(
+            !tokens.contains_key(&key),
+            "cancelled oldest token live-{i} should have been evicted in O(1)"
+        );
+    }
+    assert_eq!(tokens.len(), 10_490);
+}

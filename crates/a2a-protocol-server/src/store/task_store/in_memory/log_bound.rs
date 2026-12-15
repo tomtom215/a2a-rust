@@ -51,9 +51,12 @@ impl InMemoryTaskStore {
     /// what its slowest stream had held, up to the ceiling, until the task
     /// itself expired (found by the independent review of the holds,
     /// 2026-10-20).
-    pub(super) async fn shrink_held_logs(&self) {
+    pub(super) fn shrink_held_logs(&self) {
         for task_id in self.holds.over_bound() {
-            let mut store = self.data.write().await;
+            let mut store = self
+                .shard_for(&task_id)
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let forced = if let Some(entry) = store.entries.get_mut(&task_id) {
                 self.bound_log(&task_id, &mut entry.log)
             } else {
@@ -62,13 +65,6 @@ impl InMemoryTaskStore {
                 0
             };
             drop(store);
-            // `!= 0`, not `> 0`: the sweep follows appends that already held
-            // the log to the ceiling, so nothing is forced here, and `> 0`
-            // mutated to `< 0` was equivalent (the mutation history's "Known
-            // equivalent mutants", book/src/reference/mutation-history.md).
-            // Mutated to `== 0`, the sweep reports a drop it never made, which
-            // `the_eviction_sweep_trims_a_released_held_log_to_the_bound`
-            // catches.
             if forced != 0 {
                 self.report_forced_trim(&task_id, forced);
             }

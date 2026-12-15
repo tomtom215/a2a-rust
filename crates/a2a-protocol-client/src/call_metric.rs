@@ -20,17 +20,18 @@
 //! `rpc.system.name` ([`Transport::rpc_system`](crate::transport::Transport::rpc_system))
 //! records nothing, since that attribute is required.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::Instant;
 
-use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Histogram, MeterProvider};
+use opentelemetry::{KeyValue, StringValue};
 
 use crate::call_span::{Peer, Status};
 
 /// Maximum distinct `server.address` values recorded on
-/// `rpc.client.call.duration` before overflow collapses to `_OTHER` (`F-027`).
+/// `rpc.client.call.duration` before overflow collapses to `_OTHER`.
 const MAX_SERVER_ADDRESSES: usize = 64;
 
 /// Maximum distinct `(server.address, server.port)` pairs recorded before
@@ -41,50 +42,103 @@ const MAX_SERVER_ENDPOINTS: usize = 64;
 /// values collapse to `_OTHER`.
 const MAX_SERVER_ADDRESS_LEN: usize = 128;
 
+/// Monotonic identifier distinguishing [`BoundedAddresses`] instances so a
+/// [`BoundedEndpoint`] pre-computed on [`Peer`] is only reused when it belongs
+/// to the same cardinality budget.
+static NEXT_BUDGET_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Pre-computed, cardinality-bounded `(server.address, server.port)` metric
+/// labels cached on [`Peer`] at client build time so the per-RPC hot path
+/// acquires no global lock and allocates no `String`.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundedEndpoint {
+    budget_id: u64,
+    address: StringValue,
+    port: Option<i64>,
+}
+
 /// Process-wide `server.address` cardinality budget shared by every
 /// [`CallMetric::global`] client so ephemeral 10k+ pod fleets cannot explode
 /// metric series across separate client instances.
 static GLOBAL_ADDRESSES: LazyLock<Arc<BoundedAddresses>> =
-    LazyLock::new(|| Arc::new(BoundedAddresses::default()));
+    LazyLock::new(|| Arc::new(BoundedAddresses::new()));
 
-#[derive(Default)]
 struct BoundedAddresses {
+    id: u64,
     state: Mutex<AddressState>,
 }
 
 #[derive(Default)]
 struct AddressState {
-    addresses: HashSet<String>,
-    endpoints: HashSet<(String, u16)>,
+    addresses: HashMap<String, StringValue>,
+    endpoints: HashMap<String, HashSet<u16>>,
+    endpoint_count: usize,
 }
 
 impl BoundedAddresses {
-    /// Returns `(address_label, bounded_port)`. When `address` overflows the
-    /// cardinality or byte-length cap, returns `("_OTHER", None)`. When the
-    /// `(address, port)` pair overflows [`MAX_SERVER_ENDPOINTS`], `server.port`
-    /// is omitted so ephemeral ports on one host cannot explode cardinality.
-    fn record(&self, raw: &str, port: Option<u16>) -> (String, Option<u16>) {
+    fn new() -> Self {
+        Self {
+            id: NEXT_BUDGET_ID.fetch_add(1, Ordering::Relaxed),
+            state: Mutex::new(AddressState::default()),
+        }
+    }
+
+    /// Returns a cardinality-bounded [`BoundedEndpoint`]. When `raw` overflows
+    /// the cardinality or byte-length cap, returns `("_OTHER", None)`. When
+    /// the `(address, port)` pair overflows [`MAX_SERVER_ENDPOINTS`],
+    /// `server.port` is omitted so ephemeral ports on one host cannot explode
+    /// cardinality.
+    fn record_endpoint(&self, raw: &str, port: Option<u16>) -> BoundedEndpoint {
         if raw.len() > MAX_SERVER_ADDRESS_LEN {
-            return ("_OTHER".to_owned(), None);
+            return BoundedEndpoint {
+                budget_id: self.id,
+                address: StringValue::from("_OTHER"),
+                port: None,
+            };
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let addr_ok = state.addresses.contains(raw)
-            || (state.addresses.len() < MAX_SERVER_ADDRESSES
-                && state.addresses.insert(raw.to_owned()));
-        let keep_port = if addr_ok {
+        let addr_val = if let Some(interned) = state.addresses.get(raw) {
+            Some(interned.clone())
+        } else if state.addresses.len() < MAX_SERVER_ADDRESSES {
+            let owned = raw.to_owned();
+            let val = StringValue::from(owned.clone());
+            state.addresses.insert(owned, val.clone());
+            Some(val)
+        } else {
+            None
+        };
+        let keep_port = if addr_val.is_some() {
             port.filter(|&p| {
-                state.endpoints.iter().any(|(h, ep)| h == raw && *ep == p)
-                    || (state.endpoints.len() < MAX_SERVER_ENDPOINTS
-                        && state.endpoints.insert((raw.to_owned(), p)))
+                if let Some(ports) = state.endpoints.get(raw)
+                    && ports.contains(&p)
+                {
+                    return true;
+                }
+                if state.endpoint_count < MAX_SERVER_ENDPOINTS {
+                    let inserted = state.endpoints.entry(raw.to_owned()).or_default().insert(p);
+                    if inserted {
+                        state.endpoint_count += 1;
+                    }
+                    true
+                } else {
+                    false
+                }
             })
         } else {
             None
         };
         drop(state);
-        if addr_ok {
-            (raw.to_owned(), keep_port)
-        } else {
-            ("_OTHER".to_owned(), None)
+        match addr_val {
+            Some(address) => BoundedEndpoint {
+                budget_id: self.id,
+                address,
+                port: keep_port.map(i64::from),
+            },
+            None => BoundedEndpoint {
+                budget_id: self.id,
+                address: StringValue::from("_OTHER"),
+                port: None,
+            },
         }
     }
 }
@@ -145,9 +199,19 @@ impl CallMetric {
     pub(crate) fn from_meter(meter: &opentelemetry::metrics::Meter) -> Self {
         Self {
             bound: Arc::new(RwLock::new(None)),
-            addresses: Arc::new(BoundedAddresses::default()),
+            addresses: Arc::new(BoundedAddresses::new()),
             fixed: Some(histogram(meter)),
         }
+    }
+
+    /// Pre-computes and caches the cardinality-bounded `(server.address,
+    /// server.port)` labels onto `peer` at client build time so every call on
+    /// that client avoids locking [`GLOBAL_ADDRESSES`] and allocating strings.
+    pub(crate) fn bind_peer(&self, peer: &mut Peer) {
+        peer.metric_endpoint = peer
+            .address
+            .as_deref()
+            .map(|address| self.addresses.record_endpoint(address, peer.port));
     }
 
     /// The histogram to record to now.
@@ -183,24 +247,40 @@ impl CallMetric {
         let Some(system) = peer.system else {
             return;
         };
-        let mut attributes = Vec::with_capacity(6);
-        attributes.push(KeyValue::new("rpc.system.name", system));
-        attributes.push(KeyValue::new("rpc.method", method));
-        if let Some(code) = &status.code {
-            attributes.push(KeyValue::new("rpc.status_code", code.clone()));
+        let mut attributes: [KeyValue; 6] = [
+            KeyValue::new("rpc.system.name", system),
+            KeyValue::new("rpc.method", method),
+            KeyValue::new("", ""),
+            KeyValue::new("", ""),
+            KeyValue::new("", ""),
+            KeyValue::new("", ""),
+        ];
+        let mut len = 2;
+        if let Some(code) = status.code {
+            attributes[len] = KeyValue::new("rpc.status_code", code);
+            len += 1;
         }
-        if let Some(error) = &status.error {
-            attributes.push(KeyValue::new("error.type", error.clone()));
+        if let Some(error) = status.error {
+            attributes[len] = KeyValue::new("error.type", error);
+            len += 1;
         }
-        if let Some(address) = &peer.address {
-            let (bounded, bounded_port) = self.addresses.record(address, peer.port);
-            attributes.push(KeyValue::new("server.address", bounded));
-            if let Some(port) = bounded_port {
-                attributes.push(KeyValue::new("server.port", i64::from(port)));
+        let endpoint = match &peer.metric_endpoint {
+            Some(cached) if cached.budget_id == self.addresses.id => Some(cached.clone()),
+            _ => peer
+                .address
+                .as_deref()
+                .map(|address| self.addresses.record_endpoint(address, peer.port)),
+        };
+        if let Some(endpoint) = endpoint {
+            attributes[len] = KeyValue::new("server.address", endpoint.address);
+            len += 1;
+            if let Some(port) = endpoint.port {
+                attributes[len] = KeyValue::new("server.port", port);
+                len += 1;
             }
         }
         self.current()
-            .record(started.elapsed().as_secs_f64(), &attributes);
+            .record(started.elapsed().as_secs_f64(), &attributes[..len]);
     }
 }
 

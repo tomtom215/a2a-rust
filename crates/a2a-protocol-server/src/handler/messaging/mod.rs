@@ -48,6 +48,7 @@ mod create;
 mod decisions;
 mod drop_spawn;
 mod eviction;
+pub(crate) use eviction::TokenEvictionQueue;
 mod execute;
 mod fingerprint;
 mod idempotency;

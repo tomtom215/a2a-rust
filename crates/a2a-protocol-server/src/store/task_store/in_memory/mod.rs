@@ -38,9 +38,13 @@ use listing::listed;
 
 pub use budget::TaskBudget;
 
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
+use std::hash::BuildHasher as _;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Instant;
 
 use a2a_protocol_types::error::A2aResult;
@@ -49,7 +53,6 @@ use a2a_protocol_types::message::{Message, MessageId};
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId, TaskStatus};
-use tokio::sync::RwLock;
 
 use super::{
     ArtifactDelta, DEFAULT_IDEMPOTENCY_PENDING_LEASE, IdempotencyClaim, IdempotencyHolder,
@@ -149,38 +152,23 @@ pub(super) struct StoreData {
     /// `order_index` cannot serve here: it is keyed by the *status*
     /// timestamp, which a caller sets and which need not follow write order.
     pub(super) expiry_index: BTreeMap<ExpiryKey, TaskId>,
-    /// Next update-order sequence to assign. Monotonic across the store's
-    /// lifetime; guarded by the same write lock as the maps.
+    /// Next update-order sequence to assign (used by single-shard unit tests;
+    /// sharded `InMemoryTaskStore` uses its atomic `next_seq`).
+    #[cfg(test)]
     pub(super) next_seq: u64,
-    /// Idempotency keys in flight: `key → (claiming message, its task)`.
-    ///
-    /// Guarded by the same write lock as the maps above, which is what makes
-    /// a claim atomic against a concurrent one for the same key.
-    ///
-    /// Entries are **not** evicted with their task. A key outliving its task
-    /// is the conservative direction: a retry arriving after the task was
-    /// evicted replays to a task id that no longer resolves, which the caller
-    /// sees, whereas dropping the key would let the same send execute a second
-    /// time — the very thing the key was presented to prevent.
-    /// The third element is when the key was claimed, for
-    /// [`TaskStoreConfig::idempotency_key_ttl`]. Without it nothing here ever
-    /// shrank: a key is removed when its send fails, and otherwise stayed for
-    /// the life of the process.
+    /// Test-only idempotency map (sharded `InMemoryTaskStore` keeps keys in its
+    /// decoupled `idempotency` shards).
+    #[cfg(test)]
     pub(super) idempotency_index: HashMap<String, IndexedKey>,
     /// The budget this store's tasks count against beside its own
     /// `max_capacity`, when it is one partition of a tenant-aware store with
-    /// a total cap. A slot is taken when a new task id is inserted
-    /// ([`admit`](Self::admit)) and given back in [`remove`](Self::remove),
-    /// which every eviction, expiry and delete goes through.
+    /// a total cap. A slot is taken when a new task id is inserted and given
+    /// back in [`remove`](Self::remove), which every eviction, expiry and
+    /// delete goes through.
     pub(super) budget: Option<std::sync::Arc<TaskBudget>>,
-    /// How many tasks capacity eviction has removed while they were still
-    /// working, over this store's life. Guarded by the write lock with the
-    /// maps. See [`InMemoryTaskStore::live_evictions`].
+    #[cfg(test)]
     pub(super) live_evictions: u64,
-    /// How many parked tasks have been removed after sitting parked past
-    /// [`TaskStoreConfig::parked_task_ttl`], over this store's life. Guarded
-    /// by the write lock with the maps. See
-    /// [`InMemoryTaskStore::parked_evictions`].
+    #[cfg(test)]
     pub(super) parked_evictions: u64,
 }
 
@@ -192,10 +180,14 @@ impl StoreData {
             order_index: BTreeMap::new(),
             context_index: HashMap::new(),
             expiry_index: BTreeMap::new(),
+            #[cfg(test)]
             next_seq: 0,
+            #[cfg(test)]
             idempotency_index: HashMap::new(),
             budget: None,
+            #[cfg(test)]
             live_evictions: 0,
+            #[cfg(test)]
             parked_evictions: 0,
         }
     }
@@ -210,6 +202,7 @@ impl StoreData {
     /// The scan stops at the first task that is not parked or has expired, so
     /// a store with almost any other task in it answers at once; it walks the
     /// whole store only in the state where it must refuse.
+    #[cfg(test)]
     pub(super) fn refuses_for_parked_tasks(
         &self,
         id: &TaskId,
@@ -230,6 +223,7 @@ impl StoreData {
     /// oldest task parked since `cutoff` ([`TaskStoreConfig::parked_task_ttl`]).
     /// Another partition's tasks are never evicted for it, and a running task
     /// never is.
+    #[cfg(test)]
     pub(super) fn admit(&mut self, id: &TaskId, cutoff: Option<Instant>) -> bool {
         let Some(budget) = self.budget.clone() else {
             return true;
@@ -269,6 +263,7 @@ impl StoreData {
     }
 
     /// Returns the number of entries in the store.
+    #[cfg(test)]
     #[inline]
     pub(super) fn len(&self) -> usize {
         self.entries.len()
@@ -285,9 +280,28 @@ impl StoreData {
     /// front. Tasks without a parseable status timestamp are positioned at
     /// the write wall-clock. The old index entries are removed and new ones
     /// inserted, keeping `order_index`/`context_index` in sync.
+    #[cfg(test)]
     pub(super) fn insert(&mut self, task_id: TaskId, task: Task, last_updated: Instant) {
         let seq = self.next_seq;
         self.next_seq += 1;
+        self.insert_with_seq(task_id, task, last_updated, seq);
+    }
+
+    /// Like [`insert`](Self::insert), using a caller-supplied global monotonic
+    /// sequence number so `OrderKey` and `ExpiryKey` remain globally unique
+    /// and totally ordered across shards.
+    ///
+    /// Performs a single primary map lookup on updates (mutating the existing
+    /// entry in place without extra hash lookups or context-key allocations
+    /// when `context_id` is unchanged) and returns `Some(old_was_non_parked)`
+    /// for updates or `None` for new inserts.
+    pub(super) fn upsert_with_seq(
+        &mut self,
+        task_id: TaskId,
+        task: Task,
+        last_updated: Instant,
+        seq: u64,
+    ) -> Option<bool> {
         let millis = task
             .status
             .timestamp
@@ -296,30 +310,48 @@ impl StoreData {
             .unwrap_or_else(now_unix_millis);
         let key: OrderKey = (millis, seq);
 
-        // On update, drop the task's previous position from both indexes.
-        // The log is carried across: `save` runs on every status change, and
-        // an update that silently emptied the log would make the record of
-        // what the agent emitted depend on how often its snapshot was
-        // written.
-        let (log, applied) = self.entries.get_mut(&task_id).map_or_else(
-            || (VecDeque::new(), None),
-            |old| (std::mem::take(&mut old.log), old.applied),
-        );
-        let applied = AppliedPosition::current().or(applied);
-        if let Some(old) = self.entries.get(&task_id) {
+        if let Some(old) = self.entries.get_mut(&task_id) {
+            let old_non_parked = !old.task.status.state.is_interrupted();
             let old_key = old.order_key;
-            let old_ctx = old.task.context_id.0.clone();
             self.expiry_index.remove(&(old.last_updated, old_key.1));
             self.order_index.remove(&old_key);
-            if let Some(map) = self.context_index.get_mut(&old_ctx) {
-                map.remove(&old_key);
-                if map.is_empty() {
-                    self.context_index.remove(&old_ctx);
+
+            if old.task.context_id.0 == task.context_id.0 {
+                if let Some(map) = self.context_index.get_mut(&old.task.context_id.0) {
+                    map.remove(&old_key);
+                    map.insert(key, task_id.clone());
+                } else {
+                    self.context_index
+                        .entry(task.context_id.0.clone())
+                        .or_default()
+                        .insert(key, task_id.clone());
                 }
+            } else {
+                if let Some(map) = self.context_index.get_mut(&old.task.context_id.0) {
+                    map.remove(&old_key);
+                    if map.is_empty() {
+                        self.context_index.remove(&old.task.context_id.0);
+                    }
+                }
+                self.context_index
+                    .entry(task.context_id.0.clone())
+                    .or_default()
+                    .insert(key, task_id.clone());
             }
+
+            self.expiry_index
+                .insert((last_updated, seq), task_id.clone());
+            self.order_index.insert(key, task_id);
+
+            old.task = task;
+            old.last_updated = last_updated;
+            old.order_key = key;
+            old.applied = AppliedPosition::current().or(old.applied);
+            return Some(old_non_parked);
         }
 
-        // Position under the new key.
+        // Fresh insert.
+        let applied = AppliedPosition::current();
         self.expiry_index
             .insert((last_updated, seq), task_id.clone());
         self.order_index.insert(key, task_id.clone());
@@ -334,10 +366,34 @@ impl StoreData {
                 task,
                 last_updated,
                 order_key: key,
-                log,
+                log: VecDeque::new(),
                 applied,
             },
         );
+        None
+    }
+
+    #[cfg(test)]
+    pub(super) fn insert_with_seq(
+        &mut self,
+        task_id: TaskId,
+        task: Task,
+        last_updated: Instant,
+        seq: u64,
+    ) {
+        self.upsert_with_seq(task_id, task, last_updated, seq);
+    }
+
+    #[cfg(test)]
+    pub(super) fn update_status(
+        &mut self,
+        task_id: &TaskId,
+        status: TaskStatus,
+        last_updated: Instant,
+    ) -> bool {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.update_status_with_seq(task_id, status, last_updated, seq)
     }
 
     /// Replaces a stored task's status in place, re-keying the indexes.
@@ -350,11 +406,12 @@ impl StoreData {
     ///
     /// Returns `false` when there is no such task, which is the caller's
     /// signal to fall back to a full save rather than drop the transition.
-    pub(super) fn update_status(
+    pub(super) fn update_status_with_seq(
         &mut self,
         task_id: &TaskId,
         status: TaskStatus,
         last_updated: Instant,
+        seq: u64,
     ) -> bool {
         let Some(entry) = self.entries.get(task_id) else {
             return false;
@@ -365,8 +422,6 @@ impl StoreData {
 
         // Same key derivation as `insert`, including the sequence bump, so a
         // delta and a save order identically against each other.
-        let seq = self.next_seq;
-        self.next_seq += 1;
         let millis = status
             .timestamp
             .as_deref()
@@ -407,16 +462,17 @@ impl StoreData {
     /// `save`'s contract — the other fields of `task` replace what is stored,
     /// including `artifacts` and `metadata`, so a caller that passes `None`
     /// clears them exactly as a full save would.
-    pub(super) fn append_history(
+    pub(super) fn append_history_with_seq(
         &mut self,
         task: &Task,
         messages: &[Message],
         limit: crate::store::HistoryLimit,
         last_updated: Instant,
+        seq: u64,
     ) -> bool {
         // Re-keys the indexes for the new status timestamp, which §3.1.4
         // orders by, and returns false for an absent record.
-        if !self.update_status(&task.id, task.status.clone(), last_updated) {
+        if !self.update_status_with_seq(&task.id, task.status.clone(), last_updated, seq) {
             return false;
         }
         let Some(entry) = self.entries.get_mut(&task.id) else {
@@ -472,32 +528,31 @@ impl StoreData {
     }
 }
 
-/// In-memory [`TaskStore`] backed by a pre-allocated [`HashMap`] with
-/// secondary indexes under a single [`RwLock`].
+/// Number of synchronous lock shards for task records and secondary indexes.
+/// Power of two so shard lookup uses a single bitmask.
+pub(super) const STORE_SHARDS: usize = 16;
+
+/// Number of synchronous lock shards for the decoupled idempotency-key index.
+pub(super) const IDEMPOTENCY_SHARDS: usize = 16;
+
+/// In-memory [`TaskStore`] backed by sharded, pre-allocated [`HashMap`]s with
+/// secondary indexes guarded by synchronous [`std::sync::RwLock`]s (never held
+/// across `.await`).
 ///
 /// Suitable for testing and single-process deployments. Data is lost when the
 /// process exits.
 ///
-/// The internal `HashMap` is pre-allocated to the configured `max_capacity`
-/// (default 10,000) to prevent latency spikes from table resizing. Without
-/// pre-allocation, `HashMap` doubles its capacity when load factor exceeds
-/// ~87.5%, triggering a full rehash of every stored entry. Pre-allocation
-/// eliminates these unpredictable latency cliffs entirely.
+/// Each shard pre-allocates its share of `max_capacity` (default 10,000) to
+/// prevent latency spikes from table resizing under load.
 ///
 /// ## Indexing strategy
 ///
 /// | Index | Structure | Purpose |
 /// |---|---|---|
-/// | Primary | `HashMap<TaskId, TaskEntry>` | O(1) get/save |
-/// | Order | `BTreeMap<(i64, u64), TaskId>` | O(log n + page\_size) update-order pagination |
-/// | Context | `HashMap<String, BTreeMap<(i64, u64), TaskId>>` | O(log m + page\_size) filtered list |
-///
-/// The order index is keyed by the status timestamp in Unix milliseconds and
-/// a monotonic per-write sequence, and iterated in
-/// reverse to return most-recently-updated tasks first (spec §3.1.4) without
-/// the O(n log n) per-call sort that previously caused 20-70× regressions at
-/// 10K+ tasks. The context index avoids full-scan filtering by pre-partitioning
-/// task IDs by context, preserving the same update-order within each context.
+/// | Primary | Sharded `HashMap<TaskId, TaskEntry>` | O(1) concurrent get/save |
+/// | Order | Per-shard `BTreeMap<(i64, u64), TaskId>` | O(log n + page\_size) update-order pagination |
+/// | Context | Per-shard `HashMap<String, BTreeMap<(i64, u64), TaskId>>` | O(log m + page\_size) filtered list |
+/// | Idempotency | Sharded `HashMap<String, IndexedKey>` | O(1) decoupled idempotency claims |
 ///
 /// # Eviction behavior
 ///
@@ -509,47 +564,33 @@ impl StoreData {
 /// **Operators should call [`run_eviction()`](Self::run_eviction) periodically**
 /// (e.g. every 60 seconds via `tokio::time::interval`) to ensure timely
 /// cleanup of terminal tasks during idle periods.
-///
-/// ## The write that triggers a sweep pays for it
-///
-/// There is no `spawn`: the sweep is awaited inside `save`, so the caller that
-/// triggers it waits for it, and it holds the write lock for its whole
-/// duration, so every other writer waits too. What is genuinely decoupled is
-/// only the *lock acquisition* — the insert's write lock is released before
-/// the sweep takes its own.
-///
-/// The TTL pass walks only the entries at least `task_ttl` old, so its cost
-/// grows with the number of tasks that expired since the last sweep (O(k log
-/// n) in the k entries that old), plus one scan of the held idempotency keys.
-/// The capacity pass is bounded by its scan window and removes only the
-/// overflow. The sweep's duration is not measured here.
-///
-/// What it means in practice is that `eviction_interval` is a
-/// tail-latency knob as much as a cleanliness one, and that a deployment
-/// sensitive to p99.9 write latency should raise it and call
-/// [`run_eviction()`](Self::run_eviction) from its own scheduler instead —
-/// where the stall lands somewhere it chose.
-///
-/// # Concurrency
-///
-/// For high-concurrency production deployments, consider `SqliteTaskStore`
-/// which uses a connection pool and row-level locking. The in-memory store
-/// uses a single `RwLock` and is optimized for testing and moderate load.
 #[derive(Debug)]
 pub struct InMemoryTaskStore {
-    pub(super) data: RwLock<StoreData>,
+    pub(super) shard_seed: u64,
+    pub(super) shards: Box<[RwLock<StoreData>; STORE_SHARDS]>,
+    pub(super) idempotency: Box<[RwLock<HashMap<String, IndexedKey>>; IDEMPOTENCY_SHARDS]>,
+    pub(super) idempotency_count: AtomicUsize,
+    pub(super) next_seq: AtomicU64,
+    pub(super) total_tasks: AtomicUsize,
+    /// Number of stored tasks whose state is NOT interrupted (working or
+    /// terminal). Lets the hot save path answer `refuses_for_parked_tasks` in
+    /// O(1) without scanning shards whenever any non-parked task exists.
+    pub(super) non_parked_tasks: AtomicUsize,
+    pub(super) budget: Option<Arc<TaskBudget>>,
+    pub(super) live_evictions: AtomicU64,
+    pub(super) parked_evictions: AtomicU64,
     pub(super) config: TaskStoreConfig,
     /// Where an event this store did not record is reported. See
     /// [`with_metrics`](InMemoryTaskStore::with_metrics).
     pub(super) metrics: MetricsHandle,
     /// Counter for amortized eviction (only run every `EVICTION_INTERVAL` writes).
-    pub(super) write_count: std::sync::atomic::AtomicU64,
+    pub(super) write_count: AtomicU64,
     /// Prevents multiple concurrent eviction sweeps.
-    pub(super) eviction_in_progress: std::sync::atomic::AtomicBool,
+    pub(super) eviction_in_progress: AtomicBool,
     /// What attached streams still owe from each task's log; see
     /// [`log_bound`].
     pub(crate) holds: crate::store::EventHolds,
-    /// Pending lease duration for uncommitted idempotency claims (F-015).
+    /// Pending lease duration for uncommitted idempotency claims.
     pub(super) pending_lease: std::time::Duration,
 }
 
@@ -655,47 +696,205 @@ impl InMemoryTaskStore {
             .on_persistence_error(metrics::persistence_operation::EVENT_APPEND, error_kind);
     }
 
+    fn build_sharded(
+        config: TaskStoreConfig,
+        per_shard_capacity: usize,
+        budget: Option<Arc<TaskBudget>>,
+    ) -> Self {
+        let shards = Box::new(std::array::from_fn(|_| {
+            let mut data = StoreData::with_capacity(per_shard_capacity);
+            data.budget.clone_from(&budget);
+            RwLock::new(data)
+        }));
+        let idempotency = Box::new(std::array::from_fn(|_| RwLock::new(HashMap::new())));
+        // Seed a fast keyed shard mixer once per store instance from OS entropy
+        // via `RandomState` so shard routing is both DoS-resistant and ~2 ns.
+        let shard_seed = RandomState::new().hash_one(0x9E37_79B9_7F4A_7C15_u64);
+        Self {
+            shard_seed,
+            shards,
+            idempotency,
+            idempotency_count: AtomicUsize::new(0),
+            next_seq: AtomicU64::new(0),
+            total_tasks: AtomicUsize::new(0),
+            non_parked_tasks: AtomicUsize::new(0),
+            budget,
+            live_evictions: AtomicU64::new(0),
+            parked_evictions: AtomicU64::new(0),
+            config,
+            metrics: MetricsHandle::default(),
+            write_count: AtomicU64::new(0),
+            eviction_in_progress: AtomicBool::new(false),
+            holds: crate::store::EventHolds::new(),
+            pending_lease: DEFAULT_IDEMPOTENCY_PENDING_LEASE,
+        }
+    }
+
+    #[inline]
+    fn fast_shard_hash(&self, key: &str) -> usize {
+        // Keyed 64-bit FNV-1a + finalizer avalanche (per-instance random seed).
+        let mut h = self.shard_seed ^ 0xcbf2_9ce4_8422_2325_u64;
+        for &b in key.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3_u64);
+        }
+        h ^= h >> 33;
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            h as usize
+        }
+    }
+
+    #[inline]
+    pub(super) fn shard_index(&self, id: &TaskId) -> usize {
+        self.fast_shard_hash(&id.0) & (STORE_SHARDS - 1)
+    }
+
+    #[inline]
+    pub(super) fn shard_for(&self, id: &TaskId) -> &RwLock<StoreData> {
+        &self.shards[self.shard_index(id)]
+    }
+
+    #[inline]
+    pub(super) fn idempotency_shard_for(&self, key: &str) -> &RwLock<HashMap<String, IndexedKey>> {
+        &self.idempotency[self.fast_shard_hash(key) & (IDEMPOTENCY_SHARDS - 1)]
+    }
+
+    #[inline]
+    pub(super) fn note_state_transition(&self, old_non_parked: bool, new_non_parked: bool) {
+        match (old_non_parked, new_non_parked) {
+            (false, true) => {
+                self.non_parked_tasks.fetch_add(1, Ordering::AcqRel);
+            }
+            (true, false) => {
+                self.non_parked_tasks.fetch_sub(1, Ordering::AcqRel);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn insert_in_shard(
+        &self,
+        shard: &mut StoreData,
+        task_id: TaskId,
+        task: Task,
+        now: Instant,
+    ) {
+        let new_non_parked = !task.status.state.is_interrupted();
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+        match shard.upsert_with_seq(task_id, task, now, seq) {
+            None => {
+                self.total_tasks.fetch_add(1, Ordering::AcqRel);
+                if new_non_parked {
+                    self.non_parked_tasks.fetch_add(1, Ordering::AcqRel);
+                }
+            }
+            Some(old) => self.note_state_transition(old, new_non_parked),
+        }
+    }
+
+    pub(super) fn remove_in_shard(&self, shard: &mut StoreData, id: &TaskId) -> Option<TaskEntry> {
+        let entry = shard.remove(id)?;
+        self.total_tasks.fetch_sub(1, Ordering::AcqRel);
+        if !entry.task.status.state.is_interrupted() {
+            self.non_parked_tasks.fetch_sub(1, Ordering::AcqRel);
+        }
+        Some(entry)
+    }
+
+    /// Checks whether inserting a new `id` must be refused because the store
+    /// is at `max_capacity` and every task across all shards is parked and
+    /// un-expired. O(1) fast path whenever below capacity or any non-parked
+    /// task exists.
+    fn refuses_new_for_parked_tasks(&self, parked_cutoff: Option<Instant>) -> bool {
+        let Some(max) = self.config.max_capacity else {
+            return false;
+        };
+        let total = self.total_tasks.load(Ordering::Acquire);
+        if total < max || total == 0 || self.non_parked_tasks.load(Ordering::Acquire) > 0 {
+            return false;
+        }
+        let mut saw_any = false;
+        for shard_lock in &self.shards {
+            let shard = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
+            for entry in shard.entries.values() {
+                saw_any = true;
+                if !entry.task.status.state.is_interrupted() || entry.expired_parked(parked_cutoff)
+                {
+                    return false;
+                }
+            }
+        }
+        saw_any && self.total_tasks.load(Ordering::Acquire) >= max
+    }
+
+    /// Evicts one finished or expired-parked task from across the shards to
+    /// free a slot in the shared tenant [`TaskBudget`]. Must be called with no
+    /// shard lock held.
+    fn evict_one_finished_for_budget(&self, cutoff: Option<Instant>) -> bool {
+        let mut oldest: Option<(OrderKey, usize, TaskId)> = None;
+        for (shard_idx, shard_lock) in self.shards.iter().enumerate() {
+            let shard = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some((&order_key, id)) = shard.order_index.iter().find(|(_, candidate)| {
+                shard
+                    .entries
+                    .get(*candidate)
+                    .is_some_and(|e| e.task.status.state.is_terminal() || e.expired_parked(cutoff))
+            }) && oldest
+                .as_ref()
+                .is_none_or(|(best_k, _, _)| order_key < *best_k)
+            {
+                oldest = Some((order_key, shard_idx, id.clone()));
+            }
+        }
+        let Some((_, victim_shard, victim_id)) = oldest else {
+            return false;
+        };
+        let mut shard = self.shards[victim_shard]
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let still_evictable = shard
+            .entries
+            .get(&victim_id)
+            .is_some_and(|e| e.task.status.state.is_terminal() || e.expired_parked(cutoff));
+        if !still_evictable {
+            return false;
+        }
+        if let Some(entry) = self.remove_in_shard(&mut shard, &victim_id) {
+            if entry.expired_parked(cutoff) {
+                self.parked_evictions.fetch_add(1, Ordering::Relaxed);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     /// Creates a new empty in-memory task store with default configuration.
     ///
     /// Default: max 10,000 tasks, 1-hour TTL for terminal tasks.
-    /// The internal `HashMap` is pre-allocated to the configured `max_capacity`
+    /// Each shard is pre-allocated with its share of `max_capacity`
     /// to prevent resize-induced latency spikes during operation.
     #[must_use]
     pub fn new() -> Self {
         let config = TaskStoreConfig::default();
         let capacity = config.max_capacity.unwrap_or(DEFAULT_INITIAL_CAPACITY);
-        Self {
-            data: RwLock::new(StoreData::with_capacity(capacity)),
-            config,
-            metrics: MetricsHandle::default(),
-            write_count: std::sync::atomic::AtomicU64::new(0),
-            eviction_in_progress: std::sync::atomic::AtomicBool::new(false),
-            holds: crate::store::EventHolds::new(),
-            pending_lease: DEFAULT_IDEMPOTENCY_PENDING_LEASE,
-        }
+        Self::build_sharded(config, capacity.div_ceil(STORE_SHARDS), None)
     }
 
     /// Creates a new in-memory task store with custom configuration.
     ///
-    /// The internal `HashMap` is pre-allocated to `config.max_capacity` (or a
-    /// sensible default if `None`) to prevent resize-induced latency spikes.
+    /// Each shard is pre-allocated with its share of `config.max_capacity`
+    /// (or a sensible default if `None`) to prevent resize-induced latency spikes.
     #[must_use]
     pub fn with_config(config: TaskStoreConfig) -> Self {
         let capacity = config.max_capacity.unwrap_or(DEFAULT_INITIAL_CAPACITY);
-        Self {
-            data: RwLock::new(StoreData::with_capacity(capacity)),
-            config,
-            metrics: MetricsHandle::default(),
-            write_count: std::sync::atomic::AtomicU64::new(0),
-            eviction_in_progress: std::sync::atomic::AtomicBool::new(false),
-            holds: crate::store::EventHolds::new(),
-            pending_lease: DEFAULT_IDEMPOTENCY_PENDING_LEASE,
-        }
+        Self::build_sharded(config, capacity.div_ceil(STORE_SHARDS), None)
     }
 
     /// Sets how long an uncommitted (`Pending`) idempotency key claim is held
     /// before a retry may reclaim it after a crash between claim and initial
-    /// task save (F-015). Defaults to [`DEFAULT_IDEMPOTENCY_PENDING_LEASE`].
+    /// task save. Defaults to [`DEFAULT_IDEMPOTENCY_PENDING_LEASE`].
     #[must_use]
     pub const fn with_idempotency_pending_lease(mut self, lease: std::time::Duration) -> Self {
         self.pending_lease = lease;
@@ -703,38 +902,26 @@ impl InMemoryTaskStore {
     }
 
     /// One partition of a tenant-aware store: `config`, counted against
-    /// `budget` when there is one, and pre-allocated for
-    /// `DEFAULT_INITIAL_CAPACITY` tasks rather than `max_capacity`.
-    ///
-    /// A partition is created for every tenant id the store sees, and tenant
-    /// ids come from the request, so pre-allocating each one for its
-    /// `max_capacity` (10,000 at the default) let a run of junk tenant ids
-    /// reserve that much memory per id before storing anything (release
-    /// audit F4). A partition that fills grows as any map does.
-    pub(crate) fn partition(
-        config: TaskStoreConfig,
-        budget: Option<std::sync::Arc<TaskBudget>>,
-    ) -> Self {
-        let capacity = config.max_capacity.map_or(DEFAULT_INITIAL_CAPACITY, |max| {
-            max.min(DEFAULT_INITIAL_CAPACITY)
-        });
-        let mut data = StoreData::with_capacity(capacity);
-        data.budget = budget;
-        Self {
-            data: RwLock::new(data),
-            config,
-            metrics: MetricsHandle::default(),
-            write_count: std::sync::atomic::AtomicU64::new(0),
-            eviction_in_progress: std::sync::atomic::AtomicBool::new(false),
-            holds: crate::store::EventHolds::new(),
-            pending_lease: DEFAULT_IDEMPOTENCY_PENDING_LEASE,
-        }
+    /// `budget` when there is one, without pre-allocating `max_capacity`
+    /// upfront so transient or junk tenant ids do not reserve memory before
+    /// storing tasks.
+    pub(crate) fn partition(config: TaskStoreConfig, budget: Option<Arc<TaskBudget>>) -> Self {
+        Self::build_sharded(config, 0, budget)
     }
 
-    /// How many tasks the primary map has room for without growing.
+    /// How many tasks the primary maps have room for without growing.
     #[cfg(test)]
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(crate) async fn reserved_capacity(&self) -> usize {
-        self.data.read().await.entries.capacity()
+        self.shards
+            .iter()
+            .map(|s| {
+                s.read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .entries
+                    .capacity()
+            })
+            .sum()
     }
 
     /// Sets where this store reports an event it could not record.
@@ -758,11 +945,9 @@ impl InMemoryTaskStore {
     /// because dropping it would let a delayed retry of the same send execute
     /// a second time — see `StoreData::idempotency_index`. Anything deciding
     /// that a store is finished with therefore has to ask about both.
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn idempotency_key_count(&self) -> usize {
-        let data = self.data.read().await;
-        let count = data.idempotency_index.len();
-        drop(data);
-        count
+        self.idempotency_count.load(Ordering::Acquire)
     }
 
     /// Whether this store can be discarded without losing anything.
@@ -772,11 +957,10 @@ impl InMemoryTaskStore {
     /// ask this rather than `count() == 0`: an emptied store can still be
     /// holding the keys that stop a retry executing twice, and discarding it
     /// reopens exactly the double execution the keys exist to prevent.
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn is_prunable(&self) -> bool {
-        let data = self.data.read().await;
-        let prunable = data.entries.is_empty() && data.idempotency_index.is_empty();
-        drop(data);
-        prunable
+        self.total_tasks.load(Ordering::Acquire) == 0
+            && self.idempotency_count.load(Ordering::Acquire) == 0
     }
 }
 
@@ -842,7 +1026,6 @@ fn apply_delta(stored: &mut Task, incoming: &Task, delta: ArtifactDelta) -> bool
     true
 }
 
-#[allow(clippy::manual_async_fn)]
 /// A held key: the message and task it was claimed for, when, what the
 /// send asked for (X4-13; `None` through `claim_idempotency_key`), and the
 /// pending lease deadline (`None` once committed; F-015).
@@ -855,52 +1038,122 @@ pub(super) type IndexedKey = (
 );
 
 impl InMemoryTaskStore {
+    fn try_reserve_idempotency_slot(&self) -> bool {
+        let Some(max) = self.config.max_idempotency_keys else {
+            self.idempotency_count.fetch_add(1, Ordering::AcqRel);
+            return true;
+        };
+        let mut cur = self.idempotency_count.load(Ordering::Acquire);
+        loop {
+            if cur >= max {
+                return false;
+            }
+            match self.idempotency_count.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    fn expire_idempotency_in_map(
+        map: &mut HashMap<String, IndexedKey>,
+        ttl: Option<std::time::Duration>,
+        now: Instant,
+    ) -> usize {
+        let before = map.len();
+        map.retain(|_, (_, _, claimed_at, _, pending_until)| {
+            pending_until.is_none_or(|until| now < until)
+                && ttl.is_none_or(|t| now.duration_since(*claimed_at) < t)
+        });
+        before - map.len()
+    }
+
     /// The claim behind both of the trait's claims.
-    async fn claim_key(
+    fn claim_key(
         &self,
         key: &str,
         message_id: &MessageId,
         task_id: &TaskId,
         fingerprint: Option<&crate::store::RequestFingerprint>,
     ) -> A2aResult<IdempotencyClaim> {
-        // The write lock, not the read lock, and taken before the lookup:
-        // two concurrent claims of one key must not both observe it free.
-        // This is the whole atomicity guarantee the trait asks for.
         let now = Instant::now();
-        let mut data = self.data.write().await;
-        if let Some((held_by, held_task, _, held, pending_until)) = data.idempotency_index.get(key)
+        let shard_lock = self.idempotency_shard_for(key);
+        let value = (
+            message_id.clone(),
+            task_id.clone(),
+            now,
+            fingerprint.copied(),
+            Some(crate::deadline::std_after(now, self.pending_lease)),
+        );
+
         {
+            let mut shard = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+            if let Some((held_by, held_task, _, held, pending_until)) = shard.get(key) {
+                if pending_until.is_none_or(|until| now < until) {
+                    let holder = IdempotencyHolder::new(held_by.clone(), held_task.clone())
+                        .with_fingerprint(*held)
+                        .with_pending(pending_until.is_some());
+                    return Ok(holder.answer(message_id, fingerprint));
+                }
+                shard.remove(key);
+                self.idempotency_count.fetch_sub(1, Ordering::AcqRel);
+            }
+            if self.try_reserve_idempotency_slot() {
+                shard.insert(key.to_owned(), value);
+                return Ok(IdempotencyClaim::Claimed);
+            }
+            // Try expiring stale/pending keys in this shard before sweeping others.
+            let removed =
+                Self::expire_idempotency_in_map(&mut shard, self.config.idempotency_key_ttl, now);
+            if removed > 0 {
+                self.idempotency_count.fetch_sub(removed, Ordering::AcqRel);
+                if self.try_reserve_idempotency_slot() {
+                    shard.insert(key.to_owned(), value);
+                    return Ok(IdempotencyClaim::Claimed);
+                }
+            }
+        }
+
+        // Sweep expired pending/TTL keys across all shards (one lock at a time).
+        let mut reclaimed = 0;
+        for s_lock in &self.idempotency {
+            let mut s = s_lock.write().unwrap_or_else(PoisonError::into_inner);
+            let r = Self::expire_idempotency_in_map(&mut s, self.config.idempotency_key_ttl, now);
+            drop(s);
+            if r > 0 {
+                self.idempotency_count.fetch_sub(r, Ordering::AcqRel);
+                reclaimed += r;
+            }
+        }
+        if reclaimed == 0 {
+            return Err(idempotency_index_full());
+        }
+
+        let mut shard = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some((held_by, held_task, _, held, pending_until)) = shard.get(key) {
             if pending_until.is_none_or(|until| now < until) {
                 let holder = IdempotencyHolder::new(held_by.clone(), held_task.clone())
                     .with_fingerprint(*held)
                     .with_pending(pending_until.is_some());
-                drop(data);
                 return Ok(holder.answer(message_id, fingerprint));
             }
-            data.idempotency_index.remove(key);
+            shard.remove(key);
+            self.idempotency_count.fetch_sub(1, Ordering::AcqRel);
         }
-        if !self.room_for_a_key(&mut data) {
+        if !self.try_reserve_idempotency_slot() {
             return Err(idempotency_index_full());
         }
-        // The claim time is the insert's, and a replay does not refresh it:
-        // the window a key guards runs from the send it was first presented
-        // with, so a client retrying on a loop cannot hold one open
-        // indefinitely.
-        data.idempotency_index.insert(
-            key.to_owned(),
-            (
-                message_id.clone(),
-                task_id.clone(),
-                now,
-                fingerprint.copied(),
-                Some(crate::deadline::std_after(now, self.pending_lease)),
-            ),
-        );
-        drop(data);
+        shard.insert(key.to_owned(), value);
         Ok(IdempotencyClaim::Claimed)
     }
 }
 
+#[allow(clippy::manual_async_fn)]
 impl TaskStore for InMemoryTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
         self.metrics.adopt(metrics);
@@ -920,7 +1173,7 @@ impl TaskStore for InMemoryTaskStore {
         message_id: &'a MessageId,
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
-        Box::pin(self.claim_key(key, message_id, task_id, None))
+        Box::pin(async move { self.claim_key(key, message_id, task_id, None) })
     }
 
     fn claim_idempotency_key_for<'a>(
@@ -930,7 +1183,7 @@ impl TaskStore for InMemoryTaskStore {
         task_id: &'a TaskId,
         fingerprint: &'a crate::store::RequestFingerprint,
     ) -> Pin<Box<dyn Future<Output = A2aResult<IdempotencyClaim>> + Send + 'a>> {
-        Box::pin(self.claim_key(key, message_id, task_id, Some(fingerprint)))
+        Box::pin(async move { self.claim_key(key, message_id, task_id, Some(fingerprint)) })
     }
 
     fn binds_request_content(&self) -> bool {
@@ -942,9 +1195,13 @@ impl TaskStore for InMemoryTaskStore {
         key: &'a str,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            let mut data = self.data.write().await;
-            data.idempotency_index.remove(key);
-            drop(data);
+            let mut shard = self
+                .idempotency_shard_for(key)
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if shard.remove(key).is_some() {
+                self.idempotency_count.fetch_sub(1, Ordering::AcqRel);
+            }
             Ok(())
         })
     }
@@ -955,15 +1212,17 @@ impl TaskStore for InMemoryTaskStore {
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            let mut data = self.data.write().await;
-            if data
-                .idempotency_index
+            let mut shard = self
+                .idempotency_shard_for(key)
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if shard
                 .get(key)
                 .is_some_and(|(_, held_task, ..)| held_task == task_id)
+                && shard.remove(key).is_some()
             {
-                data.idempotency_index.remove(key);
+                self.idempotency_count.fetch_sub(1, Ordering::AcqRel);
             }
-            drop(data);
             Ok(())
         })
     }
@@ -974,18 +1233,21 @@ impl TaskStore for InMemoryTaskStore {
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
         Box::pin(async move {
-            let mut data = self.data.write().await;
-            let committed = data.idempotency_index.get_mut(key).is_some_and(
-                |(_, held_task, _, _, pending_until)| {
-                    if held_task == task_id {
-                        *pending_until = None;
-                        true
-                    } else {
-                        false
-                    }
-                },
-            );
-            drop(data);
+            let mut shard = self
+                .idempotency_shard_for(key)
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let committed =
+                shard
+                    .get_mut(key)
+                    .is_some_and(|(_, held_task, _, _, pending_until)| {
+                        if held_task == task_id {
+                            *pending_until = None;
+                            true
+                        } else {
+                            false
+                        }
+                    });
             Ok(committed)
         })
     }
@@ -996,20 +1258,23 @@ impl TaskStore for InMemoryTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<IdempotencyHolder>>> + Send + 'a>> {
         Box::pin(async move {
             let now = Instant::now();
-            let data = self.data.read().await;
-            let holder = data.idempotency_index.get(key).and_then(
-                |(message, task, _, fingerprint, pending_until)| {
-                    if pending_until.is_some_and(|until| now >= until) {
-                        return None;
-                    }
-                    Some(
-                        IdempotencyHolder::new(message.clone(), task.clone())
-                            .with_fingerprint(*fingerprint)
-                            .with_pending(pending_until.is_some()),
-                    )
-                },
-            );
-            drop(data);
+            let shard = self
+                .idempotency_shard_for(key)
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let holder =
+                shard
+                    .get(key)
+                    .and_then(|(message, task, _, fingerprint, pending_until)| {
+                        if pending_until.is_some_and(|until| now >= until) {
+                            return None;
+                        }
+                        Some(
+                            IdempotencyHolder::new(message.clone(), task.clone())
+                                .with_fingerprint(*fingerprint)
+                                .with_pending(pending_until.is_some()),
+                        )
+                    });
             Ok(holder)
         })
     }
@@ -1026,44 +1291,35 @@ impl TaskStore for InMemoryTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let mut forced = 0;
-            let mut store = self.data.write().await;
-            // No task, no log. Still `Ok`, because the event processor races a
-            // retention sweep and failing the write would turn a swept task
-            // into a failed agent — but no longer silent: the event the agent
-            // emitted is not in the log, and `report_dropped_append` is what
-            // says so.
-            let Some(entry) = store.entries.get_mut(task_id) else {
-                drop(store);
-                self.report_dropped_append(task_id, seq, metrics::event_append_error::TASK_ABSENT);
-                return Ok(());
-            };
-            // `seq` is a position, so an append landing on one already held is
-            // a replay and must leave one row, not two.
-            let conflict = match entry.log.binary_search_by_key(&seq, |e| e.seq) {
-                Err(at) => {
-                    entry.log.insert(
-                        at,
-                        RecordedEvent {
-                            seq,
-                            event: event.clone(),
-                        },
+            let conflict = {
+                let mut store = self
+                    .shard_for(task_id)
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let Some(entry) = store.entries.get_mut(task_id) else {
+                    drop(store);
+                    self.report_dropped_append(
+                        task_id,
+                        seq,
+                        metrics::event_append_error::TASK_ABSENT,
                     );
-                    // Bounded here rather than by a sweep: the log grows only
-                    // on this path. `effective_max_events_per_task` never
-                    // yields 0, so the log is never emptied and
-                    // `earliest_event_seq` always has an answer. Since
-                    // 2026-10-20 an event an attached stream still owes is
-                    // kept past the bound, up to a ceiling (`log_bound`).
-                    forced = self.bound_log(task_id, &mut entry.log);
-                    false
+                    return Ok(());
+                };
+                match entry.log.binary_search_by_key(&seq, |e| e.seq) {
+                    Err(at) => {
+                        entry.log.insert(
+                            at,
+                            RecordedEvent {
+                                seq,
+                                event: event.clone(),
+                            },
+                        );
+                        forced = self.bound_log(task_id, &mut entry.log);
+                        false
+                    }
+                    Ok(at) => !is_same_event(&entry.log[at].event, event),
                 }
-                // The comparison serializes under the write lock, which is
-                // deliberate and cheap in practice: it runs only when two
-                // writers have collided on one position, never on the append
-                // path itself.
-                Ok(at) => !is_same_event(&entry.log[at].event, event),
             };
-            drop(store);
             if forced > 0 {
                 self.report_forced_trim(task_id, forced);
             }
@@ -1087,14 +1343,15 @@ impl TaskStore for InMemoryTaskStore {
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
         Box::pin(async move {
-            let store = self.data.read().await;
-            let seq = store
+            let store = self
+                .shard_for(task_id)
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            Ok(store
                 .entries
                 .get(task_id)
                 .and_then(|e| e.log.front())
-                .map(|e| e.seq);
-            drop(store);
-            Ok(seq)
+                .map(|e| e.seq))
         })
     }
 
@@ -1104,13 +1361,15 @@ impl TaskStore for InMemoryTaskStore {
         below: u64,
     ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
         Box::pin(async move {
-            let mut store = self.data.write().await;
+            let mut store = self
+                .shard_for(task_id)
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
             let dropped = store.entries.get_mut(task_id).map_or(0, |entry| {
                 let before = entry.log.len();
                 entry.log.retain(|event| event.seq >= below);
                 before - entry.log.len()
             });
-            drop(store);
             Ok(u64::try_from(dropped).unwrap_or(u64::MAX))
         })
     }
@@ -1120,14 +1379,15 @@ impl TaskStore for InMemoryTaskStore {
         task_id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
         Box::pin(async move {
-            let store = self.data.read().await;
-            let seq = store
+            let store = self
+                .shard_for(task_id)
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            Ok(store
                 .entries
                 .get(task_id)
                 .and_then(|e| e.log.back())
-                .map_or(0, |e| e.seq);
-            drop(store);
-            Ok(seq)
+                .map_or(0, |e| e.seq))
         })
     }
 
@@ -1138,7 +1398,10 @@ impl TaskStore for InMemoryTaskStore {
         limit: usize,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<RecordedEvent>>> + Send + 'a>> {
         Box::pin(async move {
-            let store = self.data.read().await;
+            let store = self
+                .shard_for(task_id)
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
             let found = store.entries.get(task_id).map_or_else(Vec::new, |entry| {
                 entry
                     .log
@@ -1148,7 +1411,6 @@ impl TaskStore for InMemoryTaskStore {
                     .cloned()
                     .collect()
             });
-            drop(store);
             Ok(found)
         })
     }
@@ -1160,31 +1422,105 @@ impl TaskStore for InMemoryTaskStore {
         Box::pin(async move {
             let task = task.clone();
             trace_debug!(task_id = %task.id, state = ?task.status.state, "saving task");
+            let parked_cutoff = self.config.parked_cutoff();
+            let shard_lock = self.shard_for(&task.id);
 
-            // Insert under write lock, then release immediately.
-            let passes = {
-                let mut store = self.data.write().await;
-                if let Some(conflict) = store.refusal(&task) {
-                    drop(store);
-                    return Err(conflict.into_error());
-                }
-                let parked_cutoff = self.config.parked_cutoff();
-                if store.refuses_for_parked_tasks(&task.id, self.config.max_capacity, parked_cutoff)
+            let passes = loop {
+                let mut need_parked_check = false;
+                let mut need_budget_evict = false;
                 {
-                    drop(store);
-                    return Err(full_of_parked_tasks());
+                    let mut store = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+                    // Single lookup determines both terminal-state conflict and
+                    // whether the entry is already present.
+                    let existing_state = store.entries.get(&task.id).map(|e| e.task.status.state);
+                    if let Some(stored) = existing_state
+                        && refuses_write(stored, task.status.state)
+                    {
+                        return Err(TerminalStateConflict::new(
+                            task.id.clone(),
+                            stored,
+                            task.status.state,
+                        )
+                        .into_error());
+                    }
+                    let is_new = existing_state.is_none();
+                    if is_new
+                        && self.config.max_capacity.is_some_and(|max| {
+                            let total = self.total_tasks.load(Ordering::Acquire);
+                            total >= max
+                                && total > 0
+                                && self.non_parked_tasks.load(Ordering::Acquire) == 0
+                        })
+                    {
+                        need_parked_check = true;
+                    } else if is_new
+                        && let Some(budget) = &self.budget
+                        && !budget.reserve()
+                    {
+                        // Try reclaiming a finished/expired-parked task in this shard first.
+                        let local_victim = store
+                            .order_index
+                            .values()
+                            .find(|candidate| {
+                                store.entries.get(*candidate).is_some_and(|e| {
+                                    e.task.status.state.is_terminal()
+                                        || e.expired_parked(parked_cutoff)
+                                })
+                            })
+                            .cloned();
+                        if let Some(victim) = local_victim {
+                            if let Some(entry) = self.remove_in_shard(&mut store, &victim)
+                                && entry.expired_parked(parked_cutoff)
+                            {
+                                self.parked_evictions.fetch_add(1, Ordering::Relaxed);
+                            }
+                            if !budget.reserve() {
+                                need_budget_evict = true;
+                            }
+                        } else {
+                            need_budget_evict = true;
+                        }
+                    }
+
+                    if !need_parked_check && !need_budget_evict {
+                        self.insert_in_shard(&mut store, task.id.clone(), task, Instant::now());
+                        let len = self.total_tasks.load(Ordering::Acquire);
+                        break self.should_evict(len);
+                    }
                 }
-                if !store.admit(&task.id, parked_cutoff) {
-                    drop(store);
+
+                if need_parked_check {
+                    if self.refuses_new_for_parked_tasks(parked_cutoff) {
+                        return Err(full_of_parked_tasks());
+                    }
+                    // At least one parked task expired (or a non-parked task appeared);
+                    // run a quick capacity pass to reclaim expired parked entries if needed
+                    // and proceed under the lock.
+                    let mut store = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(conflict) = store.refusal(&task) {
+                        return Err(conflict.into_error());
+                    }
+                    let is_new = !store.entries.contains_key(&task.id);
+                    if is_new
+                        && let Some(budget) = &self.budget
+                        && !budget.reserve()
+                    {
+                        drop(store);
+                        if !self.evict_one_finished_for_budget(parked_cutoff) {
+                            return Err(budget_exhausted());
+                        }
+                        continue;
+                    }
+                    self.insert_in_shard(&mut store, task.id.clone(), task, Instant::now());
+                    let len = self.total_tasks.load(Ordering::Acquire);
+                    break self.should_evict(len);
+                }
+
+                if need_budget_evict && !self.evict_one_finished_for_budget(parked_cutoff) {
                     return Err(budget_exhausted());
                 }
-                store.insert(task.id.clone(), task, Instant::now());
-                let len = store.len();
-                drop(store);
-                self.should_evict(len)
             };
 
-            // Run eviction outside the write lock to reduce contention.
             if passes.any() {
                 self.maybe_evict(passes).await;
             }
@@ -1193,16 +1529,6 @@ impl TaskStore for InMemoryTaskStore {
         })
     }
 
-    /// Edits the stored status in place rather than replacing the record.
-    ///
-    /// `save` here is a deep clone of the whole task, history included, so a
-    /// status transition on a long conversation costs what that conversation
-    /// has accumulated. This costs a `TaskStatus` and two index re-keys.
-    ///
-    /// Falls back to `save` when the record is absent, which is the one case
-    /// the in-place update cannot apply — the same discipline
-    /// [`TaskStore::save_artifact_delta`] follows, and for the same reason: a
-    /// dropped transition would be worse than a slow one.
     fn save_status_delta<'a>(
         &'a self,
         task: &'a Task,
@@ -1215,35 +1541,41 @@ impl TaskStore for InMemoryTaskStore {
         })
     }
 
-    /// The in-place half of [`save_status_delta`](Self::save_status_delta):
-    /// reads only `task.status`.
     fn try_save_status_delta<'a>(
         &'a self,
         task: &'a Task,
     ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
         Box::pin(async move {
             let outcome = {
-                let mut store = self.data.write().await;
+                let mut store = self
+                    .shard_for(&task.id)
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
                 if let Some(conflict) = store.refusal(task) {
-                    drop(store);
                     return Err(conflict.into_error());
                 }
-                let applied = store.update_status(&task.id, task.status.clone(), Instant::now());
-                let len = store.len();
-                drop(store);
+                let old_non_parked = store
+                    .entries
+                    .get(&task.id)
+                    .map(|e| !e.task.status.state.is_interrupted());
+                let new_non_parked = !task.status.state.is_interrupted();
+                let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+                let applied = store.update_status_with_seq(
+                    &task.id,
+                    task.status.clone(),
+                    Instant::now(),
+                    seq,
+                );
+                if applied && let Some(old) = old_non_parked {
+                    self.note_state_transition(old, new_non_parked);
+                }
+                let len = self.total_tasks.load(Ordering::Acquire);
                 applied.then(|| self.should_evict(len))
             };
             let Some(passes) = outcome else {
                 return Ok(false);
             };
             trace_debug!(task_id = %task.id, "applied status delta in place");
-            // `should_evict` is called for its side effect as much as its
-            // answer: it advances the write counter that paces the TTL sweep,
-            // and both of this store's memory bounds run off that counter. A
-            // delta that skipped it would make every status transition it
-            // replaces invisible to eviction, so a workload dominated by
-            // transitions would sweep expired tasks more and more rarely the
-            // better this method worked.
             if passes.any() {
                 self.maybe_evict(passes).await;
             }
@@ -1251,18 +1583,6 @@ impl TaskStore for InMemoryTaskStore {
         })
     }
 
-    /// Applies the delta to the stored task in place, copying only what grew.
-    ///
-    /// `save` clones the whole task, so using it per artifact event makes a
-    /// stream cost quadratic in its own length — see
-    /// [`TaskStore::save_artifact_delta`] for the measurement. Here the work is
-    /// proportional to the appended parts instead of the accumulated ones.
-    ///
-    /// Falls back to `save` whenever the stored record is not the one this
-    /// delta describes: absent, no artifacts, index out of range, a different
-    /// artifact at that index, or fewer parts present than the delta claims
-    /// were appended. Those are all "cannot apply safely", and a whole-record
-    /// replace is always right — a wrong in-place edit would not be.
     fn save_artifact_delta<'a>(
         &'a self,
         task: &'a Task,
@@ -1276,10 +1596,6 @@ impl TaskStore for InMemoryTaskStore {
         })
     }
 
-    /// The in-place half of [`save_artifact_delta`](Self::save_artifact_delta).
-    /// Reads from `task` only the appended parts or pushed artifact, the
-    /// artifact's id and metadata, and the task's status and metadata (see
-    /// `apply_delta`).
     fn try_save_artifact_delta<'a>(
         &'a self,
         task: &'a Task,
@@ -1287,11 +1603,17 @@ impl TaskStore for InMemoryTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
         Box::pin(async move {
             let outcome = {
-                let mut store = self.data.write().await;
+                let mut store = self
+                    .shard_for(&task.id)
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
                 if let Some(conflict) = store.refusal(task) {
-                    drop(store);
                     return Err(conflict.into_error());
                 }
+                let old_non_parked = store
+                    .entries
+                    .get(&task.id)
+                    .map(|e| !e.task.status.state.is_interrupted());
                 let applied = store.entries.get_mut(&task.id).is_some_and(|entry| {
                     let applied = apply_delta(&mut entry.task, task, delta);
                     if applied {
@@ -1300,12 +1622,12 @@ impl TaskStore for InMemoryTaskStore {
                     applied
                 });
                 if applied {
+                    if let Some(old) = old_non_parked {
+                        self.note_state_transition(old, !task.status.state.is_interrupted());
+                    }
                     store.touch(&task.id, Instant::now());
                 }
-                let len = store.len();
-                // Released before the fallback below, which takes the lock
-                // again through `save`.
-                drop(store);
+                let len = self.total_tasks.load(Ordering::Acquire);
                 applied.then(|| self.should_evict(len))
             };
 
@@ -1313,24 +1635,6 @@ impl TaskStore for InMemoryTaskStore {
                 return Ok(false);
             };
             trace_debug!(task_id = %task.id, "applied artifact delta in place");
-            // `should_evict` is called for its side effect as much as its
-            // answer: it advances the write counter that paces the TTL sweep.
-            //
-            // The comment that stood here said there was "nothing for eviction
-            // to reconsider" because no entry was added. That is true of the
-            // capacity bound and false of the TTL one: expiry is driven by
-            // elapsed time, not by growth, so a stream that only appends parts
-            // to tasks already in the store still ages every other task in it.
-            // Skipping the counter made those writes invisible to the sweep,
-            // so a workload dominated by artifact streaming swept expired
-            // tasks more and more rarely the better this method worked.
-            //
-            // The capacity pass is kept rather than special-cased away: it is
-            // one comparison against `max_capacity`, it is already false
-            // whenever the store is under its bound, and it is still the right
-            // answer when a delta lands on a store that was over the bound
-            // before this write. Matching `save` exactly is worth more than
-            // eliding a comparison.
             if passes.any() {
                 self.maybe_evict(passes).await;
             }
@@ -1338,15 +1642,6 @@ impl TaskStore for InMemoryTaskStore {
         })
     }
 
-    /// Appends the new messages to the stored history in place.
-    ///
-    /// `save` here is a deep clone of the whole task, so a send on an aged
-    /// channel costs what that channel has accumulated. This extends a `Vec`
-    /// by the messages the turn actually added.
-    ///
-    /// Falls back to `save` when the record is absent, which is the one case
-    /// an in-place append cannot serve — and `task` carries the full initial
-    /// history in that case, because a first turn has nothing to append to.
     fn save_appending_history<'a>(
         &'a self,
         task: &'a Task,
@@ -1356,9 +1651,11 @@ impl TaskStore for InMemoryTaskStore {
         Box::pin(async move {
             let cas = crate::store::applied::current_continuation_cas();
             let outcome = {
-                let mut store = self.data.write().await;
+                let mut store = self
+                    .shard_for(&task.id)
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
                 if let Some(conflict) = store.refusal(task) {
-                    drop(store);
                     return Err(conflict.into_error());
                 }
                 if let Some(ref cas) = cas {
@@ -1376,15 +1673,22 @@ impl TaskStore for InMemoryTaskStore {
                         )
                     });
                     if !matched {
-                        drop(store);
                         return Err(crate::store::applied::ContinuationCas::conflict_error(
                             &task.id,
                         ));
                     }
                 }
-                let applied = store.append_history(task, messages, limit, Instant::now());
-                let len = store.len();
-                drop(store);
+                let old_non_parked = store
+                    .entries
+                    .get(&task.id)
+                    .map(|e| !e.task.status.state.is_interrupted());
+                let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+                let applied =
+                    store.append_history_with_seq(task, messages, limit, Instant::now(), seq);
+                if applied && let Some(old) = old_non_parked {
+                    self.note_state_transition(old, !task.status.state.is_interrupted());
+                }
+                let len = self.total_tasks.load(Ordering::Acquire);
                 applied.then(|| self.should_evict(len))
             };
 
@@ -1392,9 +1696,6 @@ impl TaskStore for InMemoryTaskStore {
                 return self.save(task).await;
             };
             trace_debug!(task_id = %task.id, "appended history in place");
-            // Advances the write counter that paces the TTL sweep, for the
-            // same reason the status delta does: a write this store cannot
-            // see is a write that never ages anything out.
             if passes.any() {
                 self.maybe_evict(passes).await;
             }
@@ -1406,25 +1707,29 @@ impl TaskStore for InMemoryTaskStore {
         &'a self,
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Task>>> + Send + 'a>> {
-        Box::pin(async move {
-            trace_debug!(task_id = %id, "fetching task");
-            let store = self.data.read().await;
-            let result = store.entries.get(id).map(|e| e.task.clone());
-            drop(store);
-            Ok(result)
-        })
+        trace_debug!(task_id = %id, "fetching task");
+        let result = {
+            let store = self
+                .shard_for(id)
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            store.entries.get(id).map(|e| e.task.clone())
+        };
+        Box::pin(std::future::ready(Ok(result)))
     }
 
     fn get_with_position<'a>(
         &'a self,
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<(Task, Option<u64>)>>> + Send + 'a>> {
-        Box::pin(async move {
-            let store = self.data.read().await;
-            let result = store.entries.get(id).map(|e| (e.task.clone(), e.applied));
-            drop(store);
-            Ok(result)
-        })
+        let result = {
+            let store = self
+                .shard_for(id)
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            store.entries.get(id).map(|e| (e.task.clone(), e.applied))
+        };
+        Box::pin(std::future::ready(Ok(result)))
     }
 
     #[allow(clippy::too_many_lines, clippy::option_if_let_else)]
@@ -1433,19 +1738,12 @@ impl TaskStore for InMemoryTaskStore {
         params: &'a ListTasksParams,
     ) -> Pin<Box<dyn Future<Output = A2aResult<TaskListResponse>> + Send + 'a>> {
         Box::pin(async move {
-            let store = self.data.read().await;
-
             // Treat page_size of 0 as "use default"; clamp to MAX_PAGE_SIZE.
             let page_size = match params.page_size {
                 Some(0) | None => 50_usize,
                 Some(n) => (n.min(self.config.max_page_size)) as usize,
             };
 
-            // Decode the cursor: the opaque page token is the `millis:seq`
-            // order key of the last item on the previous page. A malformed
-            // token is `InvalidParams` (until 0.16.0 an empty page, which a
-            // client cannot tell from the end of the listing) rather than
-            // starting from the top. `None` starts a fresh listing.
             let cursor_key: Option<OrderKey> = match params.page_token.as_deref() {
                 None => None,
                 Some(tok) => match decode_order_key(tok) {
@@ -1454,13 +1752,6 @@ impl TaskStore for InMemoryTaskStore {
                 },
             };
 
-            // a2a.proto `status_timestamp_after`: only tasks whose status
-            // timestamp is "greater than or equal to" the given instant (until
-            // 2026-10-13, strictly after). Because the index is keyed by
-            // (millis, seq), the filter is a lower range bound rather than a
-            // per-entry check. An unparseable filter value cannot reach the
-            // store through the handler (which validates it); treat it as
-            // matching nothing rather than silently returning everything.
             let lower = match params.status_timestamp_after.as_deref() {
                 None => std::ops::Bound::Unbounded,
                 Some(ts) => match a2a_protocol_types::parse_iso8601_to_unix_millis(ts) {
@@ -1471,79 +1762,109 @@ impl TaskStore for InMemoryTaskStore {
                 },
             };
 
-            // Iterate the chosen index in DESCENDING key order (status
-            // timestamp descending, spec §3.1.4). The upper bound excludes
-            // the cursor itself; `Unbounded` covers a fresh listing. Collect
-            // `(key, Task)` so the next-page token is exact.
-            let take = page_size + 1; // one extra to detect a further page
-            let collect_from = |index: &BTreeMap<OrderKey, TaskId>| -> Vec<(OrderKey, Task)> {
-                let upper = match cursor_key {
-                    Some(c) => std::ops::Bound::Excluded(c),
-                    None => std::ops::Bound::Unbounded,
+            let upper = match cursor_key {
+                Some(c) => std::ops::Bound::Excluded(c),
+                None => std::ops::Bound::Unbounded,
+            };
+            let range_empty = matches!(
+                (lower, upper),
+                (std::ops::Bound::Included(lo), std::ops::Bound::Excluded(hi)) if lo >= hi
+            );
+
+            // Phase 1: collect only lightweight `(OrderKey, shard_idx, TaskId)`
+            // keys across shards (zero `Task` clones for entries that will not
+            // make the final page), plus each shard's exact `total_size`.
+            let take = page_size + 1;
+            let mut key_candidates: Vec<(OrderKey, usize, TaskId)> = Vec::new();
+            let mut total_size: usize = 0;
+
+            for (shard_idx, shard_lock) in self.shards.iter().enumerate() {
+                let store = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
+                let index = match params.context_id {
+                    Some(ref ctx) => store.context_index.get(ctx.as_str()),
+                    None => Some(&store.order_index),
                 };
-                if let (std::ops::Bound::Included(lo), std::ops::Bound::Excluded(hi)) =
-                    (lower, upper)
-                    && lo >= hi
-                {
-                    return Vec::new();
+                let Some(index) = index else {
+                    continue;
+                };
+                if !range_empty {
+                    key_candidates.extend(
+                        index
+                            .range((lower, upper))
+                            .rev()
+                            .filter_map(|(key, id)| {
+                                if let Some(ref status) = params.status {
+                                    let entry = store.entries.get(id)?;
+                                    if entry.task.status.state != *status {
+                                        return None;
+                                    }
+                                }
+                                Some((*key, shard_idx, id.clone()))
+                            })
+                            .take(take),
+                    );
                 }
-                index
-                    .range((lower, upper))
-                    .rev()
-                    .filter_map(|(key, id)| {
-                        let entry = store.entries.get(id)?;
-                        if let Some(ref status) = params.status
-                            && entry.task.status.state != *status
-                        {
-                            return None;
-                        }
-                        Some((*key, listed(&entry.task, params.history_length)))
-                    })
-                    .take(take)
-                    .collect()
-            };
+                let shard_total = match (lower, &params.status) {
+                    (std::ops::Bound::Unbounded, None) => index.len(),
+                    (std::ops::Bound::Included(_) | std::ops::Bound::Excluded(_), None) => {
+                        index.range((lower, std::ops::Bound::Unbounded)).count()
+                    }
+                    (lower, Some(status)) => index
+                        .range((lower, std::ops::Bound::Unbounded))
+                        .filter(|(_, id)| {
+                            store
+                                .entries
+                                .get(id)
+                                .is_some_and(|e| e.task.status.state == *status)
+                        })
+                        .count(),
+                };
+                total_size = total_size.saturating_add(shard_total);
+            }
 
-            let index = match params.context_id {
-                Some(ref ctx) => store.context_index.get(ctx.as_str()),
-                None => Some(&store.order_index),
-            };
-            let collected: Vec<(OrderKey, Task)> = index.map_or_else(Vec::new, collect_from);
+            // Select the exact global top `page_size` (+1 to detect next page)
+            // BEFORE cloning any `Task` payloads.
+            key_candidates.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+            let has_next_page =
+                crate::store::pagination::has_next_page(key_candidates.len(), page_size);
+            key_candidates.truncate(page_size);
+            let win_len = key_candidates.len();
+            let last_key = key_candidates.last().map(|(k, _, _)| *k);
 
-            // a2a.proto `total_size`: the tasks these filters match "before
-            // pagination", so the cursor does not narrow it. Until 2026-10-13
-            // this was every task in the store, whatever the filters. Only a
-            // timestamp or status filter costs a walk of what it matches; the
-            // index alone, or a context's, is counted by its length.
-            let total_size = index.map_or(0, |index| match (lower, &params.status) {
-                (std::ops::Bound::Unbounded, None) => index.len(),
-                (std::ops::Bound::Included(_) | std::ops::Bound::Excluded(_), None) => {
-                    index.range((lower, std::ops::Bound::Unbounded)).count()
+            // Phase 2: materialize ONLY the winning `<= page_size` tasks,
+            // grouping winners by shard in-place (one Vec, zero extra `TaskId`
+            // clones) so each touched shard is read-locked at most once.
+            let mut indexed: Vec<(usize, usize, TaskId)> = key_candidates
+                .into_iter()
+                .enumerate()
+                .map(|(pos, (_, shard_idx, id))| (shard_idx, pos, id))
+                .collect();
+            indexed.sort_unstable_by_key(|(shard_idx, _, _)| *shard_idx);
+
+            let mut slots: Vec<Option<Task>> = vec![None; win_len];
+            let mut idx = 0;
+            while idx < indexed.len() {
+                let shard_idx = indexed[idx].0;
+                let store = self.shards[shard_idx]
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
+                while idx < indexed.len() && indexed[idx].0 == shard_idx {
+                    let (_, pos, ref id) = indexed[idx];
+                    if let Some(entry) = store.entries.get(id) {
+                        slots[pos] = Some(listed(&entry.task, params.history_length));
+                    }
+                    idx += 1;
                 }
-                (lower, Some(status)) => index
-                    .range((lower, std::ops::Bound::Unbounded))
-                    .filter(|(_, id)| {
-                        store
-                            .entries
-                            .get(id)
-                            .is_some_and(|e| e.task.status.state == *status)
-                    })
-                    .count(),
-            });
-            let total_size = u32::try_from(total_size).unwrap_or(u32::MAX);
-            drop(store);
+            }
 
-            let has_next_page = crate::store::pagination::has_next_page(collected.len(), page_size);
-            let mut collected = collected;
-            collected.truncate(page_size);
-            let next_page_token = if has_next_page {
-                collected
-                    .last()
-                    .map_or_else(String::new, |(key, _)| encode_order_key(*key))
+            let tasks: Vec<Task> = slots.into_iter().flatten().collect();
+            let next_page_token = if has_next_page && !tasks.is_empty() {
+                last_key.map_or_else(String::new, encode_order_key)
             } else {
                 String::new()
             };
 
-            let tasks: Vec<Task> = collected.into_iter().map(|(_, t)| t).collect();
+            let total_size = u32::try_from(total_size).unwrap_or(u32::MAX);
             let mut response = TaskListResponse::new(tasks);
             response.next_page_token = next_page_token;
             #[allow(clippy::cast_possible_truncation)]
@@ -1561,25 +1882,83 @@ impl TaskStore for InMemoryTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
         Box::pin(async move {
             let task = task.clone();
-            let (inserted, passes) = {
-                let mut store = self.data.write().await;
-                if store.entries.contains_key(&task.id) {
-                    return Ok(false);
-                }
-                let parked_cutoff = self.config.parked_cutoff();
-                if store.refuses_for_parked_tasks(&task.id, self.config.max_capacity, parked_cutoff)
+            let parked_cutoff = self.config.parked_cutoff();
+            let shard_lock = self.shard_for(&task.id);
+
+            let (inserted, passes) = loop {
+                let mut need_parked_check = false;
+                let mut need_budget_evict = false;
                 {
-                    drop(store);
-                    return Err(full_of_parked_tasks());
+                    let mut store = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+                    if store.entries.contains_key(&task.id) {
+                        return Ok(false);
+                    }
+                    if self.config.max_capacity.is_some_and(|max| {
+                        let total = self.total_tasks.load(Ordering::Acquire);
+                        total >= max
+                            && total > 0
+                            && self.non_parked_tasks.load(Ordering::Acquire) == 0
+                    }) {
+                        need_parked_check = true;
+                    } else if let Some(budget) = &self.budget
+                        && !budget.reserve()
+                    {
+                        let local_victim = store
+                            .order_index
+                            .values()
+                            .find(|candidate| {
+                                store.entries.get(*candidate).is_some_and(|e| {
+                                    e.task.status.state.is_terminal()
+                                        || e.expired_parked(parked_cutoff)
+                                })
+                            })
+                            .cloned();
+                        if let Some(victim) = local_victim {
+                            if let Some(entry) = self.remove_in_shard(&mut store, &victim)
+                                && entry.expired_parked(parked_cutoff)
+                            {
+                                self.parked_evictions.fetch_add(1, Ordering::Relaxed);
+                            }
+                            if !budget.reserve() {
+                                need_budget_evict = true;
+                            }
+                        } else {
+                            need_budget_evict = true;
+                        }
+                    }
+
+                    if !need_parked_check && !need_budget_evict {
+                        self.insert_in_shard(&mut store, task.id.clone(), task, Instant::now());
+                        let len = self.total_tasks.load(Ordering::Acquire);
+                        break (true, self.should_evict(len));
+                    }
                 }
-                if !store.admit(&task.id, parked_cutoff) {
-                    drop(store);
+
+                if need_parked_check {
+                    if self.refuses_new_for_parked_tasks(parked_cutoff) {
+                        return Err(full_of_parked_tasks());
+                    }
+                    let mut store = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+                    if store.entries.contains_key(&task.id) {
+                        return Ok(false);
+                    }
+                    if let Some(budget) = &self.budget
+                        && !budget.reserve()
+                    {
+                        drop(store);
+                        if !self.evict_one_finished_for_budget(parked_cutoff) {
+                            return Err(budget_exhausted());
+                        }
+                        continue;
+                    }
+                    self.insert_in_shard(&mut store, task.id.clone(), task, Instant::now());
+                    let len = self.total_tasks.load(Ordering::Acquire);
+                    break (true, self.should_evict(len));
+                }
+
+                if need_budget_evict && !self.evict_one_finished_for_budget(parked_cutoff) {
                     return Err(budget_exhausted());
                 }
-                store.insert(task.id.clone(), task, Instant::now());
-                let len = store.len();
-                drop(store);
-                (true, self.should_evict(len))
             };
 
             if passes.any() {
@@ -1594,18 +1973,17 @@ impl TaskStore for InMemoryTaskStore {
         id: &'a TaskId,
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
-            let mut store = self.data.write().await;
-            store.remove(id);
-            drop(store);
+            let mut store = self
+                .shard_for(id)
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.remove_in_shard(&mut store, id);
             Ok(())
         })
     }
 
     fn count<'a>(&'a self) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
-        Box::pin(async move {
-            let store = self.data.read().await;
-            Ok(store.len() as u64)
-        })
+        Box::pin(async move { Ok(self.total_tasks.load(Ordering::Acquire) as u64) })
     }
 
     fn health_verified(&self) -> bool {
@@ -1623,10 +2001,17 @@ impl TaskStore for InMemoryTaskStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<Option<Vec<crate::store::ParkedTask>>>> + Send + 'a>>
     {
         Box::pin(async move {
-            let data = self.data.read().await;
-            let tasks = data.entries.iter().map(|(id, e)| (id.0.as_str(), &e.task));
+            let mut parked_snapshot = Vec::new();
+            for shard_lock in &self.shards {
+                let data = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
+                for (id, entry) in &data.entries {
+                    if entry.task.status.state.is_interrupted() {
+                        parked_snapshot.push((id.0.clone(), entry.task.clone()));
+                    }
+                }
+            }
+            let tasks = parked_snapshot.iter().map(|(id, t)| (id.as_str(), t));
             let page = super::parked::unpartitioned(tasks, after, limit);
-            drop(data);
             Ok(Some(page))
         })
     }

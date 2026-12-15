@@ -11,8 +11,10 @@
 //! the whole module: the sweep is bounded by [`EVICTION_SCAN_WINDOW`] rather
 //! than by the store size, and it allocates exactly the victims it evicts.
 
+#[cfg(test)]
 use a2a_protocol_types::task::TaskId;
 
+#[cfg(test)]
 use super::{InMemoryTaskStore, StoreData};
 
 /// How far into the oldest end of the order index a capacity sweep looks for
@@ -29,6 +31,7 @@ use super::{InMemoryTaskStore, StoreData};
 /// every store that has one near the front.
 pub(super) const EVICTION_SCAN_WINDOW: usize = 1_024;
 
+#[cfg(test)]
 impl InMemoryTaskStore {
     /// Removes the oldest tasks until the store is back at `max`, preferring
     /// terminal ones.

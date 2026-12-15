@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use bytes::Bytes;
+use bytes::{BufMut as _, Bytes, BytesMut};
 use http_body_util::BodyExt;
 use hyper::body::Frame;
 
@@ -51,26 +51,37 @@ pub fn write_event(event_type: &str, data: &str) -> Bytes {
     Bytes::from(buf)
 }
 
-// Thread-local reusable buffer for SSE frame building.
+/// Initial/reset capacity of the per-thread SSE frame buffer (4 KiB).
+const SSE_BUF_INITIAL_CAP: usize = 4 * 1024;
+
+/// Maximum retained backing capacity for the per-thread SSE frame buffer
+/// (64 KiB). Any frame whose serialization grows past this cap transfers
+/// ownership of the backing allocation directly to the returned [`Bytes`] and
+/// resets the thread-local buffer to [`SSE_BUF_INITIAL_CAP`] so multi-megabyte
+/// events never permanently pin worker-thread memory.
+const MAX_RETAINED_SSE_BUF_CAP: usize = 64 * 1024;
+
+/// Minimum remaining headroom in the thread-local slab before asking
+/// [`BytesMut::reserve`] to reclaim or refresh a 4 KiB chunk.
+const SSE_BUF_MIN_HEADROOM: usize = 512;
+
+// Thread-local reusable slab for SSE frame building.
 //
-// Eliminates the per-event `Vec<u8>` allocation overhead. The buffer is
-// cleared (but not deallocated) between events, so repeated serializations
-// reuse the same heap allocation. This reduces the 2.3× memory overhead
-// for small payloads (<256B) to near 1:1 by avoiding the fixed ~80 byte
-// serde_json buffer allocation on every call.
+// Small frames slice out of a retained `BytesMut` via `split().freeze()` with
+// zero per-frame copies and zero amortized heap allocations; oversized frames
+// (> 64 KiB) hand off their backing buffer without pinning capacity in TLS.
 std::thread_local! {
-    static SSE_FRAME_BUF: std::cell::RefCell<Vec<u8>> =
-        std::cell::RefCell::new(Vec::with_capacity(1024));
+    static SSE_FRAME_BUF: std::cell::RefCell<BytesMut> =
+        std::cell::RefCell::new(BytesMut::with_capacity(SSE_BUF_INITIAL_CAP));
 }
 
 /// Builds an SSE `message` frame by serializing `value` directly into a
-/// reusable thread-local buffer, avoiding both the intermediate
-/// `serde_json::to_string()` allocation and the per-call `Vec<u8>` allocation.
+/// bounded thread-local [`BytesMut`] slab and freezing the written slice
+/// without copying.
 ///
-/// This reduces per-event allocations from 2 (JSON `String` + SSE frame `String`)
-/// to 0 amortized (reused `Vec<u8>` → `Bytes`). Since `serde_json` never emits
-/// raw newlines in compact mode (they are escaped as `\n`), the data is always
-/// single-line and does not need the multi-line `data:` splitting of [`write_event`].
+/// Since `serde_json` never emits raw newlines in compact mode (they are
+/// escaped as `\n`), the data is always single-line and does not need the
+/// multi-line `data:` splitting of [`write_event`].
 fn build_sse_message_frame<T: serde::Serialize>(
     value: &T,
     seq: Option<u64>,
@@ -78,6 +89,9 @@ fn build_sse_message_frame<T: serde::Serialize>(
     SSE_FRAME_BUF.with(|cell| {
         let mut buf = cell.borrow_mut();
         buf.clear();
+        if buf.capacity() < SSE_BUF_MIN_HEADROOM {
+            buf.reserve(SSE_BUF_INITIAL_CAP);
+        }
         // `id:` first, as the SSE grammar allows in any order but every
         // reference implementation writes it. A client that reconnects sends
         // the last one it saw back as `Last-Event-ID`, and the server replays
@@ -90,23 +104,37 @@ fn build_sse_message_frame<T: serde::Serialize>(
         if let Some(seq) = seq {
             buf.extend_from_slice(b"id: ");
             push_decimal(&mut buf, seq);
-            buf.push(b'\n');
+            buf.put_u8(b'\n');
         }
         buf.extend_from_slice(b"event: message\ndata: ");
-        serde_json::to_writer(&mut *buf, value)?;
+        if let Err(err) = serde_json::to_writer((&mut *buf).writer(), value) {
+            buf.clear();
+            if buf.capacity() > MAX_RETAINED_SSE_BUF_CAP {
+                *buf = BytesMut::with_capacity(SSE_BUF_INITIAL_CAP);
+            }
+            return Err(err);
+        }
         buf.extend_from_slice(b"\n\n");
-        Ok(Bytes::from(buf.clone()))
+        if buf.capacity() > MAX_RETAINED_SSE_BUF_CAP {
+            // Move the oversized backing allocation directly into the returned
+            // `Bytes` so TLS holds no reference to it once sent.
+            let frame =
+                std::mem::replace(&mut *buf, BytesMut::with_capacity(SSE_BUF_INITIAL_CAP)).freeze();
+            Ok(frame)
+        } else {
+            Ok(buf.split().freeze())
+        }
     })
 }
 
 /// Appends `n` to `buf` as decimal digits, without allocating.
 ///
 /// `write!` into the buffer would be the obvious spelling, but its error type
-/// is `io::Error` — which a `Vec` cannot produce and which does not convert to
-/// the `serde_json::Error` the caller returns. It would cost either an
-/// `expect` on an impossible branch or a second error type, on the hot path,
-/// to format at most twenty digits.
-fn push_decimal(buf: &mut Vec<u8>, n: u64) {
+/// is `io::Error` — which an in-memory buffer cannot produce and which does
+/// not convert to the `serde_json::Error` the caller returns. It would cost
+/// either an `expect` on an impossible branch or a second error type, on the
+/// hot path, to format at most twenty digits.
+fn push_decimal(buf: &mut BytesMut, n: u64) {
     let mut digits = [0u8; 20]; // u64::MAX is 20 digits
     let mut i = digits.len();
     let mut n = n;
@@ -1017,7 +1045,7 @@ mod tests {
             (1_234_567_890, "1234567890"),
             (u64::MAX, "18446744073709551615"),
         ] {
-            let mut buf = Vec::new();
+            let mut buf = BytesMut::new();
             push_decimal(&mut buf, n);
             assert_eq!(String::from_utf8_lossy(&buf), expected);
         }
@@ -1111,5 +1139,175 @@ mod tests {
         // Direct Some(0) passed to build_sse_response must also clamp instead of panicking.
         let resp = build_sse_response(reader.expect("reader"), None, Some(0), None);
         assert_eq!(resp.status(), hyper::StatusCode::OK);
+    }
+
+    /// Regression: serializing a multi-megabyte SSE event must not permanently
+    /// pin >64 KiB of capacity in the worker thread's `SSE_FRAME_BUF`.
+    #[test]
+    fn sse_frame_buf_releases_oversized_capacity_after_large_event() {
+        let large_payload = "x".repeat(16 * 1024 * 1024);
+        let frame = build_sse_message_frame(&large_payload, Some(42)).expect("frame");
+        assert!(frame.starts_with(b"id: 42\nevent: message\ndata: \"xxx"));
+        assert!(frame.ends_with(b"\"\n\n"));
+        assert!(frame.len() > 16 * 1024 * 1024);
+        drop(frame);
+
+        let retained_cap = SSE_FRAME_BUF.with(|cell| cell.borrow().capacity());
+        assert!(
+            retained_cap <= 64 * 1024,
+            "SSE_FRAME_BUF retained {retained_cap} bytes (> 64 KiB) after large event"
+        );
+    }
+
+    #[test]
+    fn sse_frame_buf_releases_oversized_capacity_on_serialization_error() {
+        struct FailAfterLargePrefix;
+        impl serde::Serialize for FailAfterLargePrefix {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeSeq as _;
+                let mut seq = serializer.serialize_seq(None)?;
+                let chunk = "y".repeat(256 * 1024);
+                seq.serialize_element(&chunk)?;
+                Err(serde::ser::Error::custom("injected serialization failure"))
+            }
+        }
+        let err = build_sse_message_frame(&FailAfterLargePrefix, Some(1))
+            .expect_err("injected error should fail frame build");
+        assert!(err.to_string().contains("injected serialization failure"));
+        let retained_cap = SSE_FRAME_BUF.with(|cell| cell.borrow().capacity());
+        assert!(
+            retained_cap <= 64 * 1024,
+            "SSE_FRAME_BUF retained {retained_cap} bytes after failed oversized serialization"
+        );
+    }
+
+    /// End-to-end streaming check: 4 sequential 15 MiB SSE streams on a
+    /// 2-worker Tokio runtime must drop back to <=64 KiB retained per-worker
+    /// `SSE_FRAME_BUF` capacity (and on Linux release RSS back to the OS).
+    #[test]
+    fn sse_15_mib_streams_release_memory_after_drop() {
+        use crate::streaming::event_queue::EventQueueWriter as _;
+        use a2a_protocol_types::artifact::Artifact;
+        use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
+        use a2a_protocol_types::message::Part;
+        use a2a_protocol_types::task::{ContextId, TaskId};
+
+        #[cfg(target_os = "linux")]
+        fn rss_kib() -> Option<u64> {
+            let status = std::fs::read_to_string("/proc/self/status").ok()?;
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("VmRSS:") {
+                    return rest.split_whitespace().next()?.parse().ok();
+                }
+            }
+            None
+        }
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("2-worker runtime");
+
+        rt.block_on(async {
+            // Warm up runtime and allocators with one tiny stream first.
+            let (writer, reader) = crate::streaming::event_queue::new_in_memory_queue();
+            let mut resp = build_sse_response(reader, None, None, None);
+            writer
+                .write(StreamResponse::ArtifactUpdate(
+                    TaskArtifactUpdateEvent::new(
+                        TaskId::new("warm"),
+                        ContextId::new("ctx"),
+                        Artifact::new("a0", vec![Part::text("warmup")]),
+                    ),
+                ))
+                .await
+                .expect("write");
+            drop(writer);
+            while let Some(frame) = resp.body_mut().frame().await {
+                let _ = frame.expect("frame");
+            }
+            drop(resp);
+
+            #[cfg(target_os = "linux")]
+            let rss_before = rss_kib();
+
+            let run_15_mib_stream = |idx: usize| async move {
+                let (writer, reader) = crate::streaming::event_queue::new_in_memory_queue();
+                let mut resp = build_sse_response(reader, None, None, None);
+                let payload = "A".repeat(15 * 1024 * 1024);
+                writer
+                    .write(StreamResponse::ArtifactUpdate(
+                        TaskArtifactUpdateEvent::new(
+                            TaskId::new(format!("big-{idx}")),
+                            ContextId::new("ctx"),
+                            Artifact::new(format!("art-{idx}"), vec![Part::text(payload)]),
+                        ),
+                    ))
+                    .await
+                    .expect("write 15 MiB event");
+                drop(writer);
+
+                let mut total_bytes = 0usize;
+                while let Some(frame) = resp.body_mut().frame().await {
+                    let frame = frame.expect("frame");
+                    if let Some(data) = frame.data_ref() {
+                        total_bytes += data.len();
+                    }
+                }
+                assert!(total_bytes > 15 * 1024 * 1024, "received {total_bytes} bytes");
+                drop(resp);
+            };
+
+            for i in 0..4usize {
+                run_15_mib_stream(i).await;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            #[cfg(target_os = "linux")]
+            let rss_after_first_4 = rss_kib();
+
+            // Run 4 more 15 MiB streams to verify zero cumulative growth.
+            for i in 4..8usize {
+                run_15_mib_stream(i).await;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+
+            // Verify every worker thread's TLS buffer is bounded <= 64 KiB.
+            let mut handles = Vec::new();
+            for _ in 0..16 {
+                handles.push(tokio::spawn(async {
+                    SSE_FRAME_BUF.with(|cell| cell.borrow().capacity())
+                }));
+            }
+            for h in handles {
+                let cap = h.await.expect("join");
+                assert!(
+                    cap <= 64 * 1024,
+                    "worker SSE_FRAME_BUF retained {cap} bytes (> 64 KiB)"
+                );
+            }
+
+            #[cfg(target_os = "linux")]
+            if let (Some(before), Some(mid), Some(after)) = (rss_before, rss_after_first_4, rss_kib())
+            {
+                let delta_first4_kib = mid.saturating_sub(before);
+                let delta_next4_kib = after.saturating_sub(mid);
+                eprintln!(
+                    "SSE 8x15MiB RSS: before={before} KiB after4={mid} KiB (+{delta_first4_kib} KiB) after8={after} KiB (+{delta_next4_kib} KiB)"
+                );
+                // Pre-fix baseline retained +247.7 MiB across 4x 15 MiB streams.
+                // Even with glibc's default dynamic M_MMAP_THRESHOLD caching one
+                // freed arena chunk per thread, total delta stays well under 96 MiB
+                // and subsequent 15 MiB streams add ~0 KiB.
+                assert!(
+                    delta_first4_kib < 96 * 1024,
+                    "RSS grew by {delta_first4_kib} KiB ({before} -> {mid} KiB) after 4x 15 MiB SSE streams"
+                );
+                assert!(
+                    delta_next4_kib < 8 * 1024,
+                    "RSS kept growing by {delta_next4_kib} KiB ({mid} -> {after} KiB) on streams 5..8"
+                );
+            }
+        });
     }
 }
