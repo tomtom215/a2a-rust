@@ -101,7 +101,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{RawQuery, State};
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::{MethodRouter, get, post};
 use bytes::Bytes;
 
 use crate::handler::{RequestHandler, SendMessageResult};
@@ -114,10 +114,20 @@ mod validate;
 
 // ── A2aRouter ────────────────────────────────────────────────────────────────
 
+/// Which protocol binding(s) an [`A2aRouter`] exposes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BindingMode {
+    Rest,
+    JsonRpc,
+    Combined,
+}
+
 /// Builder for an Axum [`Router`] that serves all A2A v1.0 protocol methods.
 ///
 /// Wraps an existing [`RequestHandler`] — all business logic, storage, and
-/// interceptors are inherited. This is a thin HTTP routing layer only.
+/// interceptors are inherited. Supports HTTP+JSON REST ([`A2aRouter::new`]),
+/// JSON-RPC 2.0 ([`A2aRouter::jsonrpc`]), or both on the same router
+/// ([`A2aRouter::combined`]).
 ///
 /// # REST routes
 ///
@@ -137,9 +147,19 @@ mod validate;
 /// | `GET` | `/.well-known/agent-card.json` | Agent Card Discovery |
 /// | `GET` | `/health` | Liveness — constant, checks nothing |
 /// | `GET` | `/ready` | Readiness — probes the task store |
+///
+/// # JSON-RPC routes
+///
+/// When created with [`A2aRouter::jsonrpc`] or [`A2aRouter::combined`],
+/// `POST` and `OPTIONS` on [`with_jsonrpc_path`](Self::with_jsonrpc_path)
+/// (default `"/"`) dispatch through [`JsonRpcDispatcher`](super::JsonRpcDispatcher),
+/// supporting single calls, JSON-RPC 2.0 batches, and SSE streaming.
 pub struct A2aRouter {
     handler: Arc<RequestHandler>,
     config: super::DispatchConfig,
+    mode: BindingMode,
+    jsonrpc_path: String,
+    cors: Option<super::CorsConfig>,
     admin: Option<super::AdminControlPlane>,
     #[cfg(feature = "websocket")]
     websocket: Option<super::websocket::WebSocketUpgrades>,
@@ -159,29 +179,117 @@ pub type RestRouter = A2aRouter;
 impl std::fmt::Debug for A2aRouter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("A2aRouter")
+            .field("mode", &self.mode)
+            .field("jsonrpc_path", &self.jsonrpc_path)
             .field("config", &self.config)
             .finish_non_exhaustive()
     }
 }
 
 impl A2aRouter {
-    /// Creates a new [`A2aRouter`] wrapping the given handler.
+    /// Creates a new [`A2aRouter`] serving HTTP+JSON (REST) routes with
+    /// default configuration.
     #[must_use]
     pub fn new(handler: Arc<RequestHandler>) -> Self {
         Self::with_config(handler, super::DispatchConfig::default())
     }
 
-    /// Creates a new [`A2aRouter`] with custom dispatch configuration.
+    /// Creates a new [`A2aRouter`] serving HTTP+JSON (REST) routes with custom
+    /// dispatch configuration.
     #[must_use]
-    pub const fn with_config(handler: Arc<RequestHandler>, config: super::DispatchConfig) -> Self {
+    pub fn with_config(handler: Arc<RequestHandler>, config: super::DispatchConfig) -> Self {
+        Self::with_mode(handler, config, BindingMode::Rest)
+    }
+
+    /// Creates a new [`A2aRouter`] serving JSON-RPC 2.0 (at `/`, plus agent
+    /// card discovery and health/load probes) with default configuration.
+    #[must_use]
+    pub fn jsonrpc(handler: Arc<RequestHandler>) -> Self {
+        Self::jsonrpc_with_config(handler, super::DispatchConfig::default())
+    }
+
+    /// Creates a new [`A2aRouter`] serving JSON-RPC 2.0 with custom dispatch
+    /// configuration.
+    #[must_use]
+    pub fn jsonrpc_with_config(
+        handler: Arc<RequestHandler>,
+        config: super::DispatchConfig,
+    ) -> Self {
+        Self::with_mode(handler, config, BindingMode::JsonRpc)
+    }
+
+    /// Creates a new [`A2aRouter`] serving both HTTP+JSON (REST) and JSON-RPC
+    /// 2.0 (at `/`) on one Axum [`Router`] with default configuration.
+    #[must_use]
+    pub fn combined(handler: Arc<RequestHandler>) -> Self {
+        Self::combined_with_config(handler, super::DispatchConfig::default())
+    }
+
+    /// Creates a new [`A2aRouter`] serving both HTTP+JSON (REST) and JSON-RPC
+    /// 2.0 (at `/`) on one Axum [`Router`] with custom dispatch configuration.
+    #[must_use]
+    pub fn combined_with_config(
+        handler: Arc<RequestHandler>,
+        config: super::DispatchConfig,
+    ) -> Self {
+        Self::with_mode(handler, config, BindingMode::Combined)
+    }
+
+    fn with_mode(
+        handler: Arc<RequestHandler>,
+        config: super::DispatchConfig,
+        mode: BindingMode,
+    ) -> Self {
         Self {
             handler,
             config,
+            mode,
+            jsonrpc_path: super::combined::DEFAULT_JSONRPC_PATH.to_owned(),
+            cors: None,
             admin: None,
             #[cfg(feature = "websocket")]
             websocket: None,
             router: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Mounts JSON-RPC 2.0 at `path` (default `/`), upgrading a REST-only
+    /// router into a combined REST + JSON-RPC router or relocating the
+    /// JSON-RPC endpoint on a JSON-RPC / combined router.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::InvalidParams`](crate::error::ServerError::InvalidParams)
+    /// if `path` is not `/` or a single non-reserved segment without `:`, `?`,
+    /// or `#`.
+    pub fn with_jsonrpc_path(
+        mut self,
+        path: impl Into<String>,
+    ) -> crate::error::ServerResult<Self> {
+        let path = path.into();
+        let segment = path.strip_prefix('/').unwrap_or("/");
+        let reserved = matches!(
+            segment,
+            ".well-known" | "tasks" | "extendedAgentCard" | "health" | "ready" | "load" | "admin"
+        );
+        if !path.starts_with('/') || reserved || segment.contains(['/', ':', '?', '#']) {
+            return Err(crate::error::ServerError::InvalidParams(format!(
+                "JSON-RPC path {path:?} must be \"/\" or one segment without ':' that the \
+                 HTTP+JSON binding does not route"
+            )));
+        }
+        if self.mode == BindingMode::Rest {
+            self.mode = BindingMode::Combined;
+        }
+        self.jsonrpc_path = path;
+        Ok(self)
+    }
+
+    /// Applies CORS configuration to JSON-RPC routes served by this router.
+    #[must_use]
+    pub fn with_cors(mut self, cors: super::CorsConfig) -> Self {
+        self.cors = Some(cors);
+        self
     }
 
     /// Opts into serving the authenticated admin control plane
@@ -234,18 +342,21 @@ impl A2aRouter {
         // works on the JSON-RPC/REST dispatchers would be a no-op here.
         let max_body = self.config.max_request_body_size;
         let base_path = self.config.base_path.clone();
-        self.handler.warn_if_undeclared("HTTP+JSON"); // §5.2, as every other listener does
+        match self.mode {
+            BindingMode::Rest => self.handler.warn_if_undeclared("HTTP+JSON"),
+            BindingMode::JsonRpc => self.handler.warn_if_undeclared("JSONRPC"),
+            BindingMode::Combined => {
+                self.handler.warn_if_undeclared("HTTP+JSON");
+                self.handler.warn_if_undeclared("JSONRPC");
+            }
+        }
         #[cfg(feature = "websocket")]
-        let websocket = self.websocket.clone().map_or_else(Router::new, |upgrades| {
+        let ws_upgrades = self.websocket.clone();
+        #[cfg(feature = "websocket")]
+        if ws_upgrades.is_some() {
             self.handler
                 .warn_if_undeclared(a2a_protocol_types::WEBSOCKET_BINDING_URI);
-            Router::new()
-                .route("/", get(handle_websocket_upgrade))
-                .with_state(upgrades)
-        });
-        // No upgrade route without the feature: merging an empty router adds none.
-        #[cfg(not(feature = "websocket"))]
-        let websocket = Router::new();
+        }
         let admin_router = self.admin.clone().map_or_else(Router::new, |admin| {
             Router::new()
                 .route(
@@ -265,19 +376,53 @@ impl A2aRouter {
         let checks = state.clone();
         let loads = Arc::clone(&state.handler);
 
-        let router = a2a_routes()
-            // Not a router-wide `fallback`: that would answer every unknown path of an app
-            // this router is merged into, and axum refuses to merge two routers that both have one.
-            .method_not_allowed_fallback(method_not_allowed)
-            .with_state(state)
-            .merge(admin_router)
-            .merge(websocket)
-            .layer(axum::extract::DefaultBodyLimit::max(max_body))
-            .layer(axum::middleware::from_fn_with_state(
-                checks,
-                validate::validate_a2a_request,
-            ))
-            .layer(axum::middleware::from_fn(negotiate_media_type))
+        // Build JSON-RPC / WebSocket root routes without colliding on `/` when
+        // both bindings share the root path.
+        let jsonrpc_dispatcher = matches!(self.mode, BindingMode::JsonRpc | BindingMode::Combined)
+            .then(|| {
+                let mut rpc_cfg = self.config.clone();
+                // Outer `nest(&base, ...)` strips `base_path` once.
+                rpc_cfg.base_path = None;
+                let mut disp =
+                    super::JsonRpcDispatcher::with_config(Arc::clone(&self.handler), rpc_cfg);
+                if let Some(ref cors) = self.cors {
+                    disp = disp.with_cors(cors.clone());
+                }
+                disp
+            });
+
+        let extra_routes = build_jsonrpc_and_ws_router(
+            jsonrpc_dispatcher,
+            &self.jsonrpc_path,
+            #[cfg(feature = "websocket")]
+            ws_upgrades,
+        );
+
+        let core_router = match self.mode {
+            BindingMode::Rest | BindingMode::Combined => a2a_routes()
+                // Not a router-wide `fallback`: that would answer every unknown path of an app
+                // this router is merged into, and axum refuses to merge two routers that both have one.
+                .method_not_allowed_fallback(method_not_allowed)
+                .with_state(state)
+                .merge(admin_router)
+                .layer(axum::extract::DefaultBodyLimit::max(max_body))
+                .layer(axum::middleware::from_fn_with_state(
+                    checks,
+                    validate::validate_a2a_request,
+                ))
+                .layer(axum::middleware::from_fn(negotiate_media_type)),
+            BindingMode::JsonRpc => jsonrpc_aux_routes()
+                .with_state(state)
+                .merge(admin_router)
+                .layer(axum::extract::DefaultBodyLimit::max(max_body))
+                .layer(axum::middleware::from_fn_with_state(
+                    checks,
+                    validate::validate_a2a_request,
+                )),
+        };
+
+        let router = core_router
+            .merge(extra_routes)
             .layer(axum::middleware::from_fn_with_state(loads, stamp_load));
         // `DispatchConfig::base_path` (audit B-08): the same routes under the
         // prefix, which `nest` strips before they see the path, and at the
@@ -287,6 +432,90 @@ impl A2aRouter {
             None => router,
         }
     }
+}
+
+/// Builds the JSON-RPC and/or WebSocket sub-router, combining methods on `/`
+/// into a single [`MethodRouter`] whenever both bindings share `"/"`.
+fn build_jsonrpc_and_ws_router(
+    jsonrpc: Option<super::JsonRpcDispatcher>,
+    jsonrpc_path: &str,
+    #[cfg(feature = "websocket")] websocket: Option<super::websocket::WebSocketUpgrades>,
+) -> Router {
+    #[cfg(feature = "websocket")]
+    if let (Some(disp), Some(upgrades)) = (jsonrpc.as_ref(), websocket.as_ref())
+        && jsonrpc_path == "/"
+    {
+        let disp_post = disp.clone();
+        let disp_opt = disp.clone();
+        let ws = upgrades.clone();
+        let mr: MethodRouter = MethodRouter::new()
+            .post(move |req: axum::extract::Request| {
+                let d = disp_post.clone();
+                async move { dispatch_axum_jsonrpc(d, req).await }
+            })
+            .options(move |req: axum::extract::Request| {
+                let d = disp_opt.clone();
+                async move { dispatch_axum_jsonrpc(d, req).await }
+            })
+            .get(move |req: axum::extract::Request| {
+                let w = ws.clone();
+                async move { handle_websocket_upgrade_inner(w, req).await }
+            });
+        return Router::new().route("/", mr);
+    }
+
+    let mut router = Router::new();
+    if let Some(disp) = jsonrpc {
+        let disp_post = disp.clone();
+        let disp_opt = disp;
+        let mr: MethodRouter = MethodRouter::new()
+            .post(move |req: axum::extract::Request| {
+                let d = disp_post.clone();
+                async move { dispatch_axum_jsonrpc(d, req).await }
+            })
+            .options(move |req: axum::extract::Request| {
+                let d = disp_opt.clone();
+                async move { dispatch_axum_jsonrpc(d, req).await }
+            });
+        router = router.route(jsonrpc_path, mr);
+    }
+    #[cfg(feature = "websocket")]
+    if let Some(upgrades) = websocket {
+        router = router.merge(
+            Router::new()
+                .route("/", get(handle_websocket_upgrade))
+                .with_state(upgrades),
+        );
+    }
+    router
+}
+
+/// Forwards an Axum JSON-RPC request directly to [`JsonRpcDispatcher::dispatch`]
+/// (generic over `http::Request<axum::body::Body>`), preserving `ConnectInfo`
+/// peer addresses as [`PeerAddr`](crate::call_context::PeerAddr).
+async fn dispatch_axum_jsonrpc(
+    dispatcher: super::JsonRpcDispatcher,
+    mut req: axum::extract::Request,
+) -> axum::response::Response {
+    if super::peer_of(req.extensions()).is_none()
+        && let Some(info) = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+    {
+        let addr = info.0;
+        req.extensions_mut()
+            .insert(crate::call_context::PeerAddr(addr));
+    }
+    hyper_to_axum(dispatcher.dispatch(req).await)
+}
+
+/// Discovery and probe routes for a JSON-RPC-only [`A2aRouter`].
+fn jsonrpc_aux_routes() -> Router<A2aState> {
+    Router::new()
+        .route("/.well-known/agent-card.json", get(handle_agent_card))
+        .route("/health", get(handle_health))
+        .route("/ready", get(handle_ready))
+        .route("/load", get(handle_load))
 }
 
 /// Registers the unprefixed, `/{tenant}/...` (§11.3), and `/tenants/{tenant}/...`
@@ -373,14 +602,18 @@ impl crate::serve::Dispatcher for A2aRouter {
         Some(&self.handler)
     }
 
-    /// `HTTP+JSON`; none when [`with_websocket`](A2aRouter::with_websocket)
-    /// makes it serve two bindings.
+    /// `HTTP+JSON` for REST-only, `JSONRPC` for JSON-RPC-only, and `None` when
+    /// serving multiple bindings (combined or with WebSocket).
     fn protocol_binding(&self) -> Option<&'static str> {
         #[cfg(feature = "websocket")]
         if self.websocket.is_some() {
             return None;
         }
-        Some("HTTP+JSON")
+        match self.mode {
+            BindingMode::Rest => Some("HTTP+JSON"),
+            BindingMode::JsonRpc => Some("JSONRPC"),
+            BindingMode::Combined => None,
+        }
     }
 
     /// Closes the connections [`with_websocket`](A2aRouter::with_websocket)
@@ -429,6 +662,14 @@ async fn handle_admin_request(
 #[cfg(feature = "websocket")]
 async fn handle_websocket_upgrade(
     State(upgrades): State<super::websocket::WebSocketUpgrades>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    handle_websocket_upgrade_inner(upgrades, req).await
+}
+
+#[cfg(feature = "websocket")]
+async fn handle_websocket_upgrade_inner(
+    upgrades: super::websocket::WebSocketUpgrades,
     req: axum::extract::Request,
 ) -> axum::response::Response {
     if !super::websocket::WebSocketUpgrades::is_upgrade(&req) {

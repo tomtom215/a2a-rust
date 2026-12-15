@@ -56,15 +56,15 @@ impl AgentExecutor for Counting {
 }
 
 fn service(runs: &Arc<AtomicUsize>) -> A2aServiceImpl {
-    A2aServiceImpl {
-        handler: Arc::new(
+    A2aServiceImpl::new(
+        Arc::new(
             RequestHandlerBuilder::new(Counting(Arc::clone(runs)))
                 .without_agent_card()
                 .build()
                 .expect("handler builds"),
         ),
-        config: GrpcConfig::default().with_require_version_header(false),
-    }
+        GrpcConfig::default().with_require_version_header(false),
+    )
 }
 
 fn request_with(message_id: &str, part: apb::Part) -> apb::SendMessageRequest {

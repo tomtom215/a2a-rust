@@ -18,7 +18,10 @@ mod response;
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
@@ -46,6 +49,7 @@ use response::{
 ///
 /// Also serves the agent card at `GET /.well-known/agent-card.json` so that
 /// JSON-RPC servers can participate in agent card discovery (spec §8.2).
+#[derive(Clone)]
 pub struct JsonRpcDispatcher {
     handler: Arc<RequestHandler>,
     card_handler: Option<StaticAgentCardHandler>,
@@ -100,12 +104,18 @@ impl JsonRpcDispatcher {
     /// successful stream (STREAM-SUB-003/004). a2a-go v2.5.0's client reads
     /// streaming answers only as SSE and so loses these errors; that is
     /// a2a-go's divergence, pinned by `scripts/go_sdk_interop.sh`.
-    pub async fn dispatch(
+    pub async fn dispatch<B>(
         &self,
-        mut req: hyper::Request<Incoming>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        mut req: http::Request<B>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         super::strip_base_path(&mut req, self.config.base_path.as_deref());
-        if let Some(resp) = self.before_rpc(&req).await {
+        let pre = self.classify_before_rpc(&req);
+        if let Some(resp) = self.finish_before_rpc(pre).await {
             return resp;
         }
 
@@ -144,11 +154,16 @@ impl JsonRpcDispatcher {
 
     /// Inner dispatch logic (separated to allow CORS wrapping).
     #[allow(clippy::too_many_lines)]
-    async fn dispatch_inner(
+    async fn dispatch_inner<B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         started: std::time::Instant,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         if let Err(err) = super::check_forwarded_headers(req.headers()) {
             self.record_unrouted(started, err.code);
             let body = error_response_bytes(None, &ServerError::Protocol(err));
@@ -572,6 +587,28 @@ fn append_batch_item(
     out.extend_from_slice(item);
     *response_count += 1;
     true
+}
+
+// ── tower::Service impl ──────────────────────────────────────────────────────
+
+impl<B> tower_service::Service<http::Request<B>> for JsonRpcDispatcher
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: bytes::Buf + Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+{
+    type Response = http::Response<BoxBody<Bytes, Infallible>>;
+    type Error = Infallible;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<B>) -> Self::Future {
+        let this = self.clone();
+        Box::pin(async move { Ok(this.dispatch(req).await) })
+    }
 }
 
 // ── Dispatcher impl ──────────────────────────────────────────────────────────

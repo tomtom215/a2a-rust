@@ -161,16 +161,16 @@ mod tests {
     fn service(seen: &Seen) -> A2aServiceImpl {
         struct Idle;
         crate::agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });
-        A2aServiceImpl {
-            handler: Arc::new(
+        A2aServiceImpl::new(
+            Arc::new(
                 crate::RequestHandlerBuilder::new(Idle)
                     .without_agent_card()
                     .with_metrics(Recording(Arc::clone(seen)))
                     .build()
                     .unwrap(),
             ),
-            config: super::super::GrpcConfig::default(),
-        }
+            super::super::GrpcConfig::default(),
+        )
     }
 
     fn get_task(version: Option<&'static str>, id: &str) -> Request<apb::GetTaskRequest> {

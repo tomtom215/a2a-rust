@@ -24,6 +24,7 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
@@ -56,6 +57,7 @@ pub const DEFAULT_JSONRPC_PATH: &str = "/";
 /// # Ok(())
 /// # }
 /// ```
+#[derive(Clone)]
 pub struct CombinedDispatcher {
     jsonrpc: JsonRpcDispatcher,
     rest: RestDispatcher,
@@ -172,10 +174,15 @@ impl CombinedDispatcher {
     }
 
     /// Dispatches `req` to the binding it is for.
-    pub async fn dispatch(
+    pub async fn dispatch<B>(
         &self,
-        mut req: hyper::Request<Incoming>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        mut req: http::Request<B>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         super::strip_base_path(&mut req, self.base_path.as_deref());
         #[cfg(feature = "websocket")]
         if let Some(websocket) = &self.websocket
@@ -198,6 +205,26 @@ impl std::fmt::Debug for CombinedDispatcher {
             .field("jsonrpc_path", &self.jsonrpc_path)
             .field("base_path", &self.base_path)
             .finish_non_exhaustive()
+    }
+}
+
+impl<B> tower_service::Service<http::Request<B>> for CombinedDispatcher
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: bytes::Buf + Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+{
+    type Response = http::Response<BoxBody<Bytes, Infallible>>;
+    type Error = Infallible;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<B>) -> Self::Future {
+        let this = self.clone();
+        Box::pin(async move { Ok(this.dispatch(req).await) })
     }
 }
 

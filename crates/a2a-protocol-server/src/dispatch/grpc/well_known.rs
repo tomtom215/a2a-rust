@@ -27,14 +27,43 @@ use http_body_util::Full;
 use crate::agent_card::StaticAgentCardHandler;
 use crate::dispatch::well_known;
 
-/// The `.well-known` service; see the [module docs](self).
+/// The `.well-known` tonic service serving `/.well-known/agent-card.json`
+/// alongside `lf.a2a.v1.A2AService`.
+///
+/// Remember to enable `.accept_http1(true)` on a custom `tonic::transport::Server`
+/// when serving HTTP/1.1 card fetchers.
+///
+/// Obtain a preconfigured instance from
+/// [`GrpcDispatcher::well_known_card_service`](super::GrpcDispatcher::well_known_card_service)
+/// or construct one directly via [`WellKnownCard::new`].
 #[derive(Clone)]
-pub(super) struct WellKnownCard {
+pub struct WellKnownCard {
     pub(super) card: Arc<StaticAgentCardHandler>,
     pub(super) policy: crate::handler::InboundTracePolicy,
     /// Whether the listener serves TLS, so whether this server's TLS
     /// terminated the request's connection.
     pub(super) tls: bool,
+}
+
+impl WellKnownCard {
+    /// Creates a `.well-known` tonic service serving `card`.
+    #[must_use]
+    pub const fn new(
+        card: Arc<StaticAgentCardHandler>,
+        policy: crate::handler::InboundTracePolicy,
+        tls: bool,
+    ) -> Self {
+        Self { card, policy, tls }
+    }
+}
+
+impl std::fmt::Debug for WellKnownCard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WellKnownCard")
+            .field("policy", &self.policy)
+            .field("tls", &self.tls)
+            .finish_non_exhaustive()
+    }
 }
 
 impl tonic::server::NamedService for WellKnownCard {

@@ -10,7 +10,6 @@ use std::convert::Infallible;
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
 
 use a2a_protocol_types::error::ErrorCode;
 use a2a_protocol_types::jsonrpc::{
@@ -389,16 +388,21 @@ pub(super) fn internal_serialization_error(
 /// Reads a request body with a size limit and timeout.
 ///
 /// Returns an error message if the body exceeds the limit, times out, or cannot be read.
-pub(super) async fn read_body_limited(
-    body: Incoming,
+pub(super) async fn read_body_limited<B>(
+    body: B,
     max_size: usize,
     read_timeout: std::time::Duration,
-) -> Result<Bytes, String> {
+) -> Result<Bytes, String>
+where
+    B: hyper::body::Body + Send,
+    B::Data: bytes::Buf + Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+{
     use http_body_util::{LengthLimitError, Limited};
 
     // Fast path: reject before reading any body bytes when an honest
     // Content-Length already exceeds the cap.
-    let size_hint = <Incoming as hyper::body::Body>::size_hint(&body);
+    let size_hint = body.size_hint();
     if let Some(upper) = size_hint.upper()
         && upper > max_size as u64
     {

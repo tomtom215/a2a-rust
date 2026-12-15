@@ -11,7 +11,6 @@ use std::convert::Infallible;
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
 
 pub fn json_ok_response<T: serde::Serialize>(
     value: &T,
@@ -180,16 +179,21 @@ pub(in crate::dispatch) fn build_json_response(
 /// over `max_size`, `408` for one not received within `read_timeout` (RFC
 /// 9110 §15.5.9, as the axum router answers it), `400` for a body stream
 /// hyper could not read. Until 2026-10-13 all three were `413`.
-pub(in crate::dispatch) async fn read_body_limited(
-    body: Incoming,
+pub(in crate::dispatch) async fn read_body_limited<B>(
+    body: B,
     max_size: usize,
     read_timeout: std::time::Duration,
-) -> Result<Bytes, (u16, String)> {
+) -> Result<Bytes, (u16, String)>
+where
+    B: hyper::body::Body + Send,
+    B::Data: bytes::Buf + Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+{
     use http_body_util::{BodyExt, LengthLimitError, Limited};
 
     // Fast path: reject before reading any body bytes when an honest
     // Content-Length already exceeds the cap.
-    let size_hint = <Incoming as hyper::body::Body>::size_hint(&body);
+    let size_hint = body.size_hint();
     if let Some(upper) = size_hint.upper()
         && upper > max_size as u64
     {

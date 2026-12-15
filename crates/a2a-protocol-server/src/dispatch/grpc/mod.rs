@@ -63,10 +63,13 @@ mod bounded_incoming;
 mod config;
 mod details;
 mod dispatcher;
+mod health;
 mod helpers;
 mod native;
+mod orca;
 #[cfg(test)]
 mod part_content_tests;
+mod reflection;
 mod serve_config;
 mod serving;
 mod shutdown;
@@ -82,15 +85,30 @@ pub(crate) mod lf_a2a_v1;
 
 pub(crate) use lf_a2a_v1 as pb;
 
+pub use crate::dispatch::admin::grpc::{AdminGrpcService, AdminHttpService};
 pub use config::{GrpcCompression, GrpcConfig};
 pub use dispatcher::{
     DEFAULT_GRPC_KEEPALIVE_INTERVAL, DEFAULT_GRPC_KEEPALIVE_TIMEOUT, GrpcDispatcher,
 };
+pub use health::{
+    GrpcHealthService, HEALTH_SERVICE_NAME, HealthCheckRequest, HealthCheckResponse, ServingStatus,
+};
 pub(crate) use helpers::grpc_status_name;
 pub(super) use helpers::server_error_to_status;
 pub use native::A2aServiceImpl;
+pub use orca::{
+    ORCA_LOAD_METRICS_BIN_KEY, ORCA_SERVICE_NAME, OrcaLoadReport, OrcaLoadReportRequest,
+    OrcaLoadService, OrcaMetricsProvider, OrcaTrailerBody, OrcaTrailingMetadataService,
+};
 pub use pb::a2a_service_server::A2aServiceServer;
+pub use reflection::{
+    A2A_V1_FILE_DESCRIPTOR_SET, ErrorResponse, ExtensionNumberResponse, ExtensionRequest,
+    FileDescriptorResponse, GrpcReflectionService, ListServiceResponse, REFLECTION_SERVICE_NAME,
+    ServerReflectionRequest, ServerReflectionResponse, ServiceResponse, server_reflection_request,
+    server_reflection_response,
+};
 /// The TLS types [`GrpcDispatcher::with_tls`] takes, re-exported so a server
 /// needs no tonic dependency of its own (`grpc-tls` feature).
 #[cfg(feature = "grpc-tls")]
 pub use tonic::transport::{Certificate, Identity, ServerTlsConfig};
+pub use well_known::WellKnownCard;

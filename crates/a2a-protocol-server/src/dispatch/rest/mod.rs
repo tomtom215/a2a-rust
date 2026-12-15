@@ -30,7 +30,10 @@ pub(crate) use response::{extended_card_response, json_ok_response};
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
@@ -55,6 +58,7 @@ use crate::rpc_span::{RpcSystem, record_if_refused, refused};
 ///
 /// Routes requests by HTTP method and path to the underlying [`RequestHandler`].
 /// Optionally applies CORS headers to all responses.
+#[derive(Clone)]
 pub struct RestDispatcher {
     handler: Arc<RequestHandler>,
     card_handler: Option<StaticAgentCardHandler>,
@@ -125,10 +129,15 @@ impl RestDispatcher {
     /// `application/json`, or asks for an event stream with no JSON type and
     /// no `application/a2a+json` body (`media_type` has the rule and why).
     /// The agent card and the health probes are always `application/json`.
-    pub async fn dispatch(
+    pub async fn dispatch<B>(
         &self,
-        mut req: hyper::Request<Incoming>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        mut req: http::Request<B>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         super::strip_base_path(&mut req, self.config.base_path.as_deref());
         let started = std::time::Instant::now();
         let media = media_type::ResponseMediaType::from_headers(req.headers());
@@ -171,10 +180,15 @@ impl RestDispatcher {
 
     /// [`dispatch`](Self::dispatch) before media-type negotiation and CORS exit handling.
     #[allow(clippy::too_many_lines)]
-    async fn dispatch_unlabelled(
+    async fn dispatch_unlabelled<B>(
         &self,
-        req: hyper::Request<Incoming>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        req: http::Request<B>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         let method = req.method().clone();
         let path = req.uri().path().to_owned();
         let query = req.uri().query().unwrap_or("").to_owned();
@@ -339,15 +353,20 @@ impl RestDispatcher {
     // The route templates recorded as `http.route` (`/tasks/{id}`) are
     // literal strings, not format strings.
     #[allow(clippy::too_many_lines, clippy::literal_string_with_formatting_args)]
-    async fn dispatch_rest(
+    async fn dispatch_rest<B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         method: &str,
         path: &str,
         query: &str,
         tenant: Option<&str>,
         headers: &HashMap<String, String>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         // The proto's *primary* HTTP binding has no tenant in the path, so a
         // transcoding client puts the request's `tenant` field where §11.5
         // sends every other non-path field: the query string on GET and
@@ -563,13 +582,18 @@ impl RestDispatcher {
 
     // ── Route handlers ───────────────────────────────────────────────────
 
-    async fn handle_send(
+    async fn handle_send<B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         streaming: bool,
         tenant: Option<&str>,
         headers: &HashMap<String, String>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         let method = if streaming {
             "SendStreamingMessage"
         } else {
@@ -637,13 +661,18 @@ impl RestDispatcher {
         }
     }
 
-    async fn handle_cancel_task(
+    async fn handle_cancel_task<B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         id: &str,
         tenant: Option<&str>,
         headers: &HashMap<String, String>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         let id = percent_decode_path(id);
         let id = id.as_str();
         // `CancelTaskRequest` is `body: "*"`: the body may carry `metadata`,
@@ -662,13 +691,18 @@ impl RestDispatcher {
         }
     }
 
-    async fn handle_resubscribe(
+    async fn handle_resubscribe<B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         id: &str,
         tenant: Option<&str>,
         headers: &HashMap<String, String>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         let id = percent_decode_path(id);
         let id = id.as_str();
         // A POST body, when present, may name the tenant (`SubscribeToTask
@@ -696,13 +730,18 @@ impl RestDispatcher {
         }
     }
 
-    async fn handle_set_push_config(
+    async fn handle_set_push_config<B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         task_id: &str,
         tenant: Option<&str>,
         headers: &HashMap<String, String>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         let task_id = percent_decode_path(task_id);
         let task_id = task_id.as_str();
         // The REST client may strip `taskId` from the body (it's already in the
@@ -825,6 +864,28 @@ impl RestDispatcher {
 impl std::fmt::Debug for RestDispatcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RestDispatcher").finish()
+    }
+}
+
+// ── tower::Service impl ──────────────────────────────────────────────────────
+
+impl<B> tower_service::Service<http::Request<B>> for RestDispatcher
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: bytes::Buf + Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+{
+    type Response = http::Response<BoxBody<Bytes, Infallible>>;
+    type Error = Infallible;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<B>) -> Self::Future {
+        let this = self.clone();
+        Box::pin(async move { Ok(this.dispatch(req).await) })
     }
 }
 

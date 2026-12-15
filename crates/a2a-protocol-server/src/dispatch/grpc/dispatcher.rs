@@ -42,6 +42,10 @@ pub struct GrpcDispatcher {
     pub(super) serve: crate::serve::ServeConfig,
     agent_card_max_age: u32,
     admin: Option<crate::dispatch::AdminControlPlane>,
+    health_service: bool,
+    reflection_service: bool,
+    orca_load_reporting: bool,
+    orca_provider: Option<Arc<dyn super::OrcaMetricsProvider>>,
     #[cfg(feature = "grpc-tls")]
     tls: Option<tonic::transport::ServerTlsConfig>,
     #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
@@ -70,6 +74,10 @@ impl GrpcDispatcher {
             serve: crate::serve::ServeConfig::defaults(),
             agent_card_max_age: crate::dispatch::DEFAULT_AGENT_CARD_MAX_AGE,
             admin: None,
+            health_service: false,
+            reflection_service: false,
+            orca_load_reporting: false,
+            orca_provider: None,
             #[cfg(feature = "grpc-tls")]
             tls: None,
             #[cfg(all(feature = "grpc-tls", feature = "tls-rustls"))]
@@ -97,6 +105,59 @@ impl GrpcDispatcher {
     #[must_use]
     pub fn with_admin(mut self, admin: crate::dispatch::AdminControlPlane) -> Self {
         self.admin = Some(admin);
+        self
+    }
+
+    /// Opts into serving the standard gRPC Health Checking Protocol
+    /// (`grpc.health.v1.Health`, `Check` and `Watch`) backed by
+    /// [`RequestHandler::readiness`].
+    ///
+    /// Default: **off**.
+    #[must_use]
+    pub const fn with_health_service(mut self) -> Self {
+        self.health_service = true;
+        self
+    }
+
+    /// Opts into serving gRPC Server Reflection v1
+    /// (`grpc.reflection.v1.ServerReflection`) backed by the canonical
+    /// `lf.a2a.v1.A2AService` protobuf descriptor set.
+    ///
+    /// Default: **off**.
+    #[must_use]
+    pub const fn with_reflection(mut self) -> Self {
+        self.reflection_service = true;
+        self
+    }
+
+    /// Opts into gRPC ORCA load reporting: attaches binary
+    /// `endpoint-load-metrics-bin` (`xds.data.orca.v3.OrcaLoadReport`) to
+    /// response trailing metadata (gRPC A51 per-call) and mounts out-of-band
+    /// `xds.service.orca.v3.OpenRcaService/StreamCoreMetrics`.
+    ///
+    /// Metrics default to [`OrcaLoadReport::from_load_report`](super::OrcaLoadReport::from_load_report)
+    /// over [`RequestHandler::load`]; supply a custom hook via
+    /// [`with_orca_metrics_provider`](Self::with_orca_metrics_provider) to
+    /// include host CPU, memory, or accelerator utilization.
+    ///
+    /// Default: **off**.
+    #[must_use]
+    pub const fn with_orca_load_reporting(mut self) -> Self {
+        self.orca_load_reporting = true;
+        self
+    }
+
+    /// Opts into gRPC ORCA load reporting with a custom
+    /// [`OrcaMetricsProvider`](super::OrcaMetricsProvider) hook.
+    ///
+    /// Implicitly enables [`with_orca_load_reporting`](Self::with_orca_load_reporting).
+    #[must_use]
+    pub fn with_orca_metrics_provider(
+        mut self,
+        provider: Arc<dyn super::OrcaMetricsProvider>,
+    ) -> Self {
+        self.orca_load_reporting = true;
+        self.orca_provider = Some(provider);
         self
     }
 
@@ -300,13 +361,28 @@ impl GrpcDispatcher {
     ///
     /// Returns an [`A2aServiceServer`] (the `lf.a2a.v1.A2AService` binding)
     /// that can be added to a [`tonic::transport::Server`] via `add_service`.
-    /// It is the only gRPC service this dispatcher serves; the pre-0.7
-    /// JSON-tunnel companion was removed in 0.8.
+    ///
+    /// To wire companion services (`WellKnownCard`, `AdminGrpcService`,
+    /// `AdminHttpService`, `GrpcHealthService`, `GrpcReflectionService`, and
+    /// `OrcaLoadService`) onto a custom `tonic::transport::Server`, use
+    /// [`add_to_server`](Self::add_to_server) or the individual service
+    /// accessors ([`well_known_card_service`](Self::well_known_card_service),
+    /// [`admin_grpc_service`](Self::admin_grpc_service),
+    /// [`admin_http_service`](Self::admin_http_service),
+    /// [`health_service`](Self::health_service),
+    /// [`reflection_service`](Self::reflection_service),
+    /// [`orca_service`](Self::orca_service)).
     #[must_use]
     pub fn into_service(&self) -> A2aServiceServer<A2aServiceImpl> {
+        self.build_a2a_service(self.orca_load_reporting)
+    }
+
+    fn build_a2a_service(&self, orca_in_metadata: bool) -> A2aServiceServer<A2aServiceImpl> {
         let inner = A2aServiceImpl {
             handler: Arc::clone(&self.handler),
             config: self.config.clone(),
+            orca_in_metadata,
+            orca_provider: self.orca_provider.clone(),
         };
         let mut svc = A2aServiceServer::new(inner)
             .max_decoding_message_size(self.config.max_message_size)
@@ -318,6 +394,142 @@ impl GrpcDispatcher {
             svc = svc.send_compressed(enc.to_tonic());
         }
         svc
+    }
+
+    /// Builds `lf.a2a.v1.A2AService` wrapped in
+    /// [`OrcaTrailingMetadataService`](super::OrcaTrailingMetadataService) so
+    /// every unary and streaming RPC carries `endpoint-load-metrics-bin` in
+    /// HTTP/2 trailing metadata (gRPC A51).
+    #[must_use]
+    pub fn into_orca_service(
+        &self,
+    ) -> super::OrcaTrailingMetadataService<A2aServiceServer<A2aServiceImpl>> {
+        super::OrcaTrailingMetadataService::new(
+            self.build_a2a_service(false),
+            Arc::clone(&self.handler),
+            self.orca_provider.clone(),
+        )
+    }
+
+    /// Builds the `.well-known/agent-card.json` tonic service if the handler
+    /// has an Agent Card configured, for wiring into a custom
+    /// `tonic::transport::Server` alongside [`into_service`](Self::into_service).
+    ///
+    /// Remember to configure `.accept_http1(true)` on your custom
+    /// `tonic::transport::Server` when serving HTTP/1.1 card fetchers.
+    #[must_use]
+    pub fn well_known_card_service(&self) -> Option<super::WellKnownCard> {
+        let card =
+            crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age)?;
+        Some(super::WellKnownCard::new(
+            card,
+            self.handler.inbound_trace_policy,
+            self.serves_tls(),
+        ))
+    }
+
+    /// Builds the `a2a.admin.v1.AdminService` gRPC service if
+    /// [`with_admin`](Self::with_admin) was configured, for wiring into a
+    /// custom `tonic::transport::Server` alongside [`into_service`](Self::into_service).
+    #[must_use]
+    pub fn admin_grpc_service(&self) -> Option<crate::dispatch::admin::grpc::AdminGrpcService> {
+        self.admin
+            .as_ref()
+            .map(|admin| crate::dispatch::admin::grpc::AdminGrpcService::new(admin.clone()))
+    }
+
+    /// Builds the HTTP `/admin/v1/*` tonic service if
+    /// [`with_admin`](Self::with_admin) was configured, for wiring into a
+    /// custom `tonic::transport::Server` alongside [`into_service`](Self::into_service).
+    #[must_use]
+    pub fn admin_http_service(&self) -> Option<crate::dispatch::admin::grpc::AdminHttpService> {
+        self.admin
+            .as_ref()
+            .map(|admin| crate::dispatch::admin::grpc::AdminHttpService::new(admin.clone()))
+    }
+
+    /// Builds a [`GrpcHealthService`](super::GrpcHealthService) (`grpc.health.v1.Health`)
+    /// pre-populated with every gRPC service enabled on this dispatcher.
+    #[must_use]
+    pub fn health_service(&self) -> super::GrpcHealthService {
+        let mut svc = super::GrpcHealthService::new(Arc::clone(&self.handler));
+        if self.admin.is_some() {
+            svc = svc.with_service(a2a_protocol_extensions::admin::ADMIN_GRPC_SERVICE);
+        }
+        if self.reflection_service {
+            svc = svc.with_service(super::REFLECTION_SERVICE_NAME);
+        }
+        if self.orca_load_reporting {
+            svc = svc.with_service(super::ORCA_SERVICE_NAME);
+        }
+        svc
+    }
+
+    /// Builds a [`GrpcReflectionService`](super::GrpcReflectionService)
+    /// (`grpc.reflection.v1.ServerReflection`) advertising `lf.a2a.v1.A2AService`
+    /// plus any enabled companion services on this dispatcher.
+    #[must_use]
+    pub fn reflection_service(&self) -> super::GrpcReflectionService {
+        let mut svc =
+            super::GrpcReflectionService::new().with_service_name(super::REFLECTION_SERVICE_NAME);
+        if self.health_service {
+            svc = svc.with_service_name(super::HEALTH_SERVICE_NAME);
+        }
+        if self.orca_load_reporting {
+            svc = svc.with_service_name(super::ORCA_SERVICE_NAME);
+        }
+        if self.admin.is_some() {
+            svc = svc.with_service_name(a2a_protocol_extensions::admin::ADMIN_GRPC_SERVICE);
+        }
+        svc
+    }
+
+    /// Builds an out-of-band [`OrcaLoadService`](super::OrcaLoadService)
+    /// (`xds.service.orca.v3.OpenRcaService/StreamCoreMetrics`) using this
+    /// dispatcher's handler and optional custom [`OrcaMetricsProvider`](super::OrcaMetricsProvider).
+    #[must_use]
+    pub fn orca_service(&self) -> super::OrcaLoadService {
+        let svc = super::OrcaLoadService::new(Arc::clone(&self.handler));
+        match &self.orca_provider {
+            Some(provider) => svc.with_provider(Arc::clone(provider)),
+            None => svc,
+        }
+    }
+
+    /// Registers `lf.a2a.v1.A2AService` and every enabled companion service
+    /// (`WellKnownCard`, admin control plane, `grpc.health.v1.Health`,
+    /// `grpc.reflection.v1.ServerReflection`, and ORCA per-call trailing
+    /// metadata + `OpenRcaService`) onto a caller-configured
+    /// [`tonic::transport::Server`].
+    #[must_use]
+    pub fn add_to_server(
+        &self,
+        mut server: tonic::transport::Server,
+    ) -> tonic::transport::server::Router {
+        let mut router = if self.orca_load_reporting {
+            server.add_service(self.into_orca_service())
+        } else {
+            server.add_service(self.into_service())
+        };
+        if let Some(card) = self.well_known_card_service() {
+            router = router.add_service(card);
+        }
+        if let Some(admin_grpc) = self.admin_grpc_service() {
+            router = router.add_service(admin_grpc);
+        }
+        if let Some(admin_http) = self.admin_http_service() {
+            router = router.add_service(admin_http);
+        }
+        if self.health_service {
+            router = router.add_service(self.health_service());
+        }
+        if self.reflection_service {
+            router = router.add_service(self.reflection_service());
+        }
+        if self.orca_load_reporting {
+            router = router.add_service(self.orca_service());
+        }
+        router
     }
 
     /// Builds the tonic router with every enabled service registered.
@@ -336,13 +548,14 @@ impl GrpcDispatcher {
         self.handler.warn_if_undeclared("GRPC");
         // Spec §8.1: the agent card on this listener too; a card fetch is
         // usually HTTP/1.1. See `well_known`.
-        let card =
-            crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age);
+        let has_card =
+            crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age)
+                .is_some();
         let mut server = tonic::transport::Server::builder()
             .tcp_nodelay(true)
             .concurrency_limit_per_connection(self.config.concurrency_limit.max(1))
             .http2_max_header_list_size(64 * 1024)
-            .accept_http1(card.is_some() || self.admin.is_some());
+            .accept_http1(has_card || self.admin.is_some());
         if let Some((interval, timeout)) = self.keepalive {
             server = server
                 .http2_keepalive_interval(Some(interval))
@@ -384,24 +597,7 @@ impl GrpcDispatcher {
                 std::io::Error::other(format!("gRPC TLS configuration rejected: {e}"))
             })?;
         }
-        let mut router = server.add_service(self.into_service());
-        if let Some(card) = card {
-            router = router.add_service(super::well_known::WellKnownCard {
-                card,
-                policy: self.handler.inbound_trace_policy,
-                tls: self.serves_tls(),
-            });
-        }
-        if let Some(admin) = &self.admin {
-            router = router
-                .add_service(crate::dispatch::admin::grpc::AdminGrpcService::new(
-                    admin.clone(),
-                ))
-                .add_service(crate::dispatch::admin::grpc::AdminHttpService::new(
-                    admin.clone(),
-                ));
-        }
-        Ok(router)
+        Ok(self.add_to_server(server))
     }
 }
 
@@ -459,7 +655,10 @@ impl std::fmt::Debug for GrpcDispatcher {
             .field("keepalive", &self.keepalive)
             .field("max_connection_age", &self.max_connection_age)
             .field("serve", &self.serve)
-            .field("agent_card_max_age", &self.agent_card_max_age);
+            .field("agent_card_max_age", &self.agent_card_max_age)
+            .field("health_service", &self.health_service)
+            .field("reflection_service", &self.reflection_service)
+            .field("orca_load_reporting", &self.orca_load_reporting);
         s.field("tls", &self.serves_tls());
         s.finish_non_exhaustive()
     }

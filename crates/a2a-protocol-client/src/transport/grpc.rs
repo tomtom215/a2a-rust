@@ -44,7 +44,11 @@ use std::time::Duration;
 use a2a_protocol_types::proto as apb;
 use a2a_protocol_types::proto::convert::ConvertError;
 use tokio::sync::mpsc;
-use tonic::transport::Channel;
+/// The tonic channel, URI, and generic gRPC service types taken by
+/// [`GrpcTransport::from_channel`] and [`GrpcTransport::from_service`],
+/// re-exported so callers need no direct `tonic` dependency.
+pub use tonic::client::GrpcService;
+pub use tonic::transport::{Channel, Uri};
 
 pub use crate::config::GrpcBareAddressScheme;
 use crate::error::{ClientError, ClientResult};
@@ -372,17 +376,48 @@ pub(crate) fn normalize_endpoint(
 /// Connects to a canonical A2A gRPC endpoint and translates A2A method
 /// calls into typed protobuf RPCs. Implements the [`Transport`] trait for
 /// use with [`crate::A2aClient`].
-#[derive(Clone, Debug)]
-pub struct GrpcTransport {
-    inner: Arc<Inner>,
+///
+/// The type parameter `T` defaults to [`tonic::transport::Channel`] for
+/// standard TCP/TLS connections via [`GrpcTransport::connect`] or
+/// [`GrpcTransport::from_channel`]. Supply any Tower [`GrpcService`] via
+/// [`GrpcTransport::from_service`] or [`GrpcTransport::from_service_with_origin`]
+/// to run over custom transports (Unix domain sockets, Envoy xDS / ALTS
+/// meshes, corporate Tower middleware stacks, or in-process services).
+pub struct GrpcTransport<T = Channel> {
+    inner: Arc<Inner<T>>,
 }
 
-#[derive(Debug)]
-struct Inner {
-    /// The underlying tonic channel. Tonic channels are internally multiplexed
-    /// and cheaply cloneable — no Mutex is needed. Each request clones the
-    /// channel to create a fresh client, enabling full concurrent throughput.
-    channel: Channel,
+impl<T> Clone for GrpcTransport<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+impl<T> std::fmt::Debug for GrpcTransport<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GrpcTransport")
+            .field("service", &std::any::type_name::<T>())
+            .field("origin", &self.inner.origin)
+            .field("endpoint", &self.inner.endpoint)
+            .field("config", &self.inner.config)
+            .field("stream_connect_timeout", &self.inner.stream_connect_timeout)
+            .finish()
+    }
+}
+
+struct Inner<T> {
+    /// The underlying tonic channel or generic [`GrpcService`]. Tonic channels
+    /// are internally multiplexed and cheaply cloneable — no Mutex is needed.
+    /// Each request clones the service to create a fresh client, enabling full
+    /// concurrent throughput.
+    service: T,
+    /// Optional HTTP/2 origin (`:scheme` / `:authority`) passed to
+    /// `A2aServiceClient::with_origin` when the underlying service does not
+    /// supply its own authority (for example in-process or Unix-socket Tower
+    /// services).
+    origin: Option<Uri>,
     endpoint: String,
     config: GrpcTransportConfig,
     /// Bound on *opening* a stream: until the server accepts the call.
@@ -399,7 +434,37 @@ struct Inner {
     stream_connect_timeout: Option<Duration>,
 }
 
-impl GrpcTransport {
+impl GrpcTransport<Channel> {
+    /// Wraps an already-established [`tonic::transport::Channel`] with default
+    /// [`GrpcTransportConfig`] settings.
+    ///
+    /// Use this when the caller constructs or manages the channel externally
+    /// (for example with custom load-balancing, Unix domain sockets, ALTS,
+    /// Envoy xDS, or custom `rustls::ClientConfig` connectors). All transport
+    /// timeouts, message-size limits, and wire compression settings on
+    /// [`GrpcTransportConfig`] remain enforced; pass a custom config via
+    /// [`from_channel_with_config`](Self::from_channel_with_config).
+    #[must_use]
+    pub fn from_channel(channel: Channel) -> Self {
+        Self::from_channel_with_config(channel, "grpc://channel", GrpcTransportConfig::default())
+    }
+
+    /// Wraps an already-established [`tonic::transport::Channel`] with an
+    /// explicit telemetry endpoint label and [`GrpcTransportConfig`].
+    ///
+    /// `endpoint` is recorded on client spans and returned by
+    /// [`endpoint`](Self::endpoint) and [`Transport::server_url`]. All
+    /// configured timeouts, message-size limits, and compression settings in
+    /// `config` are applied to every RPC sent over `channel`.
+    #[must_use]
+    pub fn from_channel_with_config(
+        channel: Channel,
+        endpoint: impl Into<String>,
+        config: GrpcTransportConfig,
+    ) -> Self {
+        Self::from_service(channel, endpoint, config)
+    }
+
     /// Connects to a gRPC endpoint with default configuration.
     ///
     /// `endpoint` is what an Agent Card's gRPC interface advertises: a gRPC
@@ -465,7 +530,8 @@ impl GrpcTransport {
 
         Ok(Self {
             inner: Arc::new(Inner {
-                channel,
+                service: channel,
+                origin: None,
                 endpoint: endpoint_str,
                 config,
                 stream_connect_timeout: None,
@@ -523,164 +589,6 @@ impl GrpcTransport {
         }
     }
 
-    /// Bounds **opening** a stream — until the server accepts the call —
-    /// separately from [`GrpcTransportConfig::timeout`].
-    ///
-    /// `ClientBuilder` has carried a `with_stream_connect_timeout` knob since
-    /// long before this method, documented as "per-request timeout for
-    /// establishing the SSE stream", and the sync `build()` path even refuses a
-    /// zero value for it. The gRPC path never received it: `build_grpc` passed
-    /// `request_timeout` and `connection_timeout` and dropped the third.
-    ///
-    /// Until 2026-09-22 this bounded the stream's *first event* instead, as
-    /// the HTTP transports' connect timeout also did; an agent that accepted
-    /// the call and then thought for longer than it was cut off. The first
-    /// event now has its own bound
-    /// ([`DEFAULT_STREAM_FIRST_EVENT_TIMEOUT`](crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT),
-    /// or [`ClientConfig::stream_first_event_timeout`](crate::ClientConfig::stream_first_event_timeout)
-    /// through `A2aClient`), and this knob bounds what its name says.
-    ///
-    /// Unset means `config.timeout`, which is what opening a stream was
-    /// bounded by before, so a caller constructing this transport directly
-    /// sees no change there.
-    #[must_use]
-    pub fn with_stream_connect_timeout(mut self, timeout: Duration) -> Self {
-        // `Arc::make_mut` needs `Inner: Clone`, and `Channel` is cheap to
-        // clone but `Inner` is not `Clone`. This runs once at construction,
-        // before the transport is shared, so rebuilding it is the honest move.
-        let inner = Arc::new(Inner {
-            channel: self.inner.channel.clone(),
-            endpoint: self.inner.endpoint.clone(),
-            config: self.inner.config.clone(),
-            stream_connect_timeout: Some(timeout),
-        });
-        self.inner = inner;
-        self
-    }
-
-    /// The bound applied to opening a stream.
-    ///
-    /// Extracted so the *choice of knob* is testable. That choice is what
-    /// regressed once already: the wrong knob is indistinguishable from the
-    /// right one whenever the two are equal, which they are by default.
-    fn stream_open_bound(&self) -> Duration {
-        self.inner
-            .stream_connect_timeout
-            .unwrap_or(self.inner.config.timeout)
-    }
-
-    /// Returns the endpoint URL this transport targets.
-    #[must_use]
-    pub fn endpoint(&self) -> &str {
-        &self.inner.endpoint
-    }
-
-    // ── internals ────────────────────────────────────────────────────────
-
-    fn client(&self) -> A2aServiceClient<Channel> {
-        // FIX(C1): Clone the tonic channel instead of locking a Mutex. Tonic
-        // channels are internally multiplexed and cheaply cloneable, so this
-        // enables full concurrent throughput without serialization.
-        let mut client = A2aServiceClient::new(self.inner.channel.clone())
-            .max_decoding_message_size(self.inner.config.max_message_size)
-            .max_encoding_message_size(self.inner.config.max_message_size);
-        if let Some(enc) = self.inner.config.send_compression {
-            client = client.send_compressed(enc.to_tonic());
-        }
-        for &enc in &self.inner.config.accept_compression {
-            client = client.accept_compressed(enc.to_tonic());
-        }
-        client
-    }
-
-    fn request<T>(
-        &self,
-        message: T,
-        extra_headers: &HashMap<String, String>,
-        with_deadline: bool,
-    ) -> ClientResult<tonic::Request<T>> {
-        let mut req = tonic::Request::new(message);
-        if with_deadline {
-            req.set_timeout(self.inner.config.timeout.saturating_add(DEADLINE_GRACE));
-        }
-        Self::add_metadata(&mut req, extra_headers)?;
-        Ok(req)
-    }
-
-    fn add_metadata<T>(
-        req: &mut tonic::Request<T>,
-        extra_headers: &HashMap<String, String>,
-    ) -> ClientResult<()> {
-        let md = req.metadata_mut();
-        md.insert(
-            "a2a-version",
-            a2a_protocol_types::A2A_VERSION
-                .parse()
-                .unwrap_or_else(|_| tonic::metadata::MetadataValue::from_static("")),
-        );
-        for (k, v) in extra_headers {
-            // Fail closed on an unparseable header rather than silently dropping
-            // it: a key/value that tonic rejects (e.g. a non-ASCII byte in a
-            // bearer token, an underscore in the name) must not let the RPC
-            // proceed *unauthenticated*. The HTTP transports fail closed on the
-            // same input. The value is never included in the error — it may be
-            // a credential.
-            let key = k.parse::<tonic::metadata::MetadataKey<_>>().map_err(|e| {
-                ClientError::Transport(format!("invalid gRPC metadata key {k:?}: {e}"))
-            })?;
-            let val = v
-                .parse::<tonic::metadata::MetadataValue<_>>()
-                .map_err(|_| {
-                    ClientError::Transport(format!("invalid gRPC metadata value for key {k:?}"))
-                })?;
-            md.insert(key, val);
-        }
-        Ok(())
-    }
-
-    fn parse_params<T: serde::de::DeserializeOwned>(params: serde_json::Value) -> ClientResult<T> {
-        serde_json::from_value(params).map_err(ClientError::Serialization)
-    }
-
-    fn to_json<T: serde::Serialize>(value: &T) -> ClientResult<serde_json::Value> {
-        serde_json::to_value(value).map_err(ClientError::Serialization)
-    }
-
-    /// `UNAVAILABLE`: with a `RetryInfo` detail it is the server refusing
-    /// before any work (one shutting down, audit E-F2), and a send may be
-    /// repeated: the HTTP bindings' `503` with `Retry-After`. Without one it
-    /// may come from a proxy or a dropped connection after the request ran,
-    /// and stays a transport error a send is not repeated on.
-    fn unavailable_to_error(status: &tonic::Status) -> ClientError {
-        use tonic_types::StatusExt as _;
-        // A halt answers `UNAVAILABLE` too, with its typed detail: it is the
-        // operator's decision, not a fault, and is never retried (COR-05).
-        let halted = with_detail_data(
-            a2a_protocol_types::A2aError::new(
-                a2a_protocol_types::ErrorCode::InternalError,
-                status.message(),
-            ),
-            status,
-        );
-        if a2a_protocol_extensions::halt::is_halted(&halted) {
-            return ClientError::Protocol(halted);
-        }
-        if let Some(refused) = marked_refusal(status) {
-            return refused;
-        }
-        status
-            .get_details_retry_info()
-            .and_then(|i| i.retry_delay)
-            .map_or_else(
-                || ClientError::HttpClient(format!("gRPC unavailable: {}", status.message())),
-                |delay| ClientError::UnexpectedStatus {
-                    status: 503,
-                    body: status.message().to_owned(),
-                    retry_after: Some(delay.min(std::time::Duration::from_secs(3600))),
-                },
-            )
-    }
-
     /// Formats a `tonic` connect error, adding a bare-address TLS hint when the
     /// policy chose `https://` implicitly.
     fn format_connect_error(
@@ -736,89 +644,169 @@ impl GrpcTransport {
         })
     }
 
+    #[cfg(test)]
+    fn add_metadata<M>(
+        req: &mut tonic::Request<M>,
+        extra_headers: &HashMap<String, String>,
+    ) -> ClientResult<()> {
+        add_metadata(req, extra_headers)
+    }
+
     fn status_to_error(status: &tonic::Status) -> ClientError {
-        if is_truncation(status) {
-            // The response ended with no `grpc-status`: the peer or something
-            // between went away mid-call. Retryable, like a dropped HTTP
-            // connection on the other bindings (`Http`); it was a
-            // non-retryable `Protocol(InternalError)`.
-            return ClientError::HttpClient(format!("gRPC {}", status.message()));
+        status_to_error(status)
+    }
+}
+
+impl<T> GrpcTransport<T> {
+    /// Bounds **opening** a stream — until the server accepts the call —
+    /// separately from [`GrpcTransportConfig::timeout`].
+    ///
+    /// `ClientBuilder` has carried a `with_stream_connect_timeout` knob since
+    /// long before this method, documented as "per-request timeout for
+    /// establishing the SSE stream", and the sync `build()` path even refuses a
+    /// zero value for it. The gRPC path never received it: `build_grpc` passed
+    /// `request_timeout` and `connection_timeout` and dropped the third.
+    ///
+    /// Until 2026-09-22 this bounded the stream's *first event* instead, as
+    /// the HTTP transports' connect timeout also did; an agent that accepted
+    /// the call and then thought for longer than it was cut off. The first
+    /// event now has its own bound
+    /// ([`DEFAULT_STREAM_FIRST_EVENT_TIMEOUT`](crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT),
+    /// or [`ClientConfig::stream_first_event_timeout`](crate::ClientConfig::stream_first_event_timeout)
+    /// through `A2aClient`), and this knob bounds what its name says.
+    ///
+    /// Unset means `config.timeout`, which is what opening a stream was
+    /// bounded by before, so a caller constructing this transport directly
+    /// sees no change there.
+    #[must_use]
+    pub fn with_stream_connect_timeout(mut self, timeout: Duration) -> Self
+    where
+        T: Clone,
+    {
+        let inner = Arc::new(Inner {
+            service: self.inner.service.clone(),
+            origin: self.inner.origin.clone(),
+            endpoint: self.inner.endpoint.clone(),
+            config: self.inner.config.clone(),
+            stream_connect_timeout: Some(timeout),
+        });
+        self.inner = inner;
+        self
+    }
+
+    /// The bound applied to opening a stream.
+    ///
+    /// Extracted so the *choice of knob* is testable. That choice is what
+    /// regressed once already: the wrong knob is indistinguishable from the
+    /// right one whenever the two are equal, which they are by default.
+    fn stream_open_bound(&self) -> Duration {
+        self.inner
+            .stream_connect_timeout
+            .unwrap_or(self.inner.config.timeout)
+    }
+
+    /// Returns the endpoint URL this transport targets.
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        &self.inner.endpoint
+    }
+
+    /// Returns the active [`GrpcTransportConfig`].
+    #[must_use]
+    pub fn config(&self) -> &GrpcTransportConfig {
+        &self.inner.config
+    }
+
+    fn request<M>(
+        &self,
+        message: M,
+        extra_headers: &HashMap<String, String>,
+        with_deadline: bool,
+    ) -> ClientResult<tonic::Request<M>> {
+        let mut req = tonic::Request::new(message);
+        if with_deadline {
+            req.set_timeout(self.inner.config.timeout.saturating_add(DEADLINE_GRACE));
         }
-        match status.code() {
-            // Retryable, matching how the REST and JSON-RPC bindings treat a
-            // timeout.
-            tonic::Code::DeadlineExceeded => {
-                ClientError::Timeout(format!("gRPC deadline exceeded: {}", status.message()))
-            }
-            // The gRPC analogs of HTTP 401 and 403, reported as those so the
-            // caller — and `BearerAuthInterceptor`, which drops a token the
-            // agent refused on a 401 — sees one shape whatever the binding.
-            // These were `Protocol(InvalidParams)`, which told a caller with
-            // a revoked token to fix its request, and never reached the hook.
-            // No ErrorInfo lookup: A2A defines no authentication reason, and
-            // a refused credential is the transport's verdict, not the task's.
-            tonic::Code::Unauthenticated => ClientError::UnexpectedStatus {
-                status: 401,
-                body: status.message().to_owned(),
-                retry_after: None,
-            },
-            tonic::Code::PermissionDenied => ClientError::UnexpectedStatus {
-                status: 403,
-                body: status.message().to_owned(),
-                retry_after: None,
-            },
-            tonic::Code::Unavailable => Self::unavailable_to_error(status),
-            // ResourceExhausted is the gRPC analog of HTTP 429 (rate limited /
-            // over quota): a transient, retryable condition. Mapping it through
-            // the wildcard would make it a non-retryable `Protocol(InvalidParams)`,
-            // the opposite of how the HTTP transports treat 429.
-            //
-            // A google.rpc.RetryInfo detail is this binding's `Retry-After`:
-            // this SDK's server attaches one to every rate-limit refusal
-            // (dispatch/grpc/helpers.rs), and it was dropped here, so a gRPC
-            // client retried on its own backoff while the HTTP ones waited as
-            // asked. Clamped to the hour `parse_retry_after` allows.
-            tonic::Code::ResourceExhausted => {
-                use tonic_types::StatusExt as _;
-                if let Some(refused) = marked_refusal(status) {
-                    return refused;
-                }
-                ClientError::UnexpectedStatus {
-                    status: 429,
-                    body: status.message().to_owned(),
-                    retry_after: status
-                        .get_details_retry_info()
-                        .and_then(|info| info.retry_delay)
-                        .map(|d| d.min(std::time::Duration::from_secs(3600))),
-                }
-            }
-            // `Cancelled` lands here too, as a non-retryable `Protocol` error.
-            // It used to be a retryable `Timeout`, so a call the peer had
-            // abandoned was sent again. A cancellation the caller makes
-            // itself never reaches this function: dropping the call's future
-            // drops its result with it.
-            _ => {
-                // §10.6: an A2A server attaches google.rpc.ErrorInfo to
-                // status.details with the exact A2A reason. Prefer that over
-                // the lossy code-based inverse mapping (FailedPrecondition
-                // alone cannot distinguish TaskNotCancelable from
-                // ExtensionSupportRequired, for example).
-                use tonic_types::StatusExt as _;
-                let code = status
-                    .get_details_error_info()
-                    .and_then(|info| a2a_protocol_types::ErrorCode::from_a2a_reason(&info.reason))
-                    .unwrap_or_else(|| grpc_code_to_error_code(status.code()));
-                let message = if status.code() == tonic::Code::Cancelled {
-                    format!("gRPC call cancelled by the peer: {}", status.message())
-                } else {
-                    status.message().to_owned()
-                };
-                ClientError::Protocol(with_detail_data(
-                    a2a_protocol_types::A2aError::new(code, message),
-                    status,
-                ))
-            }
+        add_metadata(&mut req, extra_headers)?;
+        Ok(req)
+    }
+}
+
+impl<T> GrpcTransport<T>
+where
+    T: GrpcService<tonic::body::Body> + Clone + Send + Sync + 'static,
+    T::Error: Into<tonic::codegen::StdError>,
+    T::Future: Send,
+    T::ResponseBody: tonic::codegen::Body<Data = tonic::codegen::Bytes> + Send + 'static,
+    <T::ResponseBody as tonic::codegen::Body>::Error: Into<tonic::codegen::StdError> + Send,
+{
+    /// Wraps any Tower [`GrpcService`] (for example a [`Channel`] wrapped in
+    /// Tower middleware layers, an ALTS/xDS load-balanced service, a Unix
+    /// domain socket channel, or an in-process tonic service).
+    ///
+    /// `endpoint` is recorded on client spans and returned by
+    /// [`endpoint`](Self::endpoint). Message-size limits, timeouts, and wire
+    /// compression settings in `config` are applied to every RPC.
+    ///
+    /// If `service` requires an explicit HTTP/2 `:scheme`/`:authority` (common
+    /// for in-process services or custom Tower layers that do not wrap a
+    /// [`Channel`]), use [`from_service_with_origin`](Self::from_service_with_origin).
+    #[must_use]
+    pub fn from_service(
+        service: T,
+        endpoint: impl Into<String>,
+        config: GrpcTransportConfig,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                service,
+                origin: None,
+                endpoint: endpoint.into(),
+                config,
+                stream_connect_timeout: None,
+            }),
         }
+    }
+
+    /// Wraps any Tower [`GrpcService`] and stamps `origin` onto every outgoing
+    /// gRPC request via `A2aServiceClient::with_origin`.
+    ///
+    /// `origin.to_string()` is used as the telemetry endpoint label returned
+    /// by [`endpoint`](Self::endpoint).
+    #[must_use]
+    pub fn from_service_with_origin(service: T, origin: Uri, config: GrpcTransportConfig) -> Self {
+        let endpoint = origin.to_string();
+        Self {
+            inner: Arc::new(Inner {
+                service,
+                origin: Some(origin),
+                endpoint,
+                config,
+                stream_connect_timeout: None,
+            }),
+        }
+    }
+
+    // ── internals ────────────────────────────────────────────────────────
+
+    fn client(&self) -> A2aServiceClient<T> {
+        // FIX(C1): Clone the tonic channel/service instead of locking a Mutex.
+        // Tonic channels and Tower services are cheaply cloneable, enabling
+        // full concurrent throughput without serialization.
+        let svc = self.inner.service.clone();
+        let mut client = match &self.inner.origin {
+            Some(origin) => A2aServiceClient::with_origin(svc, origin.clone()),
+            None => A2aServiceClient::new(svc),
+        }
+        .max_decoding_message_size(self.inner.config.max_message_size)
+        .max_encoding_message_size(self.inner.config.max_message_size);
+        if let Some(enc) = self.inner.config.send_compression {
+            client = client.send_compressed(enc.to_tonic());
+        }
+        for &enc in &self.inner.config.accept_compression {
+            client = client.accept_compressed(enc.to_tonic());
+        }
+        client
     }
 
     async fn execute_typed_unary(
@@ -854,7 +842,7 @@ impl GrpcTransport {
     #[allow(clippy::too_many_lines)]
     async fn dispatch_typed_unary(
         &self,
-        client: &mut A2aServiceClient<Channel>,
+        client: &mut A2aServiceClient<T>,
         request: &super::TypedRequest,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<super::TypedResponse> {
@@ -878,7 +866,7 @@ impl GrpcTransport {
                 let resp = client
                     .send_message(req)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::responses::SendMessageResponse = resp
                     .into_inner()
                     .try_into()
@@ -890,7 +878,7 @@ impl GrpcTransport {
                 let resp = client
                     .get_task(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::task::Task = resp
                     .into_inner()
                     .try_into()
@@ -902,7 +890,7 @@ impl GrpcTransport {
                 let resp = client
                     .list_tasks(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::responses::TaskListResponse = resp
                     .into_inner()
                     .try_into()
@@ -914,7 +902,7 @@ impl GrpcTransport {
                 let resp = client
                     .cancel_task(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::task::Task = resp
                     .into_inner()
                     .try_into()
@@ -926,7 +914,7 @@ impl GrpcTransport {
                 let resp = client
                     .create_task_push_notification_config(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::push::TaskPushNotificationConfig =
                     resp.into_inner().into();
                 Ok(TypedResponse::PushConfig(Box::new(domain)))
@@ -936,7 +924,7 @@ impl GrpcTransport {
                 let resp = client
                     .get_task_push_notification_config(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::push::TaskPushNotificationConfig =
                     resp.into_inner().into();
                 Ok(TypedResponse::PushConfig(Box::new(domain)))
@@ -947,7 +935,7 @@ impl GrpcTransport {
                 let resp = client
                     .list_task_push_notification_configs(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::responses::ListPushConfigsResponse =
                     resp.into_inner().into();
                 Ok(TypedResponse::PushConfigList(Box::new(domain)))
@@ -957,7 +945,7 @@ impl GrpcTransport {
                 client
                     .delete_task_push_notification_config(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 Ok(TypedResponse::Empty)
             }
             TypedRequest::GetExtendedAgentCard(p) => {
@@ -965,7 +953,7 @@ impl GrpcTransport {
                 let resp = client
                     .get_extended_agent_card(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::agent_card::AgentCard = resp
                     .into_inner()
                     .try_into()
@@ -1002,7 +990,7 @@ impl GrpcTransport {
                         .send_streaming_message(self.request(req, extra_headers, false)?)
                         .await
                         .map(tonic::Response::into_inner)
-                        .map_err(|s| Self::status_to_error(&s))
+                        .map_err(|s| status_to_error(&s))
                 }
                 TypedRequest::SubscribeToTask(p) => {
                     let req = apb::SubscribeToTaskRequest::from(p.clone());
@@ -1010,7 +998,7 @@ impl GrpcTransport {
                         .subscribe_to_task(self.request(req, extra_headers, false)?)
                         .await
                         .map(tonic::Response::into_inner)
-                        .map_err(|s| Self::status_to_error(&s))
+                        .map_err(|s| status_to_error(&s))
                 }
                 _ => Err(ClientError::Protocol(a2a_protocol_types::A2aError::new(
                     a2a_protocol_types::ErrorCode::MethodNotFound,
@@ -1075,7 +1063,7 @@ impl GrpcTransport {
     #[allow(clippy::too_many_lines)]
     async fn dispatch_unary(
         &self,
-        client: &mut A2aServiceClient<Channel>,
+        client: &mut A2aServiceClient<T>,
         method: &str,
         params: serde_json::Value,
         extra_headers: &HashMap<String, String>,
@@ -1083,7 +1071,7 @@ impl GrpcTransport {
         match method {
             "SendMessage" => {
                 let waits = super::waits_for_turn(method, &params);
-                let p: a2a_protocol_types::params::MessageSendParams = Self::parse_params(params)?;
+                let p: a2a_protocol_types::params::MessageSendParams = parse_params(params)?;
                 let req = apb::SendMessageRequest::try_from(p).map_err(convert_error)?;
                 let mut req = self.request(req, extra_headers, true)?;
                 // The deadline sent to the server is the send's, not the
@@ -1100,97 +1088,93 @@ impl GrpcTransport {
                 let resp = client
                     .send_message(req)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::responses::SendMessageResponse = resp
                     .into_inner()
                     .try_into()
                     .map_err(|e| invalid_response(method, &e))?;
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             "GetTask" => {
-                let p: a2a_protocol_types::params::TaskQueryParams = Self::parse_params(params)?;
+                let p: a2a_protocol_types::params::TaskQueryParams = parse_params(params)?;
                 let req = apb::GetTaskRequest::try_from(p).map_err(convert_error)?;
                 let resp = client
                     .get_task(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::task::Task = resp
                     .into_inner()
                     .try_into()
                     .map_err(|e| invalid_response(method, &e))?;
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             "ListTasks" => {
-                let p: a2a_protocol_types::params::ListTasksParams = Self::parse_params(params)?;
+                let p: a2a_protocol_types::params::ListTasksParams = parse_params(params)?;
                 let req = apb::ListTasksRequest::try_from(p).map_err(convert_error)?;
                 let resp = client
                     .list_tasks(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::responses::TaskListResponse = resp
                     .into_inner()
                     .try_into()
                     .map_err(|e| invalid_response(method, &e))?;
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             "CancelTask" => {
-                let p: a2a_protocol_types::params::CancelTaskParams = Self::parse_params(params)?;
+                let p: a2a_protocol_types::params::CancelTaskParams = parse_params(params)?;
                 let req = apb::CancelTaskRequest::try_from(p).map_err(convert_error)?;
                 let resp = client
                     .cancel_task(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::task::Task = resp
                     .into_inner()
                     .try_into()
                     .map_err(|e| invalid_response(method, &e))?;
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             "CreateTaskPushNotificationConfig" => {
-                let p: a2a_protocol_types::push::TaskPushNotificationConfig =
-                    Self::parse_params(params)?;
+                let p: a2a_protocol_types::push::TaskPushNotificationConfig = parse_params(params)?;
                 let req = apb::TaskPushNotificationConfig::from(p);
                 let resp = client
                     .create_task_push_notification_config(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::push::TaskPushNotificationConfig =
                     resp.into_inner().into();
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             "GetTaskPushNotificationConfig" => {
-                let p: a2a_protocol_types::params::GetPushConfigParams =
-                    Self::parse_params(params)?;
+                let p: a2a_protocol_types::params::GetPushConfigParams = parse_params(params)?;
                 let req = apb::GetTaskPushNotificationConfigRequest::from(p);
                 let resp = client
                     .get_task_push_notification_config(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::push::TaskPushNotificationConfig =
                     resp.into_inner().into();
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             "ListTaskPushNotificationConfigs" => {
-                let p: a2a_protocol_types::params::ListPushConfigsParams =
-                    Self::parse_params(params)?;
+                let p: a2a_protocol_types::params::ListPushConfigsParams = parse_params(params)?;
                 let req = apb::ListTaskPushNotificationConfigsRequest::try_from(p)
                     .map_err(convert_error)?;
                 let resp = client
                     .list_task_push_notification_configs(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::responses::ListPushConfigsResponse =
                     resp.into_inner().into();
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             "DeleteTaskPushNotificationConfig" => {
-                let p: a2a_protocol_types::params::DeletePushConfigParams =
-                    Self::parse_params(params)?;
+                let p: a2a_protocol_types::params::DeletePushConfigParams = parse_params(params)?;
                 let req = apb::DeleteTaskPushNotificationConfigRequest::from(p);
                 client
                     .delete_task_push_notification_config(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 Ok(serde_json::json!({}))
             }
             "GetExtendedAgentCard" => {
@@ -1201,17 +1185,17 @@ impl GrpcTransport {
                     params
                 };
                 let p: a2a_protocol_types::params::GetExtendedAgentCardParams =
-                    Self::parse_params(params)?;
+                    parse_params(params)?;
                 let req = apb::GetExtendedAgentCardRequest::from(p);
                 let resp = client
                     .get_extended_agent_card(self.request(req, extra_headers, true)?)
                     .await
-                    .map_err(|s| Self::status_to_error(&s))?;
+                    .map_err(|s| status_to_error(&s))?;
                 let domain: a2a_protocol_types::agent_card::AgentCard = resp
                     .into_inner()
                     .try_into()
                     .map_err(|e| invalid_response(method, &e))?;
-                Self::to_json(&domain)
+                to_json(&domain)
             }
             other => Err(ClientError::Protocol(a2a_protocol_types::A2aError::new(
                 a2a_protocol_types::ErrorCode::MethodNotFound,
@@ -1236,8 +1220,7 @@ impl GrpcTransport {
         let stream = tokio::time::timeout(self.stream_open_bound(), async {
             match method {
                 "SendStreamingMessage" => {
-                    let p: a2a_protocol_types::params::MessageSendParams =
-                        Self::parse_params(params)?;
+                    let p: a2a_protocol_types::params::MessageSendParams = parse_params(params)?;
                     let req = apb::SendMessageRequest::try_from(p).map_err(convert_error)?;
                     client
                         // Streams outlive the unary deadline; only the
@@ -1245,16 +1228,16 @@ impl GrpcTransport {
                         .send_streaming_message(self.request(req, extra_headers, false)?)
                         .await
                         .map(tonic::Response::into_inner)
-                        .map_err(|s| Self::status_to_error(&s))
+                        .map_err(|s| status_to_error(&s))
                 }
                 "SubscribeToTask" => {
-                    let p: a2a_protocol_types::params::TaskIdParams = Self::parse_params(params)?;
+                    let p: a2a_protocol_types::params::TaskIdParams = parse_params(params)?;
                     let req = apb::SubscribeToTaskRequest::from(p);
                     client
                         .subscribe_to_task(self.request(req, extra_headers, false)?)
                         .await
                         .map(tonic::Response::into_inner)
-                        .map_err(|s| Self::status_to_error(&s))
+                        .map_err(|s| status_to_error(&s))
                 }
                 other => Err(ClientError::Protocol(a2a_protocol_types::A2aError::new(
                     a2a_protocol_types::ErrorCode::MethodNotFound,
@@ -1290,7 +1273,14 @@ impl GrpcTransport {
     }
 }
 
-impl Transport for GrpcTransport {
+impl<T> Transport for GrpcTransport<T>
+where
+    T: GrpcService<tonic::body::Body> + Clone + Send + Sync + 'static,
+    T::Error: Into<tonic::codegen::StdError>,
+    T::Future: Send,
+    T::ResponseBody: tonic::codegen::Body<Data = tonic::codegen::Bytes> + Send + 'static,
+    <T::ResponseBody as tonic::codegen::Body>::Error: Into<tonic::codegen::StdError> + Send,
+{
     /// `grpc`, as the server records the same call. Without it a client
     /// built from this transport with `with_custom_transport` opened no
     /// `CLIENT` span and recorded no `rpc.client.call.duration`.
@@ -1353,6 +1343,165 @@ impl Transport for GrpcTransport {
             return Box::pin(async { Err(super::query_unsupported()) });
         }
         Box::pin(self.execute_typed_streaming(request, extra_headers))
+    }
+}
+
+fn add_metadata<M>(
+    req: &mut tonic::Request<M>,
+    extra_headers: &HashMap<String, String>,
+) -> ClientResult<()> {
+    let md = req.metadata_mut();
+    md.insert(
+        "a2a-version",
+        a2a_protocol_types::A2A_VERSION
+            .parse()
+            .unwrap_or_else(|_| tonic::metadata::MetadataValue::from_static("")),
+    );
+    for (k, v) in extra_headers {
+        // Fail closed on an unparseable header rather than silently dropping
+        // it: a key/value that tonic rejects (e.g. a non-ASCII byte in a
+        // bearer token, an underscore in the name) must not let the RPC
+        // proceed *unauthenticated*. The HTTP transports fail closed on the
+        // same input. The value is never included in the error — it may be
+        // a credential.
+        let key = k
+            .parse::<tonic::metadata::MetadataKey<_>>()
+            .map_err(|e| ClientError::Transport(format!("invalid gRPC metadata key {k:?}: {e}")))?;
+        let val = v
+            .parse::<tonic::metadata::MetadataValue<_>>()
+            .map_err(|_| {
+                ClientError::Transport(format!("invalid gRPC metadata value for key {k:?}"))
+            })?;
+        md.insert(key, val);
+    }
+    Ok(())
+}
+
+fn parse_params<T: serde::de::DeserializeOwned>(params: serde_json::Value) -> ClientResult<T> {
+    serde_json::from_value(params).map_err(ClientError::Serialization)
+}
+
+fn to_json<T: serde::Serialize>(value: &T) -> ClientResult<serde_json::Value> {
+    serde_json::to_value(value).map_err(ClientError::Serialization)
+}
+
+/// `UNAVAILABLE`: with a `RetryInfo` detail it is the server refusing
+/// before any work (one shutting down, audit E-F2), and a send may be
+/// repeated: the HTTP bindings' `503` with `Retry-After`. Without one it
+/// may come from a proxy or a dropped connection after the request ran,
+/// and stays a transport error a send is not repeated on.
+fn unavailable_to_error(status: &tonic::Status) -> ClientError {
+    use tonic_types::StatusExt as _;
+    // A halt answers `UNAVAILABLE` too, with its typed detail: it is the
+    // operator's decision, not a fault, and is never retried (COR-05).
+    let halted = with_detail_data(
+        a2a_protocol_types::A2aError::new(
+            a2a_protocol_types::ErrorCode::InternalError,
+            status.message(),
+        ),
+        status,
+    );
+    if a2a_protocol_extensions::halt::is_halted(&halted) {
+        return ClientError::Protocol(halted);
+    }
+    if let Some(refused) = marked_refusal(status) {
+        return refused;
+    }
+    status
+        .get_details_retry_info()
+        .and_then(|i| i.retry_delay)
+        .map_or_else(
+            || ClientError::HttpClient(format!("gRPC unavailable: {}", status.message())),
+            |delay| ClientError::UnexpectedStatus {
+                status: 503,
+                body: status.message().to_owned(),
+                retry_after: Some(delay.min(std::time::Duration::from_secs(3600))),
+            },
+        )
+}
+
+fn status_to_error(status: &tonic::Status) -> ClientError {
+    if is_truncation(status) {
+        // The response ended with no `grpc-status`: the peer or something
+        // between went away mid-call. Retryable, like a dropped HTTP
+        // connection on the other bindings (`Http`); it was a
+        // non-retryable `Protocol(InternalError)`.
+        return ClientError::HttpClient(format!("gRPC {}", status.message()));
+    }
+    match status.code() {
+        // Retryable, matching how the REST and JSON-RPC bindings treat a
+        // timeout.
+        tonic::Code::DeadlineExceeded => {
+            ClientError::Timeout(format!("gRPC deadline exceeded: {}", status.message()))
+        }
+        // The gRPC analogs of HTTP 401 and 403, reported as those so the
+        // caller — and `BearerAuthInterceptor`, which drops a token the
+        // agent refused on a 401 — sees one shape whatever the binding.
+        // These were `Protocol(InvalidParams)`, which told a caller with
+        // a revoked token to fix its request, and never reached the hook.
+        // No ErrorInfo lookup: A2A defines no authentication reason, and
+        // a refused credential is the transport's verdict, not the task's.
+        tonic::Code::Unauthenticated => ClientError::UnexpectedStatus {
+            status: 401,
+            body: status.message().to_owned(),
+            retry_after: None,
+        },
+        tonic::Code::PermissionDenied => ClientError::UnexpectedStatus {
+            status: 403,
+            body: status.message().to_owned(),
+            retry_after: None,
+        },
+        tonic::Code::Unavailable => unavailable_to_error(status),
+        // ResourceExhausted is the gRPC analog of HTTP 429 (rate limited /
+        // over quota): a transient, retryable condition. Mapping it through
+        // the wildcard would make it a non-retryable `Protocol(InvalidParams)`,
+        // the opposite of how the HTTP transports treat 429.
+        //
+        // A google.rpc.RetryInfo detail is this binding's `Retry-After`:
+        // this SDK's server attaches one to every rate-limit refusal
+        // (dispatch/grpc/helpers.rs), and it was dropped here, so a gRPC
+        // client retried on its own backoff while the HTTP ones waited as
+        // asked. Clamped to the hour `parse_retry_after` allows.
+        tonic::Code::ResourceExhausted => {
+            use tonic_types::StatusExt as _;
+            if let Some(refused) = marked_refusal(status) {
+                return refused;
+            }
+            ClientError::UnexpectedStatus {
+                status: 429,
+                body: status.message().to_owned(),
+                retry_after: status
+                    .get_details_retry_info()
+                    .and_then(|info| info.retry_delay)
+                    .map(|d| d.min(std::time::Duration::from_secs(3600))),
+            }
+        }
+        // `Cancelled` lands here too, as a non-retryable `Protocol` error.
+        // It used to be a retryable `Timeout`, so a call the peer had
+        // abandoned was sent again. A cancellation the caller makes
+        // itself never reaches this function: dropping the call's future
+        // drops its result with it.
+        _ => {
+            // §10.6: an A2A server attaches google.rpc.ErrorInfo to
+            // status.details with the exact A2A reason. Prefer that over
+            // the lossy code-based inverse mapping (FailedPrecondition
+            // alone cannot distinguish TaskNotCancelable from
+            // ExtensionSupportRequired, for example).
+            use tonic_types::StatusExt as _;
+            let code = status
+                .get_details_error_info()
+                .and_then(|info| a2a_protocol_types::ErrorCode::from_a2a_reason(&info.reason))
+                .unwrap_or_else(|| grpc_code_to_error_code(status.code()));
+            let message = if status.code() == tonic::Code::Cancelled {
+                format!("gRPC call cancelled by the peer: {}", status.message())
+            } else {
+                status.message().to_owned()
+            };
+            ClientError::Protocol(with_detail_data(
+                a2a_protocol_types::A2aError::new(code, message),
+                status,
+            ))
+        }
     }
 }
 
@@ -2243,14 +2392,11 @@ mod tests {
         let channel = tonic::transport::Channel::from_shared(endpoint_str.clone())
             .expect("valid endpoint")
             .connect_lazy();
-        let transport = GrpcTransport {
-            inner: Arc::new(Inner {
-                channel,
-                endpoint: endpoint_str.clone(),
-                config: GrpcTransportConfig::default(),
-                stream_connect_timeout: None,
-            }),
-        };
+        let transport = GrpcTransport::from_channel_with_config(
+            channel,
+            endpoint_str.clone(),
+            GrpcTransportConfig::default(),
+        );
         assert_eq!(transport.endpoint(), endpoint_str);
     }
 
@@ -2269,14 +2415,11 @@ mod tests {
             let channel = tonic::transport::Channel::from_shared(endpoint.clone())
                 .expect("valid endpoint")
                 .connect_lazy();
-            GrpcTransport {
-                inner: Arc::new(Inner {
-                    channel,
-                    endpoint: endpoint.clone(),
-                    config: GrpcTransportConfig::default().with_timeout(Duration::from_secs(30)),
-                    stream_connect_timeout: None,
-                }),
-            }
+            GrpcTransport::from_channel_with_config(
+                channel,
+                endpoint.clone(),
+                GrpcTransportConfig::default().with_timeout(Duration::from_secs(30)),
+            )
         };
 
         assert_eq!(
@@ -2301,14 +2444,7 @@ mod tests {
             let ch = tonic::transport::Channel::from_shared(s.clone())
                 .unwrap()
                 .connect_lazy();
-            GrpcTransport {
-                inner: Arc::new(Inner {
-                    channel: ch,
-                    endpoint: s,
-                    config: GrpcTransportConfig::default(),
-                    stream_connect_timeout: None,
-                }),
-            }
+            GrpcTransport::from_channel_with_config(ch, s, GrpcTransportConfig::default())
         };
         let ta = mk(a.clone());
         let tb = mk(b.clone());

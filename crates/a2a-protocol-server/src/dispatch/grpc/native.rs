@@ -161,10 +161,27 @@ fn reader_to_native_stream(
 pub struct A2aServiceImpl {
     pub(super) handler: Arc<RequestHandler>,
     pub(super) config: GrpcConfig,
+    /// When `true`, attaches binary ORCA (`endpoint-load-metrics-bin`) onto
+    /// response/status metadata directly. Left `false` when wrapped by
+    /// [`super::OrcaTrailingMetadataService`], which injects the metric in
+    /// HTTP/2 trailers without duplicating it in initial headers.
+    pub(super) orca_in_metadata: bool,
+    pub(super) orca_provider: Option<Arc<dyn super::OrcaMetricsProvider>>,
 }
 
 impl A2aServiceImpl {
-    /// Stamps `endpoint-load-metrics` onto `meta` when load reporting is enabled.
+    #[cfg(test)]
+    pub(super) const fn new(handler: Arc<RequestHandler>, config: GrpcConfig) -> Self {
+        Self {
+            handler,
+            config,
+            orca_in_metadata: false,
+            orca_provider: None,
+        }
+    }
+
+    /// Stamps `endpoint-load-metrics` (and, when enabled without the trailing
+    /// ORCA wrapper, `endpoint-load-metrics-bin`) onto `meta`.
     fn attach_load_metadata(&self, meta: &mut tonic::metadata::MetadataMap) {
         if self.handler.reports_load()
             && let Ok(val) =
@@ -173,6 +190,13 @@ impl A2aServiceImpl {
             meta.insert(
                 tonic::metadata::MetadataKey::from_static(crate::handler::LOAD_HEADER),
                 val,
+            );
+        }
+        if self.orca_in_metadata {
+            let report = super::orca::sample_report(&self.handler, self.orca_provider.as_ref());
+            meta.insert_bin(
+                tonic::metadata::BinaryMetadataKey::from_static(super::ORCA_LOAD_METRICS_BIN_KEY),
+                tonic::metadata::MetadataValue::from_bytes(&report.to_wire_bytes()),
             );
         }
     }
@@ -670,8 +694,8 @@ mod tests {
         // `validated_metadata_*` tests in `helpers.rs`, and that the default
         // config actually rejects a versionless RPC through the method path is
         // covered by `default_config_rejects_a_versionless_rpc` below.
-        A2aServiceImpl {
-            handler: Arc::new(
+        A2aServiceImpl::new(
+            Arc::new(
                 RequestHandlerBuilder::new(NoopExecutor)
                     .with_agent_card(test_card())
                     .with_extended_agent_card(test_card())
@@ -682,8 +706,8 @@ mod tests {
                     .build()
                     .expect("default build should succeed"),
             ),
-            config: GrpcConfig::default().with_require_version_header(false),
-        }
+            GrpcConfig::default().with_require_version_header(false),
+        )
     }
 
     fn send_request(text: &str) -> apb::SendMessageRequest {
@@ -783,8 +807,8 @@ mod tests {
         // path (not only in the helper) — the same negotiation the JSON-RPC,
         // REST and WebSocket bindings enforce. This is the method-level
         // counterpart to `service()` relaxing the requirement for its callers.
-        let svc = A2aServiceImpl {
-            handler: Arc::new(
+        let svc = A2aServiceImpl::new(
+            Arc::new(
                 RequestHandlerBuilder::new(NoopExecutor)
                     .with_agent_card(test_card())
                     .with_extended_agent_card(test_card())
@@ -793,8 +817,8 @@ mod tests {
                     .build()
                     .expect("default build should succeed"),
             ),
-            config: GrpcConfig::default(),
-        };
+            GrpcConfig::default(),
+        );
         let status = svc
             .get_task(Request::new(apb::GetTaskRequest {
                 tenant: String::new(),
@@ -821,16 +845,16 @@ mod tests {
     #[tokio::test]
     async fn an_unsupported_version_is_refused_with_version_not_supported() {
         use tonic_types::StatusExt as _;
-        let svc = A2aServiceImpl {
-            handler: Arc::new(
+        let svc = A2aServiceImpl::new(
+            Arc::new(
                 RequestHandlerBuilder::new(NoopExecutor)
                     .with_agent_card(test_card())
                     .with_push_sender(NoopSender)
                     .build()
                     .expect("default build should succeed"),
             ),
-            config: GrpcConfig::default(),
-        };
+            GrpcConfig::default(),
+        );
         let get = |version: &str| {
             let mut request = Request::new(apb::GetTaskRequest {
                 tenant: String::new(),
@@ -1224,8 +1248,8 @@ mod tests {
     #[tokio::test]
     async fn an_answer_the_wire_cannot_carry_is_recorded_as_internal() {
         let calls = Calls::default();
-        let svc = A2aServiceImpl {
-            handler: Arc::new(
+        let svc = A2aServiceImpl::new(
+            Arc::new(
                 RequestHandlerBuilder::new(NoopExecutor)
                     .with_agent_card(test_card())
                     .with_push_sender(NoopSender)
@@ -1233,8 +1257,8 @@ mod tests {
                     .build()
                     .expect("handler"),
             ),
-            config: GrpcConfig::default().with_require_version_header(false),
-        };
+            GrpcConfig::default().with_require_version_header(false),
+        );
         stored_task(&svc, "good", "2026-10-23T12:00:00Z").await;
         stored_task(&svc, "bad", "not a timestamp").await;
         let get = |id: &str| {

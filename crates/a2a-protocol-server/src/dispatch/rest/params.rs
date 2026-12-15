@@ -25,7 +25,6 @@ use std::convert::Infallible;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
-use hyper::body::Incoming;
 
 use super::RestDispatcher;
 use super::error_response::{
@@ -131,14 +130,19 @@ impl RestDispatcher {
     // The `Err` is the finished response, sent as-is by the one caller of
     // each route; boxing it would only add an allocation on the error path.
     #[allow(clippy::result_large_err)]
-    pub(super) async fn read_params<T: PathBindable>(
+    pub(super) async fn read_params<T: PathBindable, B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         method: &str,
         tenant: Option<&str>,
         path_id: Option<&str>,
         headers: &HashMap<String, String>,
-    ) -> Result<T, HttpResponse> {
+    ) -> Result<T, HttpResponse>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         let encoding =
             crate::dispatch::compression::check_request_encoding(req.headers(), &self.config)
                 .map_err(|(status, msg)| error_json_response(status, &msg))?;

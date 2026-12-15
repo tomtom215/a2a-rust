@@ -78,6 +78,12 @@ fn generate_prost(sha: &str) -> Result<BTreeMap<String, String>, String> {
     prost_gen::emit(&dir.join("a2a.proto"), &[&dir], sha)
 }
 
+/// Binary protobuf `FileDescriptorSet` files emitted for gRPC reflection.
+fn generate_descriptors() -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let dir = proto_dir();
+    prost_gen::emit_descriptors(&dir.join("a2a.proto"), &[&dir])
+}
+
 /// The `.rs` files now in `src/generated/`.
 fn on_disk() -> Result<BTreeMap<String, String>, String> {
     let mut files = BTreeMap::new();
@@ -112,6 +118,7 @@ fn write() -> Result<(), String> {
     }
 
     let prost_files = generate_prost(&sha)?;
+    let descriptor_files = generate_descriptors()?;
     let root = repo_root();
     for (rel, text) in &prost_files {
         let path = root.join(rel);
@@ -120,12 +127,20 @@ fn write() -> Result<(), String> {
         }
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     }
+    for (rel, bytes) in &descriptor_files {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
 
     println!(
-        "a2a-codegen: wrote {} domain files to {} and {} prost/tonic files",
+        "a2a-codegen: wrote {} domain files to {}, {} prost/tonic files, and {} descriptor file(s)",
         wanted.len(),
         dir.display(),
         prost_files.len(),
+        descriptor_files.len(),
     );
     Ok(())
 }
@@ -156,6 +171,7 @@ fn check() -> Result<(), String> {
     }
 
     let prost_files = generate_prost(&sha)?;
+    let descriptor_files = generate_descriptors()?;
     let root = repo_root();
     for (rel, text) in &prost_files {
         let path = root.join(rel);
@@ -170,6 +186,25 @@ fn check() -> Result<(), String> {
                 let line = first_diff_line(&found, text);
                 problems.push(format!(
                     "{rel} differs from what the proto generates, from line {line}"
+                ));
+            }
+            Ok(_) => {}
+        }
+    }
+    for (rel, bytes) in &descriptor_files {
+        let path = root.join(rel);
+        match std::fs::read(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                problems.push(format!("{rel} is missing"));
+            }
+            Err(e) => {
+                problems.push(format!("{rel} cannot be read: {e}"));
+            }
+            Ok(found) if &found != bytes => {
+                problems.push(format!(
+                    "{rel} differs from what the proto generates ({} bytes vs {} expected)",
+                    found.len(),
+                    bytes.len()
                 ));
             }
             Ok(_) => {}

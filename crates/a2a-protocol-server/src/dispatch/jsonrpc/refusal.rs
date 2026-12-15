@@ -29,12 +29,17 @@ impl JsonRpcDispatcher {
     /// body bytes are read; otherwise at most `min(max_request_body_size, 64 KiB)`
     /// bytes are read within 5 s so ordinary JSON-RPC requests and batches still
     /// echo their `id`s per JSON-RPC 2.0 §5.
-    pub(super) async fn refuse_headers(
+    pub(super) async fn refuse_headers<B>(
         &self,
         started: std::time::Instant,
-        req: hyper::Request<hyper::body::Incoming>,
+        req: http::Request<B>,
         err: &ServerError,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         const MAX_REFUSED_BODY_ID_BYTES: usize = 64 * 1024;
         const MAX_REFUSED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
         let cap = self

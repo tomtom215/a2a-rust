@@ -11,6 +11,7 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use a2a_protocol_extensions::admin::{
     ADMIN_HALTS_PATH, ADMIN_LEASES_PATH, AdminHaltScope, CreateHaltRequest, ListLeasesRequest,
@@ -49,11 +50,36 @@ impl AdminDispatcher {
     }
 
     /// Dispatches one HTTP request to the admin control plane.
-    pub async fn dispatch(
+    pub async fn dispatch<B>(
         &self,
-        req: hyper::Request<Incoming>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        req: http::Request<B>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         self.control.dispatch_http(req).await
+    }
+}
+
+impl<B> tower_service::Service<http::Request<B>> for AdminDispatcher
+where
+    B: hyper::body::Body + Send + 'static,
+    B::Data: bytes::Buf + Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+{
+    type Response = http::Response<BoxBody<Bytes, Infallible>>;
+    type Error = Infallible;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<B>) -> Self::Future {
+        let this = self.clone();
+        Box::pin(async move { Ok(this.dispatch(req).await) })
     }
 }
 
@@ -85,10 +111,15 @@ impl AdminControlPlane {
     /// `/admin/v1/leases`, authenticating **before** reading the body and
     /// wrapping the full RPC lifecycle in `InterceptedCall` so `after` and
     /// `on_complete` always run.
-    pub async fn dispatch_http(
+    pub async fn dispatch_http<B>(
         &self,
-        req: hyper::Request<Incoming>,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        req: http::Request<B>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         if let Err(err) = crate::dispatch::check_forwarded_headers(req.headers()) {
             return server_error_to_response(&ServerError::Protocol(err));
         }
@@ -112,7 +143,8 @@ impl AdminControlPlane {
         body_stream: B,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>>
     where
-        B: hyper::body::Body<Data = Bytes> + Send + 'static,
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
     {
         let route_res = resolve_route(&method, path);
@@ -200,7 +232,8 @@ async fn read_admin_body_limited<B>(
     timeout: std::time::Duration,
 ) -> Result<Bytes, (u16, String)>
 where
-    B: hyper::body::Body<Data = Bytes>,
+    B: hyper::body::Body,
+    B::Data: bytes::Buf,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
 {
     use http_body_util::{BodyExt as _, LengthLimitError, Limited};

@@ -8,17 +8,40 @@ use std::convert::Infallible;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full, combinators::BoxBody};
-use hyper::body::Incoming;
 
 use super::JsonRpcDispatcher;
 use super::response::json_response;
 
+/// Synchronous classification of non-RPC requests so `&http::Request<B>` is
+/// never held across an `.await` point (allowing `!Sync` request bodies such
+/// as `axum::body::Body` and `hyper::body::Incoming` to produce `Send` futures).
+pub(super) enum BeforeRpcAction {
+    /// Proceed to JSON-RPC dispatch.
+    Proceed,
+    /// Answer immediately with no further async work.
+    Immediate(http::Response<BoxBody<Bytes, Infallible>>),
+    /// Compress and finish a well-known Agent Card response.
+    Card {
+        call: crate::rpc_span::CardCall,
+        resp: http::Response<BoxBody<Bytes, Infallible>>,
+        negotiated: super::super::compression::NegotiatedEncoding,
+        is_head: bool,
+    },
+    /// Probe `/health`, `/ready`, or `/load` (may await `handler.readiness()`).
+    Probe {
+        method: hyper::Method,
+        path: String,
+        origin: Option<String>,
+    },
+}
+
 impl JsonRpcDispatcher {
-    /// The answer to `req` if it is not a JSON-RPC call, else `None`.
-    pub(super) async fn before_rpc(
+    /// Synchronously inspects `req` before JSON-RPC body parsing without
+    /// holding a borrow of `req` across any `.await` point.
+    pub(super) fn classify_before_rpc<B: hyper::body::Body>(
         &self,
-        req: &hyper::Request<Incoming>,
-    ) -> Option<hyper::Response<BoxBody<Bytes, Infallible>>> {
+        req: &http::Request<B>,
+    ) -> BeforeRpcAction {
         let request_origin = req
             .headers()
             .get(hyper::header::ORIGIN)
@@ -26,10 +49,12 @@ impl JsonRpcDispatcher {
 
         // Handle CORS preflight requests.
         if req.method() == "OPTIONS" {
-            if let Some(ref cors) = self.cors {
-                return Some(cors.preflight_response_for(request_origin));
-            }
-            return Some(json_response(204, Vec::new()));
+            let resp = if let Some(ref cors) = self.cors {
+                cors.preflight_response_for(request_origin)
+            } else {
+                json_response(204, Vec::new())
+            };
+            return BeforeRpcAction::Immediate(resp);
         }
 
         // Serve the agent card at the well-known discovery path (spec §8.2).
@@ -59,27 +84,64 @@ impl JsonRpcDispatcher {
             if let Some(ref cors) = self.cors {
                 cors.apply_headers_for(&mut resp, request_origin);
             }
-            resp =
-                super::super::compression::compress_response(resp, negotiated, &self.config).await;
-            if is_head {
-                let (parts, _body) = resp.into_parts();
-                resp = hyper::Response::from_parts(parts, Full::new(Bytes::new()).boxed());
-            }
-            call.finish(&resp);
-            return Some(resp);
+            return BeforeRpcAction::Card {
+                call,
+                resp,
+                negotiated,
+                is_head,
+            };
         }
 
         // The probes, as the HTTP+JSON dispatcher answers them (DEC-11).
         // Until 2026-11-29 this dispatcher answered a `GET` with a JSON-RPC
         // error, and the book told the reader to route the paths in front.
-        if let Some(mut resp) =
-            super::super::rest::probe(&self.handler, req.method(), req.uri().path()).await
+        if matches!(*req.method(), hyper::Method::GET | hyper::Method::HEAD)
+            && matches!(req.uri().path(), "/health" | "/ready" | "/load")
         {
-            if let Some(ref cors) = self.cors {
-                cors.apply_headers_for(&mut resp, request_origin);
-            }
-            return Some(resp);
+            return BeforeRpcAction::Probe {
+                method: req.method().clone(),
+                path: req.uri().path().to_owned(),
+                origin: request_origin.map(ToOwned::to_owned),
+            };
         }
-        None
+
+        BeforeRpcAction::Proceed
+    }
+
+    /// Completes any async work required by [`classify_before_rpc`](Self::classify_before_rpc).
+    pub(super) async fn finish_before_rpc(
+        &self,
+        action: BeforeRpcAction,
+    ) -> Option<http::Response<BoxBody<Bytes, Infallible>>> {
+        match action {
+            BeforeRpcAction::Proceed => None,
+            BeforeRpcAction::Immediate(resp) => Some(resp),
+            BeforeRpcAction::Card {
+                call,
+                mut resp,
+                negotiated,
+                is_head,
+            } => {
+                resp = super::super::compression::compress_response(resp, negotiated, &self.config)
+                    .await;
+                if is_head {
+                    let (parts, _body) = resp.into_parts();
+                    resp = hyper::Response::from_parts(parts, Full::new(Bytes::new()).boxed());
+                }
+                call.finish(&resp);
+                Some(resp)
+            }
+            BeforeRpcAction::Probe {
+                method,
+                path,
+                origin,
+            } => {
+                let mut resp = super::super::rest::probe(&self.handler, &method, &path).await?;
+                if let Some(ref cors) = self.cors {
+                    cors.apply_headers_for(&mut resp, origin.as_deref());
+                }
+                Some(resp)
+            }
+        }
     }
 }
