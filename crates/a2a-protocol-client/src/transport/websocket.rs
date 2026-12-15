@@ -1915,6 +1915,35 @@ pub(crate) fn extract_jsonrpc_id(text: &str) -> Option<String> {
     parse_frame_routing(text)?.id
 }
 
+/// Fuzzing harness exercising [`parse_frame_routing`] and [`route_frame`] on
+/// both unary and streaming pending entries without exposing private types.
+#[cfg(any(test, fuzzing))]
+pub(crate) fn fuzz_route_frame(text: &str) -> (Option<String>, bool, bool) {
+    let routing = parse_frame_routing(text);
+    let summary = routing.as_ref().map_or((None, false, false), |r| {
+        (
+            r.id.clone(),
+            r.is_stream_complete_sentinel,
+            r.is_stream_terminal,
+        )
+    });
+    if let Some(ref id) = summary.0 {
+        let pending_unary: PendingMap = Mutex::new(HashMap::new());
+        let (tx, _rx) = oneshot::channel();
+        lock_pending(&pending_unary).insert(id.clone(), PendingRequest::Unary(tx));
+        route_frame(&pending_unary, text);
+
+        let pending_stream: PendingMap = Mutex::new(HashMap::new());
+        let (stx, _srx) = mpsc::channel(4);
+        lock_pending(&pending_stream).insert(id.clone(), PendingRequest::Streaming(stx));
+        route_frame(&pending_stream, text);
+    } else {
+        let empty: PendingMap = Mutex::new(HashMap::new());
+        route_frame(&empty, text);
+    }
+    summary
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /// Returns `true` if a serialized task-state string is terminal.

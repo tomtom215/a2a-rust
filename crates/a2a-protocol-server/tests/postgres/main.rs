@@ -43,6 +43,7 @@ mod postgres_store_tests;
 mod postgres_suites;
 #[cfg(unix)]
 mod replica_processes;
+mod rolling_upgrade_10_to_14;
 mod sql_tx_indexes_reaper_audit;
 mod stale_write_position;
 mod tenant_caller_isolation;

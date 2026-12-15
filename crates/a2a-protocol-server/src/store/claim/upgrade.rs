@@ -290,14 +290,89 @@ pub const INSTALL_ON_TENANT_TASK_EVENTS_SQL: &str =
 /// after its tables and before its triggers.
 pub const FUNCTIONS: [&str; 3] = [CHECK_FUNCTION_SQL, RECORD_FUNCTION_SQL, CLAIM_FUNCTION_SQL];
 
+/// Schema-v9 version of `a2a_legacy_write_check` used exclusively by
+/// PostgreSQL migration 9 (before migration 13 adds `heartbeat_managed` and
+/// `a2a_replica_heartbeats`). Migration 13 atomically replaces this function
+/// with [`CHECK_FUNCTION_SQL`].
+macro_rules! check_function_v9 {
+    () => {
+        "CREATE OR REPLACE FUNCTION a2a_legacy_write_check() RETURNS trigger
+LANGUAGE plpgsql AS $fn$
+DECLARE
+    task text;
+BEGIN
+    IF current_setting('a2a.claims', true) = 'on' THEN
+        RETURN NEW;
+    END IF;
+    task := to_jsonb(NEW) ->> TG_ARGV[0];
+    PERFORM pg_advisory_xact_lock(hashtextextended('a2a.turn:' || task, 0));
+    DELETE FROM a2a_task_claims
+     WHERE task_id = task AND scope <> 'a2a.legacy' AND expires_at < now();
+    IF EXISTS (SELECT 1 FROM a2a_task_claims
+               WHERE task_id = task AND scope <> 'a2a.legacy') THEN
+        IF (to_jsonb(NEW) ->> 'state') = 'TASK_STATE_CANCELED' THEN
+            UPDATE a2a_task_claims SET cancel_requested = TRUE
+                WHERE task_id = task AND scope <> 'a2a.legacy';
+        ELSE
+            RAISE EXCEPTION 'task % is running on a replica that takes turn claims, so this write from an earlier release is refused', task
+                USING ERRCODE = 'A2A01',
+                      HINT = 'A rolling upgrade is in progress: the task continues on the newer replica.';
+        END IF;
+    END IF;
+    RETURN NEW;
+END
+$fn$"
+    };
+}
+
+/// Schema-v9 version of `a2a_claim_turn` used exclusively by PostgreSQL
+/// migration 9 (before migration 13 adds `heartbeat_managed` and
+/// `a2a_replica_heartbeats`). Migration 13 atomically replaces this function
+/// with [`CLAIM_FUNCTION_SQL`].
+macro_rules! claim_function_v9 {
+    () => {
+        "CREATE OR REPLACE FUNCTION a2a_claim_turn(
+    p_scope text, p_task text, p_owner text, p_token text, p_ttl_ms bigint
+) RETURNS text
+LANGUAGE plpgsql AS $fn$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('a2a.turn:' || p_task, 0));
+    IF EXISTS (SELECT 1 FROM a2a_task_claims
+               WHERE scope = p_scope AND task_id = p_task AND token = p_token) THEN
+        RETURN 'claimed';
+    END IF;
+    IF EXISTS (SELECT 1 FROM a2a_task_claims
+               WHERE scope = 'a2a.legacy' AND task_id = p_task AND expires_at >= now()) THEN
+        RETURN 'legacy';
+    END IF;
+    INSERT INTO a2a_task_claims
+        (scope, task_id, owner, token, cancel_requested, expires_at)
+        VALUES (p_scope, p_task, p_owner, p_token, FALSE,
+                now() + p_ttl_ms * interval '1 millisecond')
+        ON CONFLICT (scope, task_id) DO UPDATE
+            SET owner = EXCLUDED.owner,
+                token = EXCLUDED.token,
+                cancel_requested = FALSE,
+                expires_at = EXCLUDED.expires_at
+            WHERE a2a_task_claims.expires_at < now();
+    IF FOUND THEN
+        RETURN 'claimed';
+    END IF;
+    RETURN 'held';
+END
+$fn$"
+    };
+}
+
 /// Everything pg migration 9 creates, as one script (the runner sends a
-/// migration whole): the functions and the plain store's triggers.
+/// migration whole): the v9-compatible functions (upgraded to heartbeat-aware
+/// bodies in migration 13) and the plain store's triggers.
 pub const MIGRATION_SQL: &str = concat!(
-    check_function!(),
+    check_function_v9!(),
     ";\n",
     record_function!(),
     ";\n",
-    claim_function!(),
+    claim_function_v9!(),
     ";\n",
     install_triggers!("tasks", "id", "task"),
     ";\n",

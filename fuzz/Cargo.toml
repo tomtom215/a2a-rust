@@ -21,7 +21,8 @@ a2a-protocol-client = { path = "../crates/a2a-protocol-client", default-features
 # (`sealed_*`): the push-config cipher is the SQL stores'.
 # `skills` for `skill_frontmatter`: a skills directory is a peer too (ADR 0035).
 # `tls-rustls` for `xfcc_header` (`ForwardedClientCert`).
-a2a-protocol-server = { path = "../crates/a2a-protocol-server", features = ["auth-jwt", "encryption", "audit", "sqlite", "skills", "tls-rustls"] }
+# `websocket` for `ws_frame_routing` (`best_effort_request_id`).
+a2a-protocol-server = { path = "../crates/a2a-protocol-server", features = ["auth-jwt", "encryption", "audit", "sqlite", "skills", "tls-rustls", "websocket"] }
 base64 = "0.23"
 serde_json = ">=1.0.157, <2"
 prost = ">=0.14.1, <0.15"
@@ -198,6 +199,27 @@ bench = false
 [[bin]]
 name = "jsonrpc_batch"
 path = "fuzz_targets/jsonrpc_batch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audit_wal_codec"
+path = "fuzz_targets/audit_wal_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jcs_canonicalize"
+path = "fuzz_targets/jcs_canonicalize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_frame_routing"
+path = "fuzz_targets/ws_frame_routing.rs"
 test = false
 doc = false
 bench = false

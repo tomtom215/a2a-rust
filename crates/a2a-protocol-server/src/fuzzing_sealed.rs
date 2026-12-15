@@ -200,6 +200,46 @@ mod audit {
     }
 }
 
+/// Encrypted WAL record line encode under the fuzz ring.
+#[cfg(feature = "audit")]
+#[must_use]
+pub fn wal_encode_encrypted_line(
+    record: &a2a_protocol_extensions::audit::AuditRecord,
+    dead_letter: Option<(&str, u32)>,
+) -> Option<Vec<u8>> {
+    let cipher = ring()?;
+    block_on(crate::audit::wal::codec::encode_encrypted_line(
+        record,
+        &**cipher,
+        dead_letter,
+    ))
+    .ok()
+}
+
+/// Encrypted WAL record line decode under the fuzz ring.
+#[cfg(feature = "audit")]
+#[must_use]
+pub fn wal_decode_encrypted_line(
+    line: &[u8],
+    line_idx: usize,
+) -> Option<a2a_protocol_extensions::audit::AuditRecord> {
+    let cipher = ring()?;
+    block_on(crate::audit::wal::codec::decode_encrypted_line(
+        line, line_idx, &**cipher,
+    ))
+}
+
+/// Encrypted WAL dead-letter line decode under the fuzz ring.
+#[cfg(feature = "audit")]
+#[must_use]
+pub fn wal_decode_encrypted_dead_letter(line: &[u8]) -> Option<String> {
+    let cipher = ring()?;
+    block_on(crate::audit::wal::codec::decode_encrypted_dead_letter(
+        line, &**cipher,
+    ))
+    .map(|dl| dl.reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

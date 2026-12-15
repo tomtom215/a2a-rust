@@ -14,6 +14,9 @@
 //! `0o600`-permissioned local file so a process restart during a database
 //! outage does not lose audit records.
 
+#[cfg(any(test, fuzzing))]
+pub(crate) mod codec;
+#[cfg(not(any(test, fuzzing)))]
 mod codec;
 mod io;
 

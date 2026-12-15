@@ -40,6 +40,14 @@ pub fn websocket_frame_id(text: &str) -> Option<String> {
     crate::transport::websocket::extract_jsonrpc_id(text)
 }
 
+/// Exercises single-pass WebSocket frame parsing and pending-map routing on
+/// both unary and streaming paths.
+#[cfg(feature = "websocket")]
+#[must_use]
+pub fn websocket_route_frame(text: &str) -> (Option<String>, bool, bool) {
+    crate::transport::websocket::fuzz_route_frame(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,5 +88,11 @@ mod tests {
     fn forwards_the_websocket_frame_id() {
         assert_eq!(websocket_frame_id(r#"{"id":"a"}"#).as_deref(), Some("a"));
         assert_eq!(websocket_frame_id(r#"{"id":7}"#).as_deref(), Some("7"));
+        assert_eq!(
+            websocket_route_frame(
+                r#"{"jsonrpc":"2.0","id":"s1","result":{"statusUpdate":{"status":{"state":"TASK_STATE_COMPLETED"}}}}"#
+            ),
+            (Some("s1".to_owned()), false, true)
+        );
     }
 }

@@ -113,6 +113,7 @@ dependencies = [
  "subtle",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tokio-util",
  "tower-service",
  "tracing",

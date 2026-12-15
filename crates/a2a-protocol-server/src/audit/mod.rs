@@ -75,6 +75,9 @@ mod retention;
 mod sharded;
 mod store;
 mod task_store;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod wal;
+#[cfg(not(any(test, fuzzing)))]
 mod wal;
 
 #[cfg(feature = "postgres")]

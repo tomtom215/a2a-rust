@@ -47,7 +47,7 @@ struct WalEnvelope {
     attempts: Option<u32>,
 }
 
-pub(super) fn encode_plain_line(
+pub(crate) fn encode_plain_line(
     record: &AuditRecord,
     dead_letter: Option<(&str, u32)>,
 ) -> A2aResult<Vec<u8>> {
@@ -80,7 +80,7 @@ struct SealedDeadLetter<'a> {
 }
 
 #[cfg(feature = "encryption")]
-pub(super) async fn encode_encrypted_line(
+pub(crate) async fn encode_encrypted_line(
     record: &AuditRecord,
     cipher: &dyn ContentCipher,
     dead_letter: Option<(&str, u32)>,
@@ -130,7 +130,7 @@ fn ensure_recovered_wal_id(record: &mut AuditRecord, line_idx: usize, envelope_s
     }
 }
 
-fn decode_plain_line(line: &[u8], line_idx: usize) -> Option<AuditRecord> {
+pub(crate) fn decode_plain_line(line: &[u8], line_idx: usize) -> Option<AuditRecord> {
     let env: WalEnvelope = serde_json::from_slice(line).ok()?;
     if env.sealed.is_some() || env.payload.is_empty() {
         return None;
@@ -143,7 +143,7 @@ fn decode_plain_line(line: &[u8], line_idx: usize) -> Option<AuditRecord> {
     Some(rec)
 }
 
-fn decode_plain_dead_letter(line: &[u8]) -> Option<DeadLetterOutcome> {
+pub(crate) fn decode_plain_dead_letter(line: &[u8]) -> Option<DeadLetterOutcome> {
     let env: WalEnvelope = serde_json::from_slice(line).ok()?;
     if env.sealed.is_some() || env.payload.is_empty() {
         return None;
@@ -161,7 +161,7 @@ fn decode_plain_dead_letter(line: &[u8]) -> Option<DeadLetterOutcome> {
 }
 
 #[cfg(feature = "encryption")]
-async fn decode_encrypted_line(
+pub(crate) async fn decode_encrypted_line(
     line: &[u8],
     line_idx: usize,
     cipher: &dyn ContentCipher,
@@ -179,7 +179,7 @@ async fn decode_encrypted_line(
 }
 
 #[cfg(feature = "encryption")]
-async fn decode_encrypted_dead_letter(
+pub(crate) async fn decode_encrypted_dead_letter(
     line: &[u8],
     cipher: &dyn ContentCipher,
 ) -> Option<DeadLetterOutcome> {
