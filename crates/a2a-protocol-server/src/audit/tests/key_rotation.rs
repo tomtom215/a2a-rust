@@ -44,3 +44,68 @@ async fn a_rotated_checkpoint_key_keeps_the_older_checkpoints_verifiable() {
     let kids: Vec<String> = after.trusted_keys().into_iter().map(|k| k.kid).collect();
     assert_eq!(kids, ["audit-2026-11", "audit-2026-10"]);
 }
+
+#[cfg(feature = "crypto-aws-lc-rs")]
+#[tokio::test]
+async fn kms_key_provider_live_rotation_verifies_post_quantum_audit_checkpoints() {
+    use a2a_protocol_extensions::audit::SignaturePolicy;
+    use a2a_protocol_types::signing::{
+        Jwk, Jwks, JwsSigner, KeyProvider, LocalJwsSigner, SignerFuture,
+    };
+    use std::sync::Mutex;
+
+    struct LiveKmsProvider {
+        active: Mutex<Arc<dyn JwsSigner>>,
+        jwks: Mutex<Vec<Jwk>>,
+    }
+
+    impl LiveKmsProvider {
+        fn new(initial: LocalJwsSigner) -> Self {
+            let jwk = initial.public_jwk().expect("public jwk");
+            Self {
+                active: Mutex::new(Arc::new(initial)),
+                jwks: Mutex::new(vec![jwk]),
+            }
+        }
+
+        fn rotate(&self, next: LocalJwsSigner) {
+            self.jwks
+                .lock()
+                .unwrap()
+                .push(next.public_jwk().expect("public jwk"));
+            *self.active.lock().unwrap() = Arc::new(next);
+        }
+    }
+
+    impl KeyProvider for LiveKmsProvider {
+        fn active_signer(&self) -> SignerFuture<'_, Arc<dyn JwsSigner>> {
+            let s = Arc::clone(&*self.active.lock().unwrap());
+            Box::pin(async move { Ok(s) })
+        }
+
+        fn public_jwks(&self) -> SignerFuture<'_, Jwks> {
+            let keys = self.jwks.lock().unwrap().clone();
+            Box::pin(async move { Ok(Jwks::new(keys)) })
+        }
+    }
+
+    let store = Arc::new(InMemoryAuditStore::new());
+    let provider = Arc::new(LiveKmsProvider::new(
+        LocalJwsSigner::generate_ml_dsa_65("kms-pq-audit-v1").unwrap(),
+    ));
+    let log = AuditLog::new(store)
+        .with_key_provider(Arc::clone(&provider) as Arc<dyn KeyProvider>, 0)
+        .with_signature_policy(SignaturePolicy::PostQuantumOnly);
+
+    log.append(rec("pq-tenant", "t1")).await.unwrap();
+    log.checkpoint("pq-tenant").await.unwrap();
+
+    // Rotate live in KMS from ML-DSA-65 to ML-DSA-87 without restarting AuditLog.
+    provider.rotate(LocalJwsSigner::generate_ml_dsa_87("kms-pq-audit-v2").unwrap());
+    log.append(rec("pq-tenant", "t2")).await.unwrap();
+    log.checkpoint("pq-tenant").await.unwrap();
+
+    let report = log.verify("pq-tenant").await.unwrap();
+    assert!(report.is_intact(), "{:?}", report.failure);
+    assert_eq!(report.records, 2);
+}

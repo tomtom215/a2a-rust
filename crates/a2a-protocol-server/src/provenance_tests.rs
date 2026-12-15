@@ -74,11 +74,11 @@ fn the_signing_push_sender_answers_as_the_one_it_wraps() {
     }
 }
 
-#[test]
-fn a_blocking_message_answer_is_signed() {
+#[tokio::test]
+async fn a_blocking_message_answer_is_signed() {
     let outbound = Outbound::signing(signer());
     let mut response = SendMessageResponse::Message(Message::user_text("m-1", "hello"));
-    outbound.sign_response(&mut response).unwrap();
+    outbound.sign_response(&mut response).await.unwrap();
     let SendMessageResponse::Message(message) = response else {
         unreachable!("a message stays a message")
     };
@@ -86,11 +86,11 @@ fn a_blocking_message_answer_is_signed() {
     assert!(provenance.signature.is_some());
 }
 
-#[test]
-fn a_streamed_message_is_signed() {
+#[tokio::test]
+async fn a_streamed_message_is_signed() {
     let outbound = Outbound::signing(signer());
     let mut event = StreamResponse::Message(Message::user_text("m-1", "hello"));
-    outbound.sign_event(&mut event).unwrap();
+    outbound.sign_event(&mut event).await.unwrap();
     let StreamResponse::Message(message) = event else {
         unreachable!("a message stays a message")
     };
@@ -120,4 +120,26 @@ fn outbound_debugs_as_whether_it_signs() {
         format!("{:?}", Outbound::default()),
         "Outbound { signs: false }"
     );
+}
+
+#[cfg(feature = "crypto-aws-lc-rs")]
+#[tokio::test]
+async fn outbound_kms_ml_dsa_provider_signs_and_verifies_end_to_end() {
+    use a2a_protocol_extensions::provenance::verify_content_with_policy;
+    use a2a_protocol_types::SignaturePolicy;
+    use a2a_protocol_types::signing::{KeyProvider, LocalJwsSigner, StaticKeyProvider};
+
+    let pq = LocalJwsSigner::generate_ml_dsa_65("kms-pq-content-1").expect("pq signer");
+    let provider = StaticKeyProvider::new(Arc::new(pq)).into_arc();
+    let outbound = Outbound::signing_with_provider(Arc::clone(&provider) as Arc<dyn KeyProvider>);
+
+    let mut response = SendMessageResponse::Message(Message::agent_text("m-pq", "signed by kms"));
+    outbound.sign_response(&mut response).await.unwrap();
+    let SendMessageResponse::Message(msg) = response else {
+        unreachable!("message stays message")
+    };
+    let jwks = provider.public_jwks().await.unwrap();
+    let prov = verify_content_with_policy(&msg, &jwks, SignaturePolicy::PostQuantumOnly)
+        .expect("ML-DSA-65 KMS provenance must verify under PostQuantumOnly");
+    assert!(prov.signature.is_some());
 }

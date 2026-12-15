@@ -62,7 +62,11 @@ pub enum TaskState {
 /// tagged `ProtoJSON` member (`{"task": { ... }}`). Standalone `Task` payloads
 /// serialize directly as JSON objects; legacy v0.3 `kind` fields are ignored on
 /// input.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+///
+/// The [`Debug`] implementation redacts user payloads, history/artifact contents,
+/// and `metadata` so prompts, PII, and raw attachments cannot leak into logs via
+/// `{:?}`. Serialization is unaffected.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Task {

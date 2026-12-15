@@ -436,10 +436,13 @@ impl RequestHandler {
             Err(_) => crate::rpc_span::record_task(&params.id, None),
         }
         // Signed on the way out (ADR 0027).
-        let result = result.and_then(|mut task| {
-            self.outbound.sign_task(&mut task)?;
-            Ok(task)
-        });
+        let result = match result {
+            Ok(mut task) => match self.outbound.sign_task(&mut task).await {
+                Ok(()) => Ok(task),
+                Err(e) => Err(e.into()),
+            },
+            Err(e) => Err(e),
+        };
 
         let elapsed = start.elapsed();
         match &result {

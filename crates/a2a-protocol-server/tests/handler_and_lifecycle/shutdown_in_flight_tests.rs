@@ -196,7 +196,7 @@ async fn assert_ended_by_shutdown(handler: &RequestHandler, id: &str) {
         a2a_protocol_extensions::failure::class_of(&note),
         Some(a2a_protocol_extensions::failure::FailureClass::Transient)
     );
-    let text = format!("{:?}", note.parts);
+    let text = note.text().unwrap_or_default();
     assert!(text.contains("shut down"), "{text}");
 }
 

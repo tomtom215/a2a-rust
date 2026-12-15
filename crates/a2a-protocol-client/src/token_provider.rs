@@ -109,6 +109,7 @@ pub use exchange::{
     ACCESS_TOKEN_TYPE, ExchangeRequest, ExchangedToken, JWT_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT,
     TokenExchange,
 };
+pub use zeroize::Zeroizing;
 
 /// Cache lifetime applied when the token response omits `expires_in`
 /// (RFC 6749 leaves expiry unspecified in that case — re-check soon rather
@@ -170,10 +171,10 @@ pub trait TokenProvider: Send + Sync + 'static {
 
 /// A [`TokenProvider`] that always returns the same fixed token.
 ///
-/// Useful for long-lived API tokens and for tests. The token is redacted from
-/// `Debug` output.
+/// Useful for long-lived API tokens and for tests. The token is held in a
+/// [`Zeroizing`] buffer (wiped on drop) and redacted from `Debug` output.
 pub struct StaticTokenProvider {
-    token: String,
+    token: Zeroizing<String>,
 }
 
 impl StaticTokenProvider {
@@ -181,7 +182,7 @@ impl StaticTokenProvider {
     #[must_use]
     pub fn new(token: impl Into<String>) -> Self {
         Self {
-            token: token.into(),
+            token: Zeroizing::new(token.into()),
         }
     }
 }
@@ -196,7 +197,7 @@ impl fmt::Debug for StaticTokenProvider {
 
 impl TokenProvider for StaticTokenProvider {
     fn access_token(&self) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + '_>> {
-        Box::pin(async move { Ok(self.token.clone()) })
+        Box::pin(async move { Ok((*self.token).clone()) })
     }
 }
 

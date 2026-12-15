@@ -11,6 +11,7 @@
 )]
 
 mod corpus_json;
+mod debug_redaction;
 mod interop_a2a_go_security;
 mod oneof_unknown_fields;
 mod optional_wire_forms;

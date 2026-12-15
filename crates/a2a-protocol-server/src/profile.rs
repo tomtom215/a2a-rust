@@ -62,10 +62,15 @@ pub enum Profile {
     ///   ([`with_lease_store`](crate::RequestHandlerBuilder::with_lease_store)):
     ///   otherwise a task delegated here runs on after the agent that
     ///   delegated it has stopped (ADR 0020);
-    /// * a content signer is set (`with_content_signer`, feature `signing`):
-    ///   otherwise nothing the agent sends says it made it, and an
-    ///   intermediary can alter it unseen (ADR 0027). Without the feature
-    ///   the profile cannot be met, and `build()` says to enable it;
+    /// * a content signer or key provider is set (`with_content_signer` or
+    ///   `with_content_key_provider`, feature `signing`): accepts local
+    ///   [`ContentSigner`](a2a_protocol_extensions::provenance::ContentSigner),
+    ///   async KMS/HSM [`JwsSigner`](a2a_protocol_types::signing::JwsSigner),
+    ///   or rotating [`KeyProvider`](a2a_protocol_types::signing::KeyProvider)
+    ///   (classical or RFC 9964 ML-DSA). Otherwise nothing the agent sends says
+    ///   it made it, and an intermediary can alter it unseen (ADR 0027).
+    ///   Without the feature the profile cannot be met, and `build()` says to
+    ///   enable it;
     /// * the lease store says it serves the claim reaper
     ///   ([`LeaseStore::serves_the_reaper`](crate::store::LeaseStore::serves_the_reaper)):
     ///   otherwise a parked child whose parent stopped is never ended;
@@ -305,6 +310,52 @@ mod production_tests {
         assert!(h.outbound.signs());
     }
 
+    #[cfg(feature = "signing")]
+    #[test]
+    fn production_profile_accepts_kms_jws_signer_and_key_provider() {
+        use a2a_protocol_types::signing::{
+            JwsSigner, LocalJwsSigner, SignerFuture, SigningKey, StaticKeyProvider,
+        };
+        use std::sync::Arc;
+
+        struct RemoteKmsSigner {
+            kid: &'static str,
+            key: SigningKey,
+        }
+        impl JwsSigner for RemoteKmsSigner {
+            fn alg(&self) -> &str {
+                self.key.alg()
+            }
+            fn kid(&self) -> &str {
+                self.kid
+            }
+            fn sign<'a>(&'a self, input: &'a [u8]) -> SignerFuture<'a, Vec<u8>> {
+                let res = self.key.sign_raw(input);
+                Box::pin(async move { res })
+            }
+        }
+
+        let kms = RemoteKmsSigner {
+            kid: "aws-kms-ed25519-1",
+            key: SigningKey::generate_ed25519().expect("key"),
+        };
+        let h = unsigned()
+            .with_content_signer(kms)
+            .build()
+            .expect("KMS JwsSigner satisfies Profile::Production");
+        assert!(h.outbound.signs());
+
+        let provider = StaticKeyProvider::new(Arc::new(
+            LocalJwsSigner::generate_ed25519("kms-provider-k1").expect("signer"),
+        ))
+        .into_arc();
+        let h2 = unsigned()
+            .with_content_key_provider(provider)
+            .build()
+            .expect("KeyProvider satisfies Profile::Production");
+        assert!(h2.outbound.signs());
+    }
+
     #[test]
     fn each_missing_piece_is_named() {
         let anonymous = base()
@@ -405,6 +456,69 @@ mod tests {
             .expect("everything it needs is there");
         assert!(h.approval_gate.is_some());
         assert!(h.audit.is_some());
+    }
+
+    #[test]
+    fn auditable_profile_accepts_remote_kms_signer_and_key_provider() {
+        use a2a_protocol_types::signing::{
+            JwsSigner, LocalJwsSigner, SignerFuture, SigningKey, StaticKeyProvider,
+        };
+
+        struct RemoteAuditKms {
+            kid: &'static str,
+            key: SigningKey,
+        }
+        impl JwsSigner for RemoteAuditKms {
+            fn alg(&self) -> &str {
+                self.key.alg()
+            }
+            fn kid(&self) -> &str {
+                self.kid
+            }
+            fn sign<'a>(&'a self, input: &'a [u8]) -> SignerFuture<'a, Vec<u8>> {
+                let res = self.key.sign_raw(input);
+                Box::pin(async move { res })
+            }
+        }
+
+        let kms_log = Arc::new(
+            AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+                .require_record(true)
+                .with_signer(
+                    RemoteAuditKms {
+                        kid: "kms-audit-1",
+                        key: SigningKey::generate_ed25519().unwrap(),
+                    },
+                    50,
+                ),
+        );
+        assert!(kms_log.trusted_key().is_none());
+        RequestHandlerBuilder::new(Idle)
+            .without_agent_card()
+            .with_profile(Profile::Auditable(kms_log))
+            .allow_ephemeral_audit_store()
+            .with_interceptor(authenticated())
+            .share_tasks_across_callers()
+            .build()
+            .expect("remote KMS JwsSigner satisfies Profile::Auditable");
+
+        let provider = StaticKeyProvider::new(Arc::new(
+            LocalJwsSigner::generate_es384("kms-audit-p384").unwrap(),
+        ))
+        .into_arc();
+        let provider_log = Arc::new(
+            AuditLog::new(Arc::new(InMemoryAuditStore::new()))
+                .require_record(true)
+                .with_key_provider(provider, 50),
+        );
+        RequestHandlerBuilder::new(Idle)
+            .without_agent_card()
+            .with_profile(Profile::Auditable(provider_log))
+            .allow_ephemeral_audit_store()
+            .with_interceptor(authenticated())
+            .share_tasks_across_callers()
+            .build()
+            .expect("KeyProvider satisfies Profile::Auditable");
     }
 
     #[test]

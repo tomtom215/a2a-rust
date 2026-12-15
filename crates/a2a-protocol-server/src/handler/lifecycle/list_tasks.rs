@@ -93,10 +93,13 @@ impl RequestHandler {
             .await;
 
         // Signed on the way out (ADR 0027), after the page was trimmed.
-        let result = result.and_then(|mut page| {
-            self.outbound.sign_page(&mut page)?;
-            Ok(page)
-        });
+        let result = match result {
+            Ok(mut page) => match self.outbound.sign_page(&mut page).await {
+                Ok(()) => Ok(page),
+                Err(e) => Err(e.into()),
+            },
+            Err(e) => Err(e),
+        };
 
         let elapsed = start.elapsed();
         match &result {

@@ -98,12 +98,15 @@ impl RequestHandler {
                 .await?;
             // Boxed: the send path's state is larger than clippy's
             // `large_futures` bound, and every binding awaits this.
-            crate::store::tenant::TenantContext::scope_request(tenant, async {
+            let sent = crate::store::tenant::TenantContext::scope_request(tenant, async {
                 Box::pin(self.send_message_inner(params, streaming, method_name, headers)).await
             })
             .await
-            .map_err(crate::error::ServerError::not_retry_safe)
-            .and_then(|sent| signed(&self.outbound, sent))
+            .map_err(crate::error::ServerError::not_retry_safe);
+            match sent {
+                Ok(sent) => signed(&self.outbound, sent).await,
+                Err(e) => Err(e),
+            }
         } else {
             // Refused before the send was looked at: nothing was done.
             Err(crate::error::ServerError::Protocol(
@@ -218,7 +221,7 @@ impl RequestHandler {
 /// # Errors
 ///
 /// As [`Outbound::sign_event`](crate::provenance::Outbound::sign_event).
-fn signed(
+async fn signed(
     outbound: &crate::provenance::Outbound,
     sent: super::SendMessageResult,
 ) -> ServerResult<super::SendMessageResult> {
@@ -228,7 +231,7 @@ fn signed(
             SendMessageResult::Stream(reader.with_outbound(outbound.clone()))
         }
         SendMessageResult::Response(mut response) => {
-            outbound.sign_response(&mut response)?;
+            outbound.sign_response(&mut response).await?;
             SendMessageResult::Response(response)
         }
     })

@@ -50,7 +50,12 @@ async fn under_durable_production_a_blocking_event_no_room_could_hold_fails_the_
         Some(a2a_protocol_extensions::failure::FailureClass::BudgetExhausted),
         "waiting will not help: not transient"
     );
-    let text = format!("{:?}", stored.status.message);
+    let text = stored
+        .status
+        .message
+        .as_ref()
+        .and_then(a2a_protocol_types::message::Message::text)
+        .unwrap_or_default();
     assert!(
         text.contains(crate::handler::event_processing::end_status::PUSH_OVERSIZED),
         "{text}"

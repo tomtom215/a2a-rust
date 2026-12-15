@@ -156,7 +156,12 @@ async fn oversized_on(
         stored.failure_class(),
         Some(a2a_protocol_extensions::failure::FailureClass::BudgetExhausted)
     );
-    let text = format!("{:?}", stored.status.message);
+    let text = stored
+        .status
+        .message
+        .as_ref()
+        .and_then(a2a_protocol_types::message::Message::text)
+        .unwrap_or_default();
     assert!(
         text.contains(crate::handler::event_processing::end_status::PUSH_OVERSIZED),
         "{text}"

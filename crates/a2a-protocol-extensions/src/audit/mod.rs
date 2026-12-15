@@ -32,6 +32,7 @@ mod stream;
 mod tests;
 
 pub use a2a_protocol_types::SignaturePolicy;
+pub use a2a_protocol_types::signing::{JwsSigner, KeyProvider};
 pub use chain::{
     ChainFailure, ChainReport, verify_chain, verify_chain_for, verify_chain_for_with_policy,
     verify_chain_with_policy,

@@ -181,7 +181,7 @@ async fn the_exchange_trusts_a_private_ca_and_presents_a_client_certificate() {
         .exchange(&exchange_request())
         .await
         .expect("mutual TLS");
-    assert_eq!(issued.access_token, "tok");
+    assert_eq!(issued.access_token.as_str(), "tok");
 }
 
 #[tokio::test]

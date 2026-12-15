@@ -47,6 +47,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
 use crate::error::{ClientError, ClientResult};
 
@@ -81,7 +82,7 @@ struct State {
 }
 
 struct CachedToken {
-    token: String,
+    token: Zeroizing<String>,
     refresh_after: Instant,
 }
 
@@ -131,7 +132,7 @@ impl TokenCache {
                 if let Some(t) = &state.token
                     && is_fresh(now, t.refresh_after)
                 {
-                    return Ok(t.token.clone());
+                    return Ok((*t.token).clone());
                 }
                 if let Some(f) = &state.failure
                     && now < f.until
@@ -176,7 +177,11 @@ impl TokenCache {
     /// is kept, and an attempt in flight is left to finish.
     pub(super) fn invalidate(&self, token: &str) {
         let mut state = self.lock();
-        if state.token.as_ref().is_some_and(|t| t.token == token) {
+        if state
+            .token
+            .as_ref()
+            .is_some_and(|t| t.token.as_str() == token)
+        {
             state.token = None;
         }
     }
@@ -211,7 +216,7 @@ impl Leader<'_> {
         let (outcome, returned) = match result {
             Ok((token, ttl)) => {
                 state.token = Some(CachedToken {
-                    token: token.clone(),
+                    token: Zeroizing::new(token.clone()),
                     refresh_after: crate::deadline::tokio_after(now, ttl),
                 });
                 (Ok(token.clone()), Ok(token))

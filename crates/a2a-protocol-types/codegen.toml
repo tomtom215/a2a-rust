@@ -276,14 +276,18 @@ derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.Task]
-derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 Inside enclosing `oneof` unions such as [`crate::events::StreamResponse`] and
 [`crate::responses::SendMessageResponse`], `Task` is encoded as an externally
 tagged `ProtoJSON` member (`{"task": { ... }}`). Standalone `Task` payloads
 serialize directly as JSON objects; legacy v0.3 `kind` fields are ignored on
-input."""
+input.
+
+The [`Debug`] implementation redacts user payloads, history/artifact contents,
+and `metadata` so prompts, PII, and raw attachments cannot leak into logs via
+`{:?}`. Serialization is unaffected."""
 
 [messages.Task.fields.id]
 type = "crate::task::TaskId"
@@ -300,8 +304,12 @@ empty string, so a peer's task may arrive without the key; it parses
 as an empty id rather than failing the whole response."""
 
 [messages.Message]
-derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
+doc_append = """
+The [`Debug`] implementation redacts part contents and `metadata` so prompts,
+PII, and raw attachments cannot leak into logs via `{:?}`. Serialization is
+unaffected."""
 
 [messages.Message.fields.message_id]
 rename = "id"
@@ -336,8 +344,12 @@ aliases = ["reference_task_ids"]
 why = "the task id newtype"
 
 [messages.Artifact]
-derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
+doc_append = """
+The [`Debug`] implementation redacts `name`, `description`, part contents, and
+`metadata` so generated outputs and PII cannot leak into logs via `{:?}`.
+Serialization is unaffected."""
 
 [messages.Artifact.fields.artifact_id]
 rename = "id"
@@ -356,11 +368,13 @@ repeated fields; the gRPC binding already decodes it that way) — the
 server-side event processors drop empty-parts artifacts explicitly."""
 
 [messages.TaskStatusUpdateEvent]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 In v1.0 this wraps [`TaskStatus`](crate::task::TaskStatus) directly instead
-of separate `state`/`message` fields, and the `final` field is gone."""
+of separate `state`/`message` fields, and the `final` field is gone.
+
+The [`Debug`] implementation redacts status message contents and `metadata`."""
 
 [messages.TaskStatusUpdateEvent.fields.task_id]
 type = "crate::task::TaskId"
@@ -373,11 +387,13 @@ aliases = ["context_id"]
 why = "the context id newtype"
 
 [messages.TaskArtifactUpdateEvent]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 Inside the enclosing [`StreamResponse`] `oneof` union, this event is encoded
-as an externally tagged `ProtoJSON` member (`{"artifactUpdate": { ... }}`)."""
+as an externally tagged `ProtoJSON` member (`{"artifactUpdate": { ... }}`).
+
+The [`Debug`] implementation redacts artifact contents and `metadata`."""
 
 [messages.TaskArtifactUpdateEvent.fields.task_id]
 type = "crate::task::TaskId"
@@ -762,14 +778,17 @@ without the key; absence means empty, as for `StringList::list`."""
 # ── The oneofs ───────────────────────────────────────────────────────────────
 
 [messages.StreamResponse]
-derives = ["Debug", "Clone", "Serialize"]
+derives = ["Clone", "Serialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 Externally tagged: serialized as a single-key object (`{"task": …}`,
 `{"statusUpdate": …}`, …) whose `camelCase` key names the variant. This
 matches the `ProtoJSON` encoding of the `StreamResponse.payload` `oneof` on
 the wire — it is **not** an untagged union, and must not be "corrected" to
-one without breaking wire compatibility."""
+one without breaking wire compatibility.
+
+The [`Debug`] implementation redacts payloads, part contents, and metadata
+across all variants so streaming traffic cannot leak prompts or PII into logs."""
 
 [messages.StreamResponse.oneofs.payload]
 deserialize_macro = true
@@ -871,7 +890,7 @@ rename = "MutualTls"
 why = "the variant names the scheme, spelled as its type MutualTlsSecurityScheme is"
 
 [messages.Part]
-derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 On the wire the member that is set names the content, beside the other
@@ -883,11 +902,14 @@ them in one pass:
 {"raw": "base64data", "filename": "f.png", "mediaType": "image/png"}
 {"url": "https://example.com/f.pdf", "filename": "f.pdf", "mediaType": "application/pdf"}
 {"data": {"key": "value"}, "mediaType": "application/json"}
-```"""
+```
+
+The [`Debug`] implementation redacts `content`, `filename`, and `metadata` so
+prompts, PII, and binary attachments cannot leak into logs via `{:?}`."""
 
 [messages.Part.oneofs.content]
 path = "message::PartContent"
-derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 field_doc = "The content of this part (text, raw, url, or data)."
 doc = """
@@ -897,7 +919,10 @@ In JSON, the member name determines the variant:
 - `"text"` → text string content
 - `"raw"` → base64-encoded bytes
 - `"url"` → URL pointing to content
-- `"data"` → structured JSON data"""
+- `"data"` → structured JSON data
+
+The [`Debug`] implementation redacts all variant payloads, emitting only the
+variant tag and byte/structural length."""
 
 [messages.Part.oneofs.content.variants.raw]
 type = "bytes::Bytes"

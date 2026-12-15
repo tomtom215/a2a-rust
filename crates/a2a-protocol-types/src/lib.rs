@@ -118,6 +118,33 @@ pub const A2A_VERSION_HEADER: &str = "A2A-Version";
 /// rides in-band in `Message::extensions` / metadata.
 pub const A2A_EXTENSIONS_HEADER: &str = "A2A-Extensions";
 
+/// Formats a `serde_json::Value` for [`std::fmt::Debug`] without revealing any
+/// keys, strings, or nested values.
+pub(crate) struct RedactedJson<'a>(pub(crate) &'a serde_json::Value);
+
+impl std::fmt::Debug for RedactedJson<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            serde_json::Value::Null => f.write_str("<redacted, null>"),
+            serde_json::Value::Bool(_) => f.write_str("<redacted, bool>"),
+            serde_json::Value::Number(_) => f.write_str("<redacted, number>"),
+            serde_json::Value::String(s) => write!(f, "<redacted, string({} bytes)>", s.len()),
+            serde_json::Value::Array(a) => write!(f, "<redacted, array({} items)>", a.len()),
+            serde_json::Value::Object(m) => write!(f, "<redacted, object({} keys)>", m.len()),
+        }
+    }
+}
+
+/// Formats a payload byte length for [`std::fmt::Debug`] without revealing
+/// contents.
+pub(crate) struct RedactedLen(pub(crate) usize);
+
+impl std::fmt::Debug for RedactedLen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<redacted, {} bytes>", self.0)
+    }
+}
+
 pub mod agent_card;
 pub mod artifact;
 pub mod auth_rejection;

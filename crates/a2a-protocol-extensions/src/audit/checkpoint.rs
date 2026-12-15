@@ -28,7 +28,10 @@ use serde::{Deserialize, Serialize};
 
 use a2a_protocol_types::SignaturePolicy;
 use a2a_protocol_types::error::{A2aError, A2aResult};
-use a2a_protocol_types::signing::{ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87, ML_DSA_SEED_LEN};
+use a2a_protocol_types::signing::{
+    ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87, Jwk, JwsSigner, KeyProvider, ML_DSA_SEED_LEN,
+    SignerFuture, VerifyingKey, validate_jws_signature_bytes,
+};
 #[cfg(feature = "crypto-aws-lc-rs")]
 use a2a_protocol_types::signing::{
     ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_PUBLIC_KEY_LEN,
@@ -48,6 +51,8 @@ pub const CHECKPOINT_SCHEMA: &str = "a2a-audit-checkpoint/1";
 pub enum SigningAlg {
     /// ECDSA over P-256 with SHA-256 (JWS `ES256`).
     Es256,
+    /// ECDSA over P-384 with SHA-384 (JWS `ES384`).
+    Es384,
     /// Ed25519 (JWS `EdDSA`).
     EdDsa,
     /// FIPS 204 / RFC 9964 `ML-DSA-44` (NIST Category 2).
@@ -64,6 +69,7 @@ impl SigningAlg {
     pub const fn jws_name(self) -> &'static str {
         match self {
             Self::Es256 => "ES256",
+            Self::Es384 => "ES384",
             Self::EdDsa => "EdDSA",
             Self::MlDsa44 => ALG_ML_DSA_44,
             Self::MlDsa65 => ALG_ML_DSA_65,
@@ -78,9 +84,12 @@ impl SigningAlg {
         matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
     }
 
-    fn from_jws(name: &str) -> Option<Self> {
+    /// Parses a JWS `alg` identifier supported for audit checkpoints.
+    #[must_use]
+    pub fn from_jws(name: &str) -> Option<Self> {
         match name {
             "ES256" => Some(Self::Es256),
+            "ES384" => Some(Self::Es384),
             "EdDSA" => Some(Self::EdDsa),
             ALG_ML_DSA_44 => Some(Self::MlDsa44),
             ALG_ML_DSA_65 => Some(Self::MlDsa65),
@@ -176,6 +185,55 @@ impl Checkpoint {
         let canonical = a2a_protocol_types::signing::canonicalize(&body)?;
         Ok(format!("{protected}.{}", URL_SAFE_NO_PAD.encode(canonical)))
     }
+
+    /// Asynchronously signs this checkpoint in place using any [`JwsSigner`]
+    /// (local, Cloud KMS, AWS KMS, Vault, or HSM) supporting `ES256`, `ES384`,
+    /// `EdDSA`, `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `signer.alg()` is unsupported for checkpoints,
+    /// `signer.kid()` is blank, canonicalization fails, or the signer returns
+    /// an error or malformed signature bytes.
+    pub async fn sign_async<S: JwsSigner + ?Sized>(&mut self, signer: &S) -> A2aResult<()> {
+        let alg = SigningAlg::from_jws(signer.alg()).ok_or_else(|| {
+            A2aError::invalid_params(format!(
+                "unsupported checkpoint signing algorithm {:?}; ES256, ES384, EdDSA, ML-DSA-44, ML-DSA-65, and ML-DSA-87 are supported",
+                signer.alg()
+            ))
+        })?;
+        let kid = signer.kid();
+        if kid.trim().is_empty() {
+            return Err(A2aError::invalid_params(
+                "checkpoint signing key_id (kid) must not be empty",
+            ));
+        }
+        let header = serde_json::json!({ "alg": alg.jws_name(), "kid": kid });
+        let header = serde_json::to_vec(&header)
+            .map_err(|e| A2aError::internal(format!("header serialization: {e}")))?;
+        let protected = URL_SAFE_NO_PAD.encode(header);
+        let input = self.signing_input(&protected)?;
+        let sig = signer.sign(input.as_bytes()).await?;
+        validate_jws_signature_bytes(alg.jws_name(), &sig)?;
+        self.protected = protected;
+        self.signature = URL_SAFE_NO_PAD.encode(sig);
+        Ok(())
+    }
+
+    /// Asynchronously signs this checkpoint in place using the currently active
+    /// signer from `provider`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the provider fails to return an active signer or
+    /// [`sign_async`](Self::sign_async) fails.
+    pub async fn sign_with_provider<P: KeyProvider + ?Sized>(
+        &mut self,
+        provider: &P,
+    ) -> A2aResult<()> {
+        let signer = provider.active_signer().await?;
+        self.sign_async(&*signer).await
+    }
 }
 
 /// A private key that signs checkpoints.
@@ -187,6 +245,7 @@ pub struct CheckpointSigner {
 
 enum SignerKey {
     Es256(EcdsaKeyPair),
+    Es384(EcdsaKeyPair),
     EdDsa(Ed25519KeyPair),
     #[cfg(feature = "crypto-aws-lc-rs")]
     MlDsa(signature::PqdsaKeyPair),
@@ -221,6 +280,19 @@ impl CheckpointSigner {
                 .map_err(|e| {
                     A2aError::invalid_params(format!(
                         "ES256 key is not PKCS#8 ({e}); a SEC1 `EC PRIVATE KEY` converts with \
+                         `openssl pkcs8 -topk8 -nocrypt -outform DER`"
+                    ))
+                })?,
+            ),
+            SigningAlg::Es384 => SignerKey::Es384(
+                ecdsa_key_pair_from_pkcs8(
+                    &signature::ECDSA_P384_SHA384_FIXED_SIGNING,
+                    pkcs8,
+                    &SystemRandom::new(),
+                )
+                .map_err(|e| {
+                    A2aError::invalid_params(format!(
+                        "ES384 key is not PKCS#8 ({e}); a SEC1 `EC PRIVATE KEY` converts with \
                          `openssl pkcs8 -topk8 -nocrypt -outform DER`"
                     ))
                 })?,
@@ -386,12 +458,32 @@ impl CheckpointSigner {
     #[must_use]
     pub fn public_key(&self) -> TrustedKey {
         let bytes = match &self.key {
-            SignerKey::Es256(k) => k.public_key().as_ref().to_vec(),
+            SignerKey::Es256(k) | SignerKey::Es384(k) => k.public_key().as_ref().to_vec(),
             SignerKey::EdDsa(k) => k.public_key().as_ref().to_vec(),
             #[cfg(feature = "crypto-aws-lc-rs")]
             SignerKey::MlDsa(k) => k.public_key().as_ref().to_vec(),
         };
         TrustedKey::new(self.kid.clone(), self.alg, bytes)
+    }
+
+    fn sign_raw(&self, input: &[u8]) -> A2aResult<Vec<u8>> {
+        Ok(match &self.key {
+            SignerKey::Es256(k) | SignerKey::Es384(k) => k
+                .sign(&SystemRandom::new(), input)
+                .map_err(|e| A2aError::internal(format!("checkpoint signing: {e}")))?
+                .as_ref()
+                .to_vec(),
+            SignerKey::EdDsa(k) => k.sign(input).as_ref().to_vec(),
+            #[cfg(feature = "crypto-aws-lc-rs")]
+            SignerKey::MlDsa(k) => {
+                let mut buf = vec![0u8; k.algorithm().signature_len()];
+                let written = k
+                    .sign(input, &mut buf)
+                    .map_err(|e| A2aError::internal(format!("checkpoint signing: {e}")))?;
+                buf.truncate(written);
+                buf
+            }
+        })
     }
 
     /// Signs `checkpoint` in place.
@@ -406,26 +498,30 @@ impl CheckpointSigner {
             .map_err(|e| A2aError::internal(format!("header serialization: {e}")))?;
         let protected = URL_SAFE_NO_PAD.encode(header);
         let input = checkpoint.signing_input(&protected)?;
-        let sig = match &self.key {
-            SignerKey::Es256(k) => k
-                .sign(&SystemRandom::new(), input.as_bytes())
-                .map_err(|e| A2aError::internal(format!("checkpoint signing: {e}")))?
-                .as_ref()
-                .to_vec(),
-            SignerKey::EdDsa(k) => k.sign(input.as_bytes()).as_ref().to_vec(),
-            #[cfg(feature = "crypto-aws-lc-rs")]
-            SignerKey::MlDsa(k) => {
-                let mut buf = vec![0u8; k.algorithm().signature_len()];
-                let written = k
-                    .sign(input.as_bytes(), &mut buf)
-                    .map_err(|e| A2aError::internal(format!("checkpoint signing: {e}")))?;
-                buf.truncate(written);
-                buf
-            }
-        };
+        let sig = self.sign_raw(input.as_bytes())?;
         checkpoint.protected = protected;
         checkpoint.signature = URL_SAFE_NO_PAD.encode(sig);
         Ok(())
+    }
+}
+
+impl JwsSigner for CheckpointSigner {
+    fn alg(&self) -> &str {
+        self.alg.jws_name()
+    }
+
+    fn kid(&self) -> &str {
+        &self.kid
+    }
+
+    fn sign<'a>(&'a self, signing_input: &'a [u8]) -> SignerFuture<'a, Vec<u8>> {
+        let res = self.sign_raw(signing_input);
+        Box::pin(std::future::ready(res))
+    }
+
+    fn verifying_key(&self) -> Option<VerifyingKey> {
+        let pk = self.public_key();
+        VerifyingKey::from_bytes(pk.alg.jws_name(), &pk.public_key).ok()
     }
 }
 
@@ -461,6 +557,47 @@ impl TrustedKey {
             alg,
             public_key,
         }
+    }
+
+    /// Converts a [`VerifyingKey`] into a checkpoint [`TrustedKey`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::invalid_params`] if `key` uses an algorithm not
+    /// supported for audit checkpoints (such as RSA).
+    pub fn try_from_verifying_key(kid: impl Into<String>, key: &VerifyingKey) -> A2aResult<Self> {
+        let (alg, bytes) = match key {
+            VerifyingKey::Es256(b) => (SigningAlg::Es256, b.clone()),
+            VerifyingKey::Es384(b) => (SigningAlg::Es384, b.clone()),
+            VerifyingKey::EdDsa(b) => (SigningAlg::EdDsa, b.clone()),
+            VerifyingKey::MlDsa44(b) => (SigningAlg::MlDsa44, b.clone()),
+            VerifyingKey::MlDsa65(b) => (SigningAlg::MlDsa65, b.clone()),
+            VerifyingKey::MlDsa87(b) => (SigningAlg::MlDsa87, b.clone()),
+            other => {
+                return Err(A2aError::invalid_params(format!(
+                    "algorithm {} is not supported for audit checkpoints",
+                    other.alg()
+                )));
+            }
+        };
+        Ok(Self::new(kid, alg, bytes))
+    }
+
+    /// Converts a public [`Jwk`] (including RFC 9964 `kty: "AKP"` keys) into
+    /// a checkpoint [`TrustedKey`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`A2aError::invalid_params`] if the JWK is missing `kid`, fails
+    /// JWK validation, or uses an algorithm unsupported for audit checkpoints.
+    pub fn try_from_jwk(jwk: &Jwk) -> A2aResult<Self> {
+        let kid = jwk
+            .kid
+            .as_deref()
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| A2aError::invalid_params("checkpoint JWK requires a non-empty kid"))?;
+        let vk = jwk.verifying_key()?;
+        Self::try_from_verifying_key(kid, &vk)
     }
 }
 
@@ -594,6 +731,7 @@ fn checkpoint_verifier(
 )> {
     match alg {
         SigningAlg::Es256 => Ok((&signature::ECDSA_P256_SHA256_FIXED, None, None)),
+        SigningAlg::Es384 => Ok((&signature::ECDSA_P384_SHA384_FIXED, None, None)),
         SigningAlg::EdDsa => Ok((&signature::ED25519, None, None)),
         #[cfg(feature = "crypto-aws-lc-rs")]
         SigningAlg::MlDsa44 => Ok((

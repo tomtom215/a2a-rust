@@ -59,6 +59,28 @@ impl AsRef<str> for ArtifactId {
 // The proto-generated types of this module (ADR 0016), `Artifact` first.
 include!("generated/artifact.rs");
 
+impl std::fmt::Debug for Artifact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Artifact")
+            .field("id", &self.id)
+            .field(
+                "name",
+                &self.name.as_ref().map(|s| crate::RedactedLen(s.len())),
+            )
+            .field(
+                "description",
+                &self
+                    .description
+                    .as_ref()
+                    .map(|s| crate::RedactedLen(s.len())),
+            )
+            .field("parts", &self.parts)
+            .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
+            .field("extensions", &self.extensions)
+            .finish()
+    }
+}
+
 impl Artifact {
     /// Creates a minimal [`Artifact`] with an ID and parts.
     ///

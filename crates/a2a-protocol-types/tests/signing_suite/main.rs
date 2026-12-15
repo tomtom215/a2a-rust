@@ -12,6 +12,7 @@
 )]
 
 mod card_signature_as_received;
+mod kms_jws_signer;
 mod post_quantum_signing;
 mod rfc8785_vectors;
 mod signing_jku;

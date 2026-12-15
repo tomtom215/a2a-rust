@@ -36,7 +36,11 @@ pub use crate::content_check::ContentCheck;
 /// `#[non_exhaustive]` since 0.13: this type grows, and every previous growth
 /// was a breaking change for a struct literal nobody was writing. Build one
 /// with [`new`](Self::new) and the `with_*` methods.
-#[derive(Debug, Clone)]
+///
+/// The [`std::fmt::Debug`] implementation redacts prompt content, `metadata`,
+/// approval payloads, and inbox contents so sensitive request data cannot leak
+/// into logs via `{:?}`.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct RequestContext {
     /// The incoming user message.
@@ -100,6 +104,55 @@ pub struct RequestContext {
 
     /// See [`continuation_requested`](Self::continuation_requested).
     pub(crate) continuation_requested: CancellationToken,
+}
+
+struct RedactedJson<'a>(&'a serde_json::Value);
+
+impl std::fmt::Debug for RedactedJson<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            serde_json::Value::Null => f.write_str("<redacted, null>"),
+            serde_json::Value::Bool(_) => f.write_str("<redacted, bool>"),
+            serde_json::Value::Number(_) => f.write_str("<redacted, number>"),
+            serde_json::Value::String(s) => write!(f, "<redacted, string({} bytes)>", s.len()),
+            serde_json::Value::Array(a) => write!(f, "<redacted, array({} items)>", a.len()),
+            serde_json::Value::Object(m) => write!(f, "<redacted, object({} keys)>", m.len()),
+        }
+    }
+}
+
+impl std::fmt::Debug for RequestContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestContext")
+            .field("task_id", &self.task_id)
+            .field("context_id", &self.context_id)
+            .field("message", &self.message)
+            .field("stored_task", &self.stored_task)
+            .field("metadata", &self.metadata.as_ref().map(RedactedJson))
+            .field("cancelled", &self.cancellation_token.is_cancelled())
+            .field(
+                "continuation_requested",
+                &self.continuation_requested.is_cancelled(),
+            )
+            .field("call_context", &self.call_context)
+            .field(
+                "approval",
+                &self.approval.as_ref().map(|a| {
+                    if a.is_approved() {
+                        "<redacted, approved>"
+                    } else {
+                        "<redacted, denied>"
+                    }
+                }),
+            )
+            .field("budget", &self.budget.as_ref().map(|_| "<present>"))
+            .field("lineage", &self.lineage)
+            .field("accepted_output_modes", &self.accepted_output_modes)
+            .field("referenced_tasks", &self.referenced_tasks)
+            .field("content_check", &self.content_check)
+            .field("inbox", &self.inbox.as_ref().map(|_| "<present>"))
+            .finish()
+    }
 }
 
 impl RequestContext {

@@ -37,7 +37,10 @@ pub enum MessageRole {
 /// {"url": "https://example.com/f.pdf", "filename": "f.pdf", "mediaType": "application/pdf"}
 /// {"data": {"key": "value"}, "mediaType": "application/json"}
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+///
+/// The [`Debug`] implementation redacts `content`, `filename`, and `metadata` so
+/// prompts, PII, and binary attachments cannot leak into logs via `{:?}`.
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Part {
@@ -63,7 +66,10 @@ pub struct Part {
 /// - `"raw"` → base64-encoded bytes
 /// - `"url"` → URL pointing to content
 /// - `"data"` → structured JSON data
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+///
+/// The [`Debug`] implementation redacts all variant payloads, emitting only the
+/// variant tag and byte/structural length.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub enum PartContent {
@@ -86,7 +92,11 @@ pub enum PartContent {
 /// fields are optional, with the caveat that if both are provided, they have to
 /// match (the `context_id` has to be the one that is set on the task). If only
 /// `task_id` is provided, the server will infer `context_id` from it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+///
+/// The [`Debug`] implementation redacts part contents and `metadata` so prompts,
+/// PII, and raw attachments cannot leak into logs via `{:?}`. Serialization is
+/// unaffected.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Message {

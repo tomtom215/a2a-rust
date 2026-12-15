@@ -18,7 +18,8 @@ use a2a_protocol_types::error::{A2aError, A2aResult};
 #[cfg(feature = "crypto-aws-lc-rs")]
 use a2a_protocol_types::signing::{ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87};
 use a2a_protocol_types::signing::{
-    Jwk, Jwks, ML_DSA_SEED_LEN, SigningKey, VerifyingKey, canonicalize,
+    Jwk, Jwks, JwsSigner, KeyProvider, ML_DSA_SEED_LEN, SignerFuture, SigningKey, VerifyingKey,
+    canonicalize, validate_jws_alg, validate_jws_signature_bytes,
 };
 
 /// A private key that signs content provenance.
@@ -212,6 +213,12 @@ impl ContentSigner {
         }
     }
 
+    /// The key identifier (`kid`) this signer writes into protected headers.
+    #[must_use]
+    pub fn kid(&self) -> &str {
+        &self.kid
+    }
+
     /// The JWS `alg` this signer writes.
     #[must_use]
     pub const fn alg(&self) -> &'static str {
@@ -224,10 +231,10 @@ impl ContentSigner {
         }
     }
 
-    /// The public half as a JWK, to publish in the set verifiers fetch.
+    /// The public verification half of this signer.
     #[must_use]
-    pub fn public_jwk(&self) -> Jwk {
-        let key = match &self.key {
+    pub fn verifying_key(&self) -> VerifyingKey {
+        match &self.key {
             Key::Es256(k) => VerifyingKey::Es256(k.public_key().as_ref().to_vec()),
             Key::EdDsa(k) => VerifyingKey::EdDsa(k.public_key().as_ref().to_vec()),
             #[cfg(feature = "crypto-aws-lc-rs")]
@@ -240,8 +247,13 @@ impl ContentSigner {
                 }
             }
             Key::Generic(k) => k.verifying_key(),
-        };
-        Jwk::from_verifying_key(&key, Some(&self.kid))
+        }
+    }
+
+    /// The public half as a JWK, to publish in the set verifiers fetch.
+    #[must_use]
+    pub fn public_jwk(&self) -> Jwk {
+        Jwk::from_verifying_key(&self.verifying_key(), Some(&self.kid))
     }
 
     fn sign(&self, input: &[u8]) -> A2aResult<Vec<u8>> {
@@ -263,6 +275,25 @@ impl ContentSigner {
             }
             Key::Generic(k) => k.sign_raw(input)?,
         })
+    }
+}
+
+impl JwsSigner for ContentSigner {
+    fn alg(&self) -> &str {
+        Self::alg(self)
+    }
+
+    fn kid(&self) -> &str {
+        &self.kid
+    }
+
+    fn sign<'a>(&'a self, signing_input: &'a [u8]) -> SignerFuture<'a, Vec<u8>> {
+        let res = Self::sign(self, signing_input);
+        Box::pin(std::future::ready(res))
+    }
+
+    fn verifying_key(&self) -> Option<VerifyingKey> {
+        Some(Self::verifying_key(self))
     }
 }
 
@@ -307,6 +338,63 @@ pub fn sign_content<C: Content>(content: &mut C, signer: &ContentSigner) -> A2aR
     });
     set(content, &provenance);
     Ok(())
+}
+
+/// Asynchronously signs `content` in place using any [`JwsSigner`] (local,
+/// Cloud KMS, AWS KMS, Vault, or HSM), supporting both classical and RFC 9964
+/// ML-DSA keys.
+///
+/// Mark first ([`mark_ai_generated`](super::mark_ai_generated)), then sign:
+/// changing the content afterwards, marker included, breaks the signature.
+///
+/// # Errors
+///
+/// Returns an error when `signer.alg()` is unsupported, `signer.kid()` is
+/// blank, the content's provenance is malformed, or canonicalization / signing
+/// fails.
+pub async fn sign_content_async<C: Content, S: JwsSigner + ?Sized>(
+    content: &mut C,
+    signer: &S,
+) -> A2aResult<()> {
+    let alg = validate_jws_alg(signer.alg())?;
+    let kid = signer.kid();
+    if kid.trim().is_empty() {
+        return Err(A2aError::invalid_params(
+            "signing key_id (kid) must not be empty",
+        ));
+    }
+    let mut provenance = provenance_of(content)?.unwrap_or_default();
+    provenance.signature = None;
+    set(content, &provenance);
+    let header = serde_json::json!({ "alg": alg, "kid": kid });
+    let protected = URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(&header)
+            .map_err(|e| A2aError::internal(format!("header serialization: {e}")))?,
+    );
+    let input = signing_input(content, &protected)?;
+    let sig = signer.sign(input.as_bytes()).await?;
+    validate_jws_signature_bytes(alg, &sig)?;
+    provenance.signature = Some(ContentSignature {
+        protected,
+        signature: URL_SAFE_NO_PAD.encode(sig),
+    });
+    set(content, &provenance);
+    Ok(())
+}
+
+/// Asynchronously signs `content` in place using the currently active signer
+/// from `provider`.
+///
+/// # Errors
+///
+/// Returns an error if the provider fails to supply an active signer or
+/// [`sign_content_async`] fails.
+pub async fn sign_content_with_provider<C: Content, P: KeyProvider + ?Sized>(
+    content: &mut C,
+    provider: &P,
+) -> A2aResult<()> {
+    let signer = provider.active_signer().await?;
+    sign_content_async(content, &*signer).await
 }
 
 /// Verifies the signature `content` carries against the keys of `jwks`

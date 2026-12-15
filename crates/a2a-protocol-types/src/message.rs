@@ -185,7 +185,59 @@ impl std::fmt::Display for MessageRole {
 
 // ── Message ───────────────────────────────────────────────────────────────────
 
-// `Message` is generated: see the `include!` above.
+// `Message`, `Part`, and `PartContent` are generated: see the `include!` above.
+
+impl std::fmt::Debug for PartContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(s) => f
+                .debug_tuple("Text")
+                .field(&crate::RedactedLen(s.len()))
+                .finish(),
+            Self::Raw(b) => f
+                .debug_tuple("Raw")
+                .field(&crate::RedactedLen(b.len()))
+                .finish(),
+            Self::Url(u) => f
+                .debug_tuple("Url")
+                .field(&crate::RedactedLen(u.len()))
+                .finish(),
+            Self::Data(v) => f
+                .debug_tuple("Data")
+                .field(&crate::RedactedJson(v))
+                .finish(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Part")
+            .field("content", &self.content)
+            .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
+            .field(
+                "filename",
+                &self.filename.as_ref().map(|s| crate::RedactedLen(s.len())),
+            )
+            .field("media_type", &self.media_type)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Message")
+            .field("id", &self.id)
+            .field("context_id", &self.context_id)
+            .field("task_id", &self.task_id)
+            .field("role", &self.role)
+            .field("parts", &self.parts)
+            .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
+            .field("extensions", &self.extensions)
+            .field("reference_task_ids", &self.reference_task_ids)
+            .finish()
+    }
+}
 
 impl Message {
     /// Creates a message with the given id, role and parts.

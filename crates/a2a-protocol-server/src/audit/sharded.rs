@@ -211,7 +211,7 @@ impl AuditLog {
                     .insert(leaf.seq);
             }
         }
-        let keys = self.trusted_keys();
+        let keys = self.resolve_trusted_keys().await?;
         let mut summaries = Vec::with_capacity(streams.len());
         for stream in streams {
             let checkpoints = self.store().checkpoints(&stream).await?;

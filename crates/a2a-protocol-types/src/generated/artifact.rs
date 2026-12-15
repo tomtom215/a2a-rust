@@ -6,7 +6,11 @@
 // crates/a2a-protocol-types/codegen.toml and regenerate (ADR 0016).
 
 /// Artifacts represent task outputs.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+///
+/// The [`Debug`] implementation redacts `name`, `description`, part contents, and
+/// `metadata` so generated outputs and PII cannot leak into logs via `{:?}`.
+/// Serialization is unaffected.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Artifact {

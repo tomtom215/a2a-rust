@@ -356,8 +356,10 @@ async fn a_panic_fails_a_running_task_but_not_a_finished_one() {
     let note = stored.status.message.expect("a message on the failure");
     assert_eq!(note.role, a2a_protocol_types::message::MessageRole::Agent);
     assert!(
-        format!("{note:?}").contains("stopped unexpectedly"),
-        "{note:?}"
+        note.text()
+            .is_some_and(|t| t.contains("stopped unexpectedly")),
+        "{:?}",
+        note.text()
     );
 
     // Already finished here: a panic after our own terminal changes nothing.

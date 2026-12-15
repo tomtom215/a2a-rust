@@ -1644,7 +1644,7 @@ impl EventQueueReader for InMemoryQueueReader {
         Box::pin(async move {
             let mut next = self.next_frame().await;
             if let Some(Ok(frame)) = &mut next
-                && let Err(e) = self.outbound.sign_event(&mut frame.event)
+                && let Err(e) = self.outbound.sign_event(&mut frame.event).await
             {
                 next = Some(Err(e));
             }

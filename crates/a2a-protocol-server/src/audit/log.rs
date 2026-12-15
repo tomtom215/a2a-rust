@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 
 use a2a_protocol_extensions::audit::{
-    AuditRecord, ChainReport, ChainVerifier, Checkpoint, CheckpointSigner, SignaturePolicy,
+    AuditRecord, ChainReport, ChainVerifier, Checkpoint, JwsSigner, KeyProvider, SignaturePolicy,
     TrustedKey,
 };
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -37,11 +37,31 @@ const READ_PAGE: usize = 1_000;
 /// checkpoints.
 const MAX_PENDING_CHECKPOINTS: usize = 4_096;
 
+enum AuditCheckpointSigner {
+    Signer(Arc<dyn JwsSigner>),
+    Provider(Arc<dyn KeyProvider>),
+}
+
+impl std::fmt::Debug for AuditCheckpointSigner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signer(s) => f
+                .debug_struct("JwsSigner")
+                .field("alg", &s.alg())
+                .field("kid", &s.kid())
+                .field("key", &"<redacted>")
+                .finish(),
+            Self::Provider(_) => f.write_str("KeyProvider(<redacted>)"),
+        }
+    }
+}
+
 /// The audit log: the one place records are sealed.
 ///
 /// [`append`](Self::append) gives a record its chain position, the previous
 /// record's hash and the time, hashes it, and stores it; every few records
-/// (see [`with_signer`](Self::with_signer)) it signs a
+/// (see [`with_signer`](Self::with_signer) or
+/// [`with_key_provider`](Self::with_key_provider)) it signs a
 /// [`Checkpoint`] when a signer is configured.
 ///
 /// Appends to one chain are serialised in this process. Across processes
@@ -50,7 +70,7 @@ const MAX_PENDING_CHECKPOINTS: usize = 4_096;
 /// instead of forking it.
 pub struct AuditLog {
     store: Arc<dyn AuditStore>,
-    signer: Option<CheckpointSigner>,
+    signer: Option<AuditCheckpointSigner>,
     retired: Vec<TrustedKey>,
     signature_policy: SignaturePolicy,
     checkpoint_every: u64,
@@ -119,9 +139,25 @@ impl AuditLog {
     /// Signs a checkpoint after every `every` records of a chain (and on
     /// [`checkpoint`](Self::checkpoint)). Without a signer, records are still
     /// hash-chained, but truncation of the chain's tail cannot be detected.
+    ///
+    /// Accepts both local signers
+    /// ([`CheckpointSigner`](a2a_protocol_extensions::audit::CheckpointSigner),
+    /// [`LocalJwsSigner`](a2a_protocol_types::signing::LocalJwsSigner)) and
+    /// asynchronous KMS/HSM [`JwsSigner`] implementations (classical or RFC
+    /// 9964 ML-DSA).
     #[must_use]
-    pub fn with_signer(mut self, signer: CheckpointSigner, every: u64) -> Self {
-        self.signer = Some(signer);
+    pub fn with_signer(mut self, signer: impl JwsSigner + 'static, every: u64) -> Self {
+        self.signer = Some(AuditCheckpointSigner::Signer(Arc::new(signer)));
+        self.checkpoint_every = every;
+        self
+    }
+
+    /// Signs checkpoints using the active signer returned by `provider`,
+    /// supporting live KMS/HSM key rotation without private keys in process
+    /// memory.
+    #[must_use]
+    pub fn with_key_provider(mut self, provider: Arc<dyn KeyProvider>, every: u64) -> Self {
+        self.signer = Some(AuditCheckpointSigner::Provider(provider));
         self.checkpoint_every = every;
         self
     }
@@ -160,14 +196,36 @@ impl AuditLog {
         &self.store
     }
 
-    /// The public key checkpoints are signed with, if any.
+    /// The public key checkpoints are signed with, if synchronously available
+    /// from the configured signer.
+    ///
+    /// Remote KMS signers whose [`JwsSigner::verifying_key`] returns `None`,
+    /// or logs configured with [`with_key_provider`](Self::with_key_provider),
+    /// return `None` here; register their verification key with
+    /// [`with_trusted_key`](Self::with_trusted_key) or let
+    /// [`verify`](Self::verify) / [`verify_logical`](Self::verify_logical)
+    /// resolve keys asynchronously from the [`KeyProvider`].
     #[must_use]
     pub fn trusted_key(&self) -> Option<TrustedKey> {
-        self.signer.as_ref().map(CheckpointSigner::public_key)
+        match &self.signer {
+            Some(AuditCheckpointSigner::Signer(s)) => s
+                .verifying_key()
+                .and_then(|vk| TrustedKey::try_from_verifying_key(s.kid(), &vk).ok()),
+            Some(AuditCheckpointSigner::Provider(_)) | None => None,
+        }
     }
 
-    pub(super) const fn has_signer(&self) -> bool {
+    pub(crate) const fn has_signer(&self) -> bool {
         self.signer.is_some()
+    }
+
+    /// Registers a public verification key trusted when verifying checkpoints
+    /// (useful for remote KMS signers whose public key is fetched out-of-band,
+    /// or for retired keys kept after rotation).
+    #[must_use]
+    pub fn with_trusted_key(mut self, key: TrustedKey) -> Self {
+        self.retired.push(key);
+        self
     }
 
     /// Also trusts `key` when verifying: the public key of a checkpoint
@@ -196,14 +254,33 @@ impl AuditLog {
         self.signature_policy
     }
 
-    /// The keys [`verify`](Self::verify) trusts: the signer's, then each
-    /// [retired](Self::with_retired_key) one.
+    /// The keys [`verify`](Self::verify) trusts synchronously: the signer's
+    /// (when synchronously available), then each
+    /// [trusted](Self::with_trusted_key) / [retired](Self::with_retired_key)
+    /// one.
     #[must_use]
     pub fn trusted_keys(&self) -> Vec<TrustedKey> {
         self.trusted_key()
             .into_iter()
             .chain(self.retired.iter().cloned())
             .collect()
+    }
+
+    /// Resolves all verification keys trusted by this log, including public
+    /// keys fetched asynchronously from a configured [`KeyProvider`].
+    pub(super) async fn resolve_trusted_keys(&self) -> A2aResult<Vec<TrustedKey>> {
+        let mut keys = self.trusted_keys();
+        if let Some(AuditCheckpointSigner::Provider(provider)) = &self.signer {
+            let jwks = provider.public_jwks().await?;
+            for jwk in &jwks.keys {
+                if let Ok(tk) = TrustedKey::try_from_jwk(jwk)
+                    && !keys.contains(&tk)
+                {
+                    keys.push(tk);
+                }
+            }
+        }
+        Ok(keys)
     }
 
     /// How many records failed to be written since the log was created.
@@ -591,8 +668,14 @@ impl AuditLog {
         &self,
         mut cp: Checkpoint,
     ) -> A2aResult<Checkpoint> {
-        if let Some(signer) = &self.signer {
-            signer.sign(&mut cp)?;
+        match &self.signer {
+            Some(AuditCheckpointSigner::Signer(signer)) => {
+                cp.sign_async(&**signer).await?;
+            }
+            Some(AuditCheckpointSigner::Provider(provider)) => {
+                cp.sign_with_provider(&**provider).await?;
+            }
+            None => {}
         }
         self.store.put_checkpoint(&cp).await?;
         Ok(cp)
@@ -692,8 +775,9 @@ impl AuditLog {
         policy: SignaturePolicy,
     ) -> A2aResult<ChainReport> {
         let checkpoints = self.store.checkpoints(chain).await?;
-        let mut verifier = ChainVerifier::new(Some(chain), checkpoints, self.trusted_keys())
-            .with_signature_policy(policy);
+        let keys = self.resolve_trusted_keys().await?;
+        let mut verifier =
+            ChainVerifier::new(Some(chain), checkpoints, keys).with_signature_policy(policy);
         let mut after = 0;
         loop {
             let page = self.store.read(chain, after, READ_PAGE).await?;

@@ -37,6 +37,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use http_body_util::Full;
 use hyper::body::Bytes;
+use zeroize::Zeroizing;
 
 use super::{
     DEFAULT_TOKEN_REQUEST_TIMEOUT, MAX_TOKEN_RESPONSE_SIZE, TokenEndpointAuthStyle,
@@ -55,17 +56,21 @@ pub const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_tok
 pub const JWT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
 
 /// What to exchange, and for what (RFC 8693 §2.1).
+///
+/// Sensitive token fields (`subject_token` and `actor_token`) are wrapped in
+/// [`Zeroizing`] buffers so secret material is wiped on drop, and are redacted
+/// from [`fmt::Debug`].
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct ExchangeRequest {
     /// The token naming the principal the work is for.
-    pub subject_token: String,
+    pub subject_token: Zeroizing<String>,
     /// Its type; [`ACCESS_TOKEN_TYPE`] by default.
     pub subject_token_type: String,
     /// The acting agent's own token and its type, when the identity
     /// provider wants the actor authenticated by token as well as by the
     /// client credentials.
-    pub actor_token: Option<(String, String)>,
+    pub actor_token: Option<(Zeroizing<String>, String)>,
     /// The agents the new token is for (`audience`, repeated).
     pub audience: Vec<String>,
     /// The resources the new token is for (`resource`, repeated).
@@ -81,7 +86,7 @@ impl ExchangeRequest {
     #[must_use]
     pub fn new(subject_token: impl Into<String>) -> Self {
         Self {
-            subject_token: subject_token.into(),
+            subject_token: Zeroizing::new(subject_token.into()),
             subject_token_type: ACCESS_TOKEN_TYPE.to_owned(),
             actor_token: None,
             audience: Vec::new(),
@@ -105,7 +110,7 @@ impl ExchangeRequest {
         token: impl Into<String>,
         token_type: impl Into<String>,
     ) -> Self {
-        self.actor_token = Some((token.into(), token_type.into()));
+        self.actor_token = Some((Zeroizing::new(token.into()), token_type.into()));
         self
     }
 
@@ -156,13 +161,13 @@ impl ExchangeRequest {
         if let Some(t) = &self.requested_token_type {
             form.push(("requested_token_type".to_owned(), t.clone()));
         }
-        form.push(("subject_token".to_owned(), self.subject_token.clone()));
+        form.push(("subject_token".to_owned(), (*self.subject_token).clone()));
         form.push((
             "subject_token_type".to_owned(),
             self.subject_token_type.clone(),
         ));
         if let Some((token, token_type)) = &self.actor_token {
-            form.push(("actor_token".to_owned(), token.clone()));
+            form.push(("actor_token".to_owned(), (**token).clone()));
             form.push(("actor_token_type".to_owned(), token_type.clone()));
         }
         form
@@ -185,12 +190,23 @@ impl fmt::Debug for ExchangeRequest {
     }
 }
 
+fn de_zeroizing_string<'de, D>(deserializer: D) -> Result<Zeroizing<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <String as serde::Deserialize>::deserialize(deserializer).map(Zeroizing::new)
+}
+
 /// The token the identity provider issued (RFC 8693 §2.2.1).
+///
+/// `access_token` is held in a [`Zeroizing`] buffer (wiped on drop) and
+/// redacted from [`fmt::Debug`].
 #[derive(Clone, serde::Deserialize)]
 #[non_exhaustive]
 pub struct ExchangedToken {
     /// The issued token.
-    pub access_token: String,
+    #[serde(deserialize_with = "de_zeroizing_string")]
+    pub access_token: Zeroizing<String>,
     /// Its type, as the identity provider names it (REQUIRED by §2.2.1).
     pub issued_token_type: String,
     /// How it is used: `Bearer`, or `N_A` for a token that is not an

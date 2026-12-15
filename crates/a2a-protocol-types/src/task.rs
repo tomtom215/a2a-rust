@@ -190,6 +190,19 @@ impl From<u64> for TaskVersion {
 // The proto-generated types of this module (ADR 0016), `TaskState` first.
 include!("generated/task.rs");
 
+impl std::fmt::Debug for Task {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Task")
+            .field("id", &self.id)
+            .field("context_id", &self.context_id)
+            .field("status", &self.status)
+            .field("artifacts", &self.artifacts)
+            .field("history", &self.history)
+            .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
+            .finish()
+    }
+}
+
 impl TaskState {
     /// Every variant, in declaration order.
     ///

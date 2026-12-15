@@ -9,7 +9,9 @@
 ///
 /// In v1.0 this wraps [`TaskStatus`](crate::task::TaskStatus) directly instead
 /// of separate `state`/`message` fields, and the `final` field is gone.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+///
+/// The [`Debug`] implementation redacts status message contents and `metadata`.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskStatusUpdateEvent {
@@ -30,7 +32,9 @@ pub struct TaskStatusUpdateEvent {
 ///
 /// Inside the enclosing [`StreamResponse`] `oneof` union, this event is encoded
 /// as an externally tagged `ProtoJSON` member (`{"artifactUpdate": { ... }}`).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+///
+/// The [`Debug`] implementation redacts artifact contents and `metadata`.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskArtifactUpdateEvent {
@@ -61,7 +65,10 @@ pub struct TaskArtifactUpdateEvent {
 /// matches the `ProtoJSON` encoding of the `StreamResponse.payload` `oneof` on
 /// the wire — it is **not** an untagged union, and must not be "corrected" to
 /// one without breaking wire compatibility.
-#[derive(Debug, Clone, serde::Serialize)]
+///
+/// The [`Debug`] implementation redacts payloads, part contents, and metadata
+/// across all variants so streaming traffic cannot leak prompts or PII into logs.
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub enum StreamResponse {

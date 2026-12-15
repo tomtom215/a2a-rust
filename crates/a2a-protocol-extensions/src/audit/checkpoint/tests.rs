@@ -33,7 +33,7 @@ fn signed_with_header(signer: &CheckpointSigner, header: &serde_json::Value) -> 
     let protected = URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).unwrap());
     let input = c.signing_input(&protected).unwrap();
     let sig = match &signer.key {
-        SignerKey::Es256(k) => k
+        SignerKey::Es256(k) | SignerKey::Es384(k) => k
             .sign(&SystemRandom::new(), input.as_bytes())
             .unwrap()
             .as_ref()

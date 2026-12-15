@@ -184,7 +184,12 @@ mod sign;
 #[cfg(any(feature = "signing", feature = "signing-ring"))]
 pub use a2a_protocol_types::SignaturePolicy;
 #[cfg(any(feature = "signing", feature = "signing-ring"))]
-pub use sign::{ContentSigner, sign_content, verify_content, verify_content_with_policy};
+pub use a2a_protocol_types::signing::{JwsSigner, KeyProvider};
+#[cfg(any(feature = "signing", feature = "signing-ring"))]
+pub use sign::{
+    ContentSigner, sign_content, sign_content_async, sign_content_with_provider, verify_content,
+    verify_content_with_policy,
+};
 
 #[cfg(test)]
 mod tests;

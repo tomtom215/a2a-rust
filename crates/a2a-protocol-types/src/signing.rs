@@ -38,6 +38,7 @@ use crate::extensions::AgentCardSignature;
 pub(crate) mod es_number;
 pub(crate) mod keys;
 mod presence;
+mod signer;
 
 use es_number::write_es_number;
 
@@ -49,6 +50,10 @@ pub use keys::{
     Jwk, Jwks, ML_DSA_44_PUBLIC_KEY_LEN, ML_DSA_44_SIGNATURE_LEN, ML_DSA_65_PUBLIC_KEY_LEN,
     ML_DSA_65_SIGNATURE_LEN, ML_DSA_87_PUBLIC_KEY_LEN, ML_DSA_87_SIGNATURE_LEN, ML_DSA_SEED_LEN,
     SigningKey, VerifyingKey, jwk_thumbprint,
+};
+pub use signer::{
+    JwsSigner, KeyProvider, LocalJwsSigner, SignerFuture, StaticKeyProvider,
+    sign_jws_compact_async, validate_jws_alg, validate_jws_signature_bytes,
 };
 pub use zeroize::Zeroizing;
 
@@ -638,6 +643,157 @@ impl AgentCard {
         self.signatures = Some(sigs);
         Ok(())
     }
+
+    /// Asynchronously signs this card in place using a [`JwsSigner`] (such as a
+    /// Cloud KMS, AWS KMS, Vault, HSM, or [`LocalJwsSigner`]), populating
+    /// [`AgentCard::signatures`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`sign_card_async`].
+    pub async fn sign_async<S: JwsSigner + ?Sized>(&mut self, signer: &S) -> A2aResult<()> {
+        let sig = sign_card_async(self, signer).await?;
+        self.signatures = Some(vec![sig]);
+        Ok(())
+    }
+
+    /// Asynchronously dual-signs this card in place with a post-quantum
+    /// [`JwsSigner`] (`ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`) and a classical
+    /// companion [`JwsSigner`], populating [`AgentCard::signatures`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`sign_agent_card_dual_async`].
+    pub async fn sign_dual_async<P: JwsSigner + ?Sized, C: JwsSigner + ?Sized>(
+        &mut self,
+        pq_signer: &P,
+        classical_signer: &C,
+    ) -> A2aResult<()> {
+        let sigs = sign_agent_card_dual_async(self, pq_signer, classical_signer).await?;
+        self.signatures = Some(sigs);
+        Ok(())
+    }
+}
+
+async fn sign_card_with_jws_signer_inner<S: JwsSigner + ?Sized>(
+    card: &AgentCard,
+    signer: &S,
+    jku: Option<&str>,
+) -> A2aResult<AgentCardSignature> {
+    let alg = validate_jws_alg(signer.alg())?;
+    let canonical = canonicalize_card(card)?;
+    let protected = protected_header(alg, signer.kid(), jku)?;
+    let signing_input = format!("{protected}.{}", URL_SAFE_NO_PAD.encode(&canonical));
+    let sig = signer.sign(signing_input.as_bytes()).await?;
+    validate_jws_signature_bytes(alg, &sig)?;
+    Ok(AgentCardSignature {
+        protected,
+        signature: URL_SAFE_NO_PAD.encode(sig),
+        header: None,
+    })
+}
+
+/// Asynchronously signs an [`AgentCard`] with a [`JwsSigner`] (classical or
+/// post-quantum RFC 9964 ML-DSA), keeping private keys inside an external KMS
+/// or HSM boundary.
+///
+/// # Errors
+///
+/// Returns an error if `signer.alg()` is unsupported, `signer.kid()` is blank,
+/// canonicalization fails, or the signer returns an error or malformed
+/// signature bytes.
+pub async fn sign_card_async<S: JwsSigner + ?Sized>(
+    card: &AgentCard,
+    signer: &S,
+) -> A2aResult<AgentCardSignature> {
+    sign_card_with_jws_signer_inner(card, signer, None).await
+}
+
+/// Asynchronously signs an [`AgentCard`] with a [`JwsSigner`], placing an
+/// `https://` `jku` in the protected header.
+///
+/// # Errors
+///
+/// Returns [`A2aError::invalid_params`] if `jku` is not a valid `https://` URL
+/// or `signer` metadata is invalid, or an error if signing fails.
+pub async fn sign_card_with_jku_async<S: JwsSigner + ?Sized>(
+    card: &AgentCard,
+    signer: &S,
+    jku: &str,
+) -> A2aResult<AgentCardSignature> {
+    sign_card_with_jws_signer_inner(card, signer, Some(jku)).await
+}
+
+/// Asynchronously signs an [`AgentCard`] using the currently active signer from
+/// a [`KeyProvider`].
+///
+/// # Errors
+///
+/// Returns an error if the provider fails to return an active signer, `jku` is
+/// invalid, or signing fails.
+pub async fn sign_card_with_provider<P: KeyProvider + ?Sized>(
+    card: &AgentCard,
+    provider: &P,
+    jku: Option<&str>,
+) -> A2aResult<AgentCardSignature> {
+    let signer = provider.active_signer().await?;
+    sign_card_with_jws_signer_inner(card, &*signer, jku).await
+}
+
+/// Asynchronously dual-signs an [`AgentCard`] with both a post-quantum
+/// [`JwsSigner`] (`ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`) and a classical
+/// interoperability [`JwsSigner`].
+///
+/// # Errors
+///
+/// Returns [`A2aError::invalid_params`] if `pq_signer` is not post-quantum,
+/// `classical_signer` is not classical, or either algorithm/key id is invalid;
+/// or an error if canonicalization or signing fails.
+pub async fn sign_agent_card_dual_async<P: JwsSigner + ?Sized, C: JwsSigner + ?Sized>(
+    card: &AgentCard,
+    pq_signer: &P,
+    classical_signer: &C,
+) -> A2aResult<Vec<AgentCardSignature>> {
+    sign_agent_card_dual_async_inner(card, pq_signer, classical_signer, None).await
+}
+
+/// [`sign_agent_card_dual_async`], placing an `https://` `jku` in both
+/// protected headers.
+///
+/// # Errors
+///
+/// As [`sign_agent_card_dual_async`], plus [`A2aError::invalid_params`] if
+/// `jku` is not a valid `https://` URL.
+pub async fn sign_agent_card_dual_with_jku_async<P: JwsSigner + ?Sized, C: JwsSigner + ?Sized>(
+    card: &AgentCard,
+    pq_signer: &P,
+    classical_signer: &C,
+    jku: &str,
+) -> A2aResult<Vec<AgentCardSignature>> {
+    sign_agent_card_dual_async_inner(card, pq_signer, classical_signer, Some(jku)).await
+}
+
+async fn sign_agent_card_dual_async_inner<P: JwsSigner + ?Sized, C: JwsSigner + ?Sized>(
+    card: &AgentCard,
+    pq_signer: &P,
+    classical_signer: &C,
+    jku: Option<&str>,
+) -> A2aResult<Vec<AgentCardSignature>> {
+    let pq_alg = validate_jws_alg(pq_signer.alg())?;
+    let classical_alg = validate_jws_alg(classical_signer.alg())?;
+    if !is_post_quantum_alg(pq_alg) {
+        return Err(A2aError::invalid_params(format!(
+            "dual signing requires a post-quantum primary signer (ML-DSA-44/65/87), got {pq_alg}"
+        )));
+    }
+    if is_post_quantum_alg(classical_alg) {
+        return Err(A2aError::invalid_params(format!(
+            "dual signing requires a classical companion signer (EdDSA or ES384 recommended), got {classical_alg}"
+        )));
+    }
+    let pq_sig = sign_card_with_jws_signer_inner(card, pq_signer, jku).await?;
+    let classical_sig = sign_card_with_jws_signer_inner(card, classical_signer, jku).await?;
+    Ok(vec![pq_sig, classical_sig])
 }
 
 // ── JWS protected header ────────────────────────────────────────────────────

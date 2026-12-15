@@ -155,7 +155,11 @@ async fn a_lost_update_fails_the_task() {
     assert_eq!(task.status.state, TaskState::Failed, "not `completed`");
     assert!(!has_artifact(&task));
     let note = task.status.message.expect("a message on the failure");
-    assert!(format!("{note:?}").contains(NOT_STORED), "{note:?}");
+    assert!(
+        note.text().is_some_and(|t| t.contains(NOT_STORED)),
+        "{:?}",
+        note.text()
+    );
     assert!(!owed, "the failure was stored");
 }
 

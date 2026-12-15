@@ -24,6 +24,41 @@
 // The proto-generated types of this module (ADR 0016), `TaskStatusUpdateEvent` first.
 include!("generated/events.rs");
 
+impl std::fmt::Debug for TaskStatusUpdateEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskStatusUpdateEvent")
+            .field("task_id", &self.task_id)
+            .field("context_id", &self.context_id)
+            .field("status", &self.status)
+            .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for TaskArtifactUpdateEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskArtifactUpdateEvent")
+            .field("task_id", &self.task_id)
+            .field("context_id", &self.context_id)
+            .field("artifact", &self.artifact)
+            .field("append", &self.append)
+            .field("last_chunk", &self.last_chunk)
+            .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for StreamResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Task(task) => f.debug_tuple("Task").field(task).finish(),
+            Self::Message(message) => f.debug_tuple("Message").field(message).finish(),
+            Self::StatusUpdate(update) => f.debug_tuple("StatusUpdate").field(update).finish(),
+            Self::ArtifactUpdate(update) => f.debug_tuple("ArtifactUpdate").field(update).finish(),
+        }
+    }
+}
+
 // ── TaskArtifactUpdateEvent ───────────────────────────────────────────────────
 
 // `TaskArtifactUpdateEvent` is generated: see the `include!` above.

@@ -377,14 +377,34 @@ impl RequestHandlerBuilder {
     /// and whole from `GetTask`. A task's history is not signed: it holds the
     /// caller's messages as they arrived. Content already signed, such as
     /// another agent's artifact forwarded unchanged, is left as it is.
-    /// Publish `signer.public_jwk()` where callers fetch keys.
+    ///
+    /// Accepts local signers
+    /// ([`ContentSigner`](a2a_protocol_extensions::provenance::ContentSigner),
+    /// [`LocalJwsSigner`](a2a_protocol_types::signing::LocalJwsSigner)) as well
+    /// as asynchronous KMS/HSM [`JwsSigner`](a2a_protocol_types::signing::JwsSigner)
+    /// implementations (classical or RFC 9964 ML-DSA). Satisfies
+    /// [`Profile::Production`](crate::profile::Profile::Production).
     #[cfg(feature = "signing")]
     #[must_use]
     pub fn with_content_signer(
         mut self,
-        signer: a2a_protocol_extensions::provenance::ContentSigner,
+        signer: impl a2a_protocol_types::signing::JwsSigner + 'static,
     ) -> Self {
         self.outbound = crate::provenance::Outbound::signing(signer);
+        self
+    }
+
+    /// Signs every outbound artifact, status message, and direct reply using
+    /// the active signer returned by `provider`, supporting live KMS/HSM key
+    /// rotation without private keys in process memory. Satisfies
+    /// [`Profile::Production`](crate::profile::Profile::Production).
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub fn with_content_key_provider(
+        mut self,
+        provider: Arc<dyn a2a_protocol_types::signing::KeyProvider>,
+    ) -> Self {
+        self.outbound = crate::provenance::Outbound::signing_with_provider(provider);
         self
     }
 
@@ -1883,12 +1903,12 @@ impl RequestHandlerBuilder {
         self.check_parked_tasks_are_ended()?;
         if !self.outbound.signs() {
             return refuse(if cfg!(feature = "signing") {
-                "the production profile needs a content signer (with_content_signer): \
+                "the production profile needs a content signer (with_content_signer or with_content_key_provider): \
                  otherwise nothing this agent sends says it made it, and an \
                  intermediary can alter it unseen (ADR 0027)"
             } else {
                 "the production profile needs a content signer, which needs the \
-                 `signing` feature: enable it and call with_content_signer (ADR 0027)"
+                 `signing` feature: enable it and call with_content_signer or with_content_key_provider (ADR 0027)"
             });
         }
         Ok(())
@@ -1910,9 +1930,9 @@ impl RequestHandlerBuilder {
                  otherwise a call the log cannot record is served unrecorded",
             );
         }
-        if log.trusted_key().is_none() {
+        if !log.has_signer() {
             return refuse(
-                "the auditable profile needs a checkpoint signer (AuditLog::with_signer): \
+                "the auditable profile needs a checkpoint signer (AuditLog::with_signer or AuditLog::with_key_provider): \
                  otherwise the end of a chain can be cut off without trace",
             );
         }
