@@ -607,12 +607,12 @@ async fn the_single_writer_refusal_crosses_replicas() {
     // A continuation naming that task, sent to A while its executor runs, is
     // the case the refusal is for.
     let mut to_a = message("m-second-on-a");
-    to_a.message.task_id = Some(task_id.clone());
+    to_a.message.as_mut().unwrap().task_id = Some(task_id.clone());
     let a_again = a.on_send_message(to_a, false, None).await;
 
     // The same continuation, to B.
     let mut to_b = message("m-second-on-b");
-    to_b.message.task_id = Some(task_id.clone());
+    to_b.message.as_mut().unwrap().task_id = Some(task_id.clone());
     let b_first = b.on_send_message(to_b, false, None).await;
 
     println!("\n── one task, a continuation to each replica ───────────────");

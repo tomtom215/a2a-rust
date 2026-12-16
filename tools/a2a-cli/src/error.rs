@@ -173,6 +173,7 @@ impl fmt::Display for CliError {
 
 /// The `--binding` value for a binding in agent-card spelling; the card's
 /// spelling, made safe to print, for one this tool does not name.
+#[allow(deprecated)]
 fn binding_flag(binding: &str) -> String {
     let flag = if binding.eq_ignore_ascii_case(a2a_protocol_client::config::BINDING_JSONRPC) {
         "jsonrpc"
@@ -294,15 +295,14 @@ mod tests {
              be reached from here (a port-forward, a proxy, a card that advertises a bind \
              address), pass --binding rest to call http://localhost:8080 directly"
         );
+        #[allow(deprecated)]
+        let ws_uri = a2a_protocol_types::WEBSOCKET_BINDING_URI;
         for (card, flag) in [
             ("JSONRPC", "--binding jsonrpc "),
             ("jsonrpc", "--binding jsonrpc "),
             ("GRPC", "--binding grpc "),
             ("WEBSOCKET", "--binding websocket "),
-            (
-                a2a_protocol_types::WEBSOCKET_BINDING_URI,
-                "--binding websocket ",
-            ),
+            (ws_uri, "--binding websocket "),
             ("SLIMRPC", "--binding <SLIMRPC> "),
         ] {
             assert!(e(card).contains(flag), "{card}: {}", e(card));

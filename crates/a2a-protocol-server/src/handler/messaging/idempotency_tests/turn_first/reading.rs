@@ -89,8 +89,11 @@ async fn a_key_this_message_id_holds_for_another_request_is_refused() {
     );
     handler.task_store.save(&task).await.expect("saves");
     let first = keyed_params("m1", Some(KEY));
-    let fingerprint =
-        super::super::super::fingerprint::of_send("", &first.message, first.configuration.as_ref());
+    let fingerprint = super::super::super::fingerprint::of_send(
+        "",
+        first.message.as_ref().unwrap(),
+        first.configuration.as_ref(),
+    );
     handler
         .task_store
         .idempotency_store()
@@ -105,7 +108,8 @@ async fn a_key_this_message_id_holds_for_another_request_is_refused() {
         .expect("claims");
 
     let mut changed = keyed_params("m1", Some(KEY));
-    changed.message.parts = vec![a2a_protocol_types::message::Part::text("another body")];
+    changed.message.as_mut().unwrap().parts =
+        vec![a2a_protocol_types::message::Part::text("another body")];
     let refused = handler
         .replay_of_held_key(&changed)
         .await
@@ -236,7 +240,7 @@ async fn a_key_held_in_another_scope_is_not_this_scopes_retry() {
     let send = keyed_params("m1", Some(KEY));
     let fingerprint = super::super::super::fingerprint::of_send(
         "alice",
-        &send.message,
+        send.message.as_ref().unwrap(),
         send.configuration.as_ref(),
     );
     handler
@@ -272,7 +276,8 @@ async fn a_key_held_in_another_scope_is_not_this_scopes_retry() {
 async fn a_key_that_could_never_be_claimed_is_refused_before_it_is_read() {
     let handler = handler_over_memory();
     let mut malformed = keyed_params("m1", None);
-    malformed.message.metadata = Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
+    malformed.message.as_mut().unwrap().metadata =
+        Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
     let refused = handler
         .replay_of_held_key(&malformed)
         .await

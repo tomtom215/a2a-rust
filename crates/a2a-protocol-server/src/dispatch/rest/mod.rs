@@ -41,9 +41,10 @@ use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use hyper::body::Incoming;
 
+use crate::agent_card::StaticAiCatalogHandler;
 use crate::dispatch::cors::CorsConfig;
 use crate::dispatch::well_known::VersionedCardSet;
-use crate::handler::{RequestHandler, SendMessageResult};
+use crate::handler::{LiveHttpResult, RequestHandler, SendMessageResult};
 use crate::streaming::build_sse_response;
 
 use error_response::not_found_response;
@@ -65,6 +66,7 @@ use crate::rpc_span::{RpcSystem, record_if_refused, refused};
 pub struct RestDispatcher {
     handler: Arc<RequestHandler>,
     card_handler: Option<VersionedCardSet>,
+    catalog_handler: Option<StaticAiCatalogHandler>,
     cors: Option<CorsConfig>,
     config: super::DispatchConfig,
     admin: Option<super::AdminControlPlane>,
@@ -84,9 +86,12 @@ impl RestDispatcher {
         let card_handler = handler.agent_card.as_ref().and_then(|card| {
             VersionedCardSet::new(card, config.agent_card_max_age, &config.supported_versions)
         });
+        let catalog_handler =
+            super::well_known::catalog_handler(&handler, config.agent_card_max_age);
         Self {
             handler,
             card_handler,
+            catalog_handler,
             cors: None,
             config,
             admin: None,
@@ -256,11 +261,10 @@ impl RestDispatcher {
             ));
         }
 
-        // Agent card is always at the well-known path (no tenant prefix), and
-        // every method on it is the card's to answer (`405` for all but GET
-        // and HEAD) — routed before Content-Type validation so e.g. `POST`
-        // without `application/json` yields `405 Method Not Allowed`.
-        if super::well_known::is_card_path(&path, &self.config.supported_versions) {
+        // Agent card at the well-known discovery paths AND root `GET|HEAD /`.
+        if super::well_known::is_card_path(&path, &self.config.supported_versions)
+            || super::well_known::is_root_card_request(&method, &path)
+        {
             let call = crate::rpc_span::CardCall::start(
                 self.handler.inbound_trace_policy,
                 &req,
@@ -276,6 +280,16 @@ impl RestDispatcher {
                 });
             call.finish(&resp);
             return resp;
+        }
+
+        // AI Catalog discovery at `/.well-known/ai-catalog.json`.
+        if path == super::well_known::AI_CATALOG_PATH {
+            return self
+                .catalog_handler
+                .as_ref()
+                .map_or_else(not_found_response, |h| {
+                    h.handle_with_body(&req).map(http_body_util::BodyExt::boxed)
+                });
         }
 
         // Validate Content-Type for POST/PUT/PATCH requests. 400, not 415:
@@ -441,6 +455,17 @@ impl RestDispatcher {
                         "/message:stream",
                         headers,
                         self.handle_send(req, true, tenant, headers),
+                    )
+                    .await;
+            }
+            ("POST", "/message:live") => {
+                return self
+                    .call(
+                        &http,
+                        "SendLiveMessage",
+                        "/message:live",
+                        headers,
+                        self.handle_live(req, tenant, headers),
                     )
                     .await;
             }
@@ -651,6 +676,39 @@ impl RestDispatcher {
                 Some(self.config.sse_channel_capacity),
                 None, // REST: bare StreamResponse per Section 11.7
             ),
+            Err(e) => server_error_to_response(&e),
+        }
+    }
+
+    async fn handle_live<B>(
+        &self,
+        req: http::Request<B>,
+        tenant: Option<&str>,
+        headers: &HashMap<String, String>,
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
+        let mut params: a2a_protocol_types::params::StreamRequest = match self
+            .read_params(req, "SendLiveMessage", tenant, None, headers)
+            .await
+        {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+        if params.tenant.is_none() {
+            params.tenant = tenant.map(str::to_owned);
+        }
+        match self.handler.on_send_live_http(params, Some(headers)).await {
+            Ok(LiveHttpResult::Stream(reader)) => build_sse_response(
+                reader,
+                Some(self.config.sse_keep_alive_interval),
+                Some(self.config.sse_channel_capacity),
+                None,
+            ),
+            Ok(LiveHttpResult::Response(resp)) => json_ok_response(&resp),
             Err(e) => server_error_to_response(&e),
         }
     }

@@ -24,11 +24,11 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use http_body_util::Full;
 
-use crate::agent_card::StaticAgentCardHandler;
+use crate::agent_card::{StaticAgentCardHandler, StaticAiCatalogHandler};
 use crate::dispatch::well_known;
 
 /// The `.well-known` tonic service serving `/.well-known/agent-card.json`
-/// alongside `lf.a2a.v1.A2AService`.
+/// and `/.well-known/ai-catalog.json` alongside `lf.a2a.v1.A2AService`.
 ///
 /// Remember to enable `.accept_http1(true)` on a custom `tonic::transport::Server`
 /// when serving HTTP/1.1 card fetchers.
@@ -39,6 +39,7 @@ use crate::dispatch::well_known;
 #[derive(Clone)]
 pub struct WellKnownCard {
     pub(super) card: Arc<StaticAgentCardHandler>,
+    pub(super) catalog: Option<Arc<StaticAiCatalogHandler>>,
     pub(super) versioned: Option<Arc<well_known::VersionedCardSet>>,
     pub(super) policy: crate::handler::InboundTracePolicy,
     /// Whether the listener serves TLS, so whether this server's TLS
@@ -56,10 +57,18 @@ impl WellKnownCard {
     ) -> Self {
         Self {
             card,
+            catalog: None,
             versioned: None,
             policy,
             tls,
         }
+    }
+
+    /// Attaches an AI Catalog handler served at `/.well-known/ai-catalog.json`.
+    #[must_use]
+    pub fn with_catalog(mut self, catalog: Arc<StaticAiCatalogHandler>) -> Self {
+        self.catalog = Some(catalog);
+        self
     }
 
     #[cfg(feature = "compat-v0")]
@@ -116,9 +125,15 @@ impl tonic::codegen::Service<hyper::Request<tonic::body::Body>> for WellKnownCar
             tls: self.tls,
         };
         let call = crate::rpc_span::CardCall::start(self.policy, &req, connection);
-        let resp = match &self.versioned {
-            Some(set) => well_known::respond_versioned(set, &req),
-            None => well_known::respond(Some(&self.card), &req),
+        let resp = if req.uri().path() == well_known::AI_CATALOG_PATH
+            && let Some(ref catalog) = self.catalog
+        {
+            catalog.handle(&req)
+        } else {
+            match &self.versioned {
+                Some(set) => well_known::respond_versioned(set, &req),
+                None => well_known::respond(Some(&self.card), &req),
+            }
         };
         call.finish(&resp);
         ready(Ok(resp))

@@ -246,7 +246,8 @@ async fn a_bad_lineage_is_refused_before_the_executor_runs() {
         serde_json::json!("junk"),
     ] {
         let mut p = params("", None, None);
-        p.message.metadata = Some(serde_json::json!({ LINEAGE_METADATA_KEY: value }));
+        p.message.as_mut().unwrap().metadata =
+            Some(serde_json::json!({ LINEAGE_METADATA_KEY: value }));
         match send(&h, p).await {
             Err(ServerError::Protocol(e)) => assert_eq!(e.code, ErrorCode::InvalidParams),
             other => panic!("expected invalid params for {value}, got {other:?}"),

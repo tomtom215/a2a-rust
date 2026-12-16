@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+#[allow(deprecated)]
 use a2a_protocol_extensions::steering::{Delivery, Receipt};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::MessageSendParams;
@@ -55,7 +56,11 @@ impl RequestHandler {
     /// Whether `message` asks to be steered, and this handler takes steering:
     /// it names a task and lists the extension. Whether it *is* steering
     /// depends on the task, which [`Self::steer_if_running`] reads.
-    pub(super) fn asks_to_steer(&self, message: &Message) -> bool {
+    #[allow(deprecated)]
+    pub(super) fn asks_to_steer(&self, message: Option<&Message>) -> bool {
+        let Some(message) = message else {
+            return false;
+        };
         self.steering.is_some()
             && message.task_id.is_some()
             && a2a_protocol_extensions::steering::declares_extension(message)
@@ -74,15 +79,18 @@ impl RequestHandler {
     /// configured size, [`ServerError::Overloaded`] when the inbox is full or
     /// the turn ended first (nothing was delivered, and the idempotency key,
     /// if any, is free again), the key's own refusals, and the store's.
+    #[allow(deprecated)]
     pub(super) async fn steer_if_running(
         &self,
         params: &MessageSendParams,
         call: &CallContext,
     ) -> ServerResult<Option<Task>> {
-        let (Some(config), Some(task_id)) = (self.steering, params.message.task_id.as_ref()) else {
+        let Some(message) = params.message.as_ref() else {
             return Ok(None);
         };
-        let message = &params.message;
+        let (Some(config), Some(task_id)) = (self.steering, message.task_id.as_ref()) else {
+            return Ok(None);
+        };
         let Some((mut task, local)) = self.running_task(message, task_id).await? else {
             return Ok(None);
         };
@@ -190,7 +198,11 @@ impl RequestHandler {
 
     /// The turn of `task_id` in `partition` running on this handler that a
     /// message can be delivered to.
-    async fn running_turn(&self, task_id: &TaskId, partition: &str) -> Option<Arc<ExecutorTurn>> {
+    pub(super) async fn running_turn(
+        &self,
+        task_id: &TaskId,
+        partition: &str,
+    ) -> Option<Arc<ExecutorTurn>> {
         self.cancellation_tokens
             .read()
             .await
@@ -214,6 +226,7 @@ impl RequestHandler {
 
     /// The answer to a retry of a steering message that an earlier attempt
     /// delivered: the task, with a receipt saying nothing was delivered again.
+    #[allow(deprecated)]
     fn replayed(&self, earlier: Task, task_id: &TaskId) -> ServerResult<Option<Task>> {
         // A key is the handle to the task its first send named. One that
         // names another task is a key reused across two sends, never a retry.

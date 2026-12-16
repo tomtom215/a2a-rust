@@ -235,7 +235,7 @@ async fn a_follow_up_answered_with_a_message_leaves_the_child_waiting() {
     let id = asked.task_id.expect("the child's id");
 
     let mut follow_up = job("reply");
-    follow_up.message = follow_up.message.with_task_id(id.as_str());
+    follow_up.message = follow_up.message.map(|m| m.with_task_id(id.as_str()));
     let done = tokio::time::timeout(
         GUARD,
         Delegation::start(Arc::clone(&client), follow_up)

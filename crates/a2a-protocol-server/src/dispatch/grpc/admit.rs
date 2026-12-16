@@ -85,7 +85,7 @@ impl A2aServiceImpl {
     /// The status a `method` call that did not convert is refused with: the
     /// interceptor chain's refusal when it does not admit the caller, and
     /// [`bad_request`] when it does.
-    async fn refuse_unreadable(
+    pub(super) async fn refuse_unreadable(
         &self,
         method: &str,
         headers: &HashMap<String, String>,

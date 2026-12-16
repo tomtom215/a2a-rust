@@ -356,8 +356,9 @@ fn v03_rest_protojson_roundtrips() {
     );
 
     let decoded_params = rest::send_params_from_rest_json(&rest_req).expect("decode rest params");
-    assert_eq!(decoded_params.message.id.0, "msg-1");
-    assert_eq!(decoded_params.message.parts.len(), 4);
+    let decoded_msg = decoded_params.message.as_ref().expect("message");
+    assert_eq!(decoded_msg.id.0, "msg-1");
+    assert_eq!(decoded_msg.parts.len(), 4);
     assert_eq!(
         decoded_params
             .configuration
@@ -438,7 +439,7 @@ fn v03_protobuf_roundtrips() {
         "default v1.0 SendMessageParams must set proto3 configuration.blocking=true"
     );
     let back_req = MessageSendParams::try_from(proto_req).expect("from v03 send req");
-    assert_eq!(back_req.message.id.0, "msg-1");
+    assert_eq!(back_req.message.as_ref().expect("message").id.0, "msg-1");
     assert_eq!(
         back_req
             .configuration

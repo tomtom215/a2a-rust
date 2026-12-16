@@ -121,6 +121,16 @@ impl Transport for RestTransport {
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
         Box::pin(self.execute_typed_streaming_request_with_query(request, extra_headers, query))
     }
+
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        Box::pin(self.execute_live_stream(opening, extra_headers, query))
+    }
 }
 
 /// The first path segments the REST binding's routes begin with (and the
@@ -129,7 +139,13 @@ impl Transport for RestTransport {
 fn is_route_name(tenant: &str) -> bool {
     matches!(
         tenant,
-        "message:send" | "message:stream" | "message" | "tasks" | "extendedAgentCard" | "tenants"
+        "message:send"
+            | "message:stream"
+            | "message:live"
+            | "message"
+            | "tasks"
+            | "extendedAgentCard"
+            | "tenants"
     )
 }
 

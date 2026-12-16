@@ -509,6 +509,29 @@ pub trait Transport: Send + Sync + 'static {
         })
     }
 
+    /// Opens a live bidirectional `SendLiveMessage` exchange.
+    ///
+    /// Concrete transports override this:
+    /// - gRPC and WebSocket open full-duplex bidirectional streams.
+    /// - JSON-RPC and HTTP+JSON REST execute HTTP live-exchange payload routing
+    ///   (SSE downlink on `subscribe` / task-creating `request`, single
+    ///   `StreamResponse` on uplinks or unrecognized payloads).
+    fn open_live_stream<'a>(
+        &'a self,
+        _opening: a2a_protocol_types::params::StreamRequest,
+        _extra_headers: &'a HashMap<String, String>,
+        _query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        Box::pin(async {
+            Err(crate::error::ClientError::Protocol(
+                a2a_protocol_types::A2aError::unsupported_operation(
+                    "SendLiveMessage is not supported by this transport",
+                ),
+            ))
+        })
+    }
+
     /// The `rpc.system.name` of this transport's calls, which each call's
     /// `CLIENT` span carries when the transport was given to
     /// [`ClientBuilder::with_custom_transport`](crate::ClientBuilder::with_custom_transport)

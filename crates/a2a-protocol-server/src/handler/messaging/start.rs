@@ -95,4 +95,7 @@ pub(super) enum Committed {
     /// A steering message put in a running turn's inbox (ADR 0036): the task
     /// as it stands, with the receipt. Nothing is started.
     Steered(Box<Task>),
+    /// A v1.1 live input (`SendLiveMessage` or v1.1 `SendMessage` /
+    /// `SendStreamingMessage`) delivered into a running turn's inbox.
+    LiveDelivered(Box<Task>),
 }

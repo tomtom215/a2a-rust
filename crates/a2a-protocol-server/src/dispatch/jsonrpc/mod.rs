@@ -32,10 +32,11 @@ use hyper::body::Incoming;
 use a2a_protocol_types::error::ErrorCode;
 use a2a_protocol_types::jsonrpc::JsonRpcId;
 
+use crate::agent_card::StaticAiCatalogHandler;
 use crate::dispatch::cors::CorsConfig;
 use crate::dispatch::well_known::VersionedCardSet;
 use crate::error::ServerError;
-use crate::handler::{RequestHandler, SendMessageResult};
+use crate::handler::{LiveHttpResult, RequestHandler, SendMessageResult};
 use crate::serve::Dispatcher;
 use crate::streaming::build_sse_response;
 
@@ -55,6 +56,7 @@ use response::{
 pub struct JsonRpcDispatcher {
     handler: Arc<RequestHandler>,
     card_handler: Option<VersionedCardSet>,
+    catalog_handler: Option<StaticAiCatalogHandler>,
     cors: Option<CorsConfig>,
     config: super::DispatchConfig,
 }
@@ -73,9 +75,12 @@ impl JsonRpcDispatcher {
         let card_handler = handler.agent_card.as_ref().and_then(|card| {
             VersionedCardSet::new(card, config.agent_card_max_age, &config.supported_versions)
         });
+        let catalog_handler =
+            super::well_known::catalog_handler(&handler, config.agent_card_max_age);
         Self {
             handler,
             card_handler,
+            catalog_handler,
             cors: None,
             config,
         }
@@ -485,6 +490,25 @@ impl JsonRpcDispatcher {
                     })
                     .await
             }
+            "SendLiveMessage" => {
+                let call = async {
+                    let params: a2a_protocol_types::params::StreamRequest =
+                        self.params(rpc_req, Some(headers)).await?;
+                    self.handler.on_send_live_http(params, Some(headers)).await
+                };
+                self.rpc_span(rpc_req, headers)
+                    .run_with(call, |out| match out {
+                        Ok(LiveHttpResult::Stream(reader)) => build_sse_response(
+                            reader,
+                            Some(self.config.sse_keep_alive_interval),
+                            Some(self.config.sse_channel_capacity),
+                            Some(id),
+                        ),
+                        Ok(LiveHttpResult::Response(resp)) => success_response(id, &resp),
+                        Err(e) => error_response(id, &e),
+                    })
+                    .await
+            }
             // Not `dispatch_single_request`, which answers bytes: a single
             // call's HTTP status can carry a refused credential (N36), a
             // batch's cannot, since one batch answers many calls.
@@ -549,6 +573,9 @@ impl JsonRpcDispatcher {
             )),
             "SubscribeToTask" => Err(ServerError::UnsupportedOperation(
                 "SubscribeToTask not supported in batch requests".into(),
+            )),
+            "SendLiveMessage" => Err(ServerError::UnsupportedOperation(
+                "SendLiveMessage not supported in batch requests".into(),
             )),
             "GetTask" => {
                 let params = self.params(rpc_req, headers).await?;

@@ -35,6 +35,8 @@ pub use outbox::{
     is_outbox_oversized, outbox_full, outbox_oversized,
 };
 pub use request::{current_delivery_id, with_delivery_id};
+#[cfg(feature = "compat-v0")]
+pub use request::{current_v03_task_snapshot, with_v03_task_snapshot};
 pub use sender::{HttpPushSender, PushRetryPolicy, PushSender};
 pub use webhook::{WEBHOOK_ID_HEADER, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER};
 #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]

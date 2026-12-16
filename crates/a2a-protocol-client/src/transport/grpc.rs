@@ -1339,6 +1339,98 @@ where
                 .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT),
         )
     }
+
+    /// Opens a native full-duplex gRPC `SendLiveMessage` bidirectional stream.
+    async fn execute_live_stream(
+        &self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &HashMap<String, String>,
+    ) -> ClientResult<crate::streaming::LiveSession> {
+        crate::builder::selection::validate_binding_protocol_version(
+            crate::config::BINDING_GRPC,
+            self.inner.config.protocol_version,
+        )?;
+        if self.inner.config.protocol_version.is_v0() {
+            return Err(ClientError::Protocol(
+                a2a_protocol_types::A2aError::unsupported_operation(
+                    "SendLiveMessage requires A2A >= 1.1",
+                ),
+            ));
+        }
+
+        let opening_pb = apb::StreamRequest::try_from(opening).map_err(convert_error)?;
+        let cap = self.inner.config.stream_channel_capacity.max(1);
+        let (uplink_tx, uplink_rx) = mpsc::channel::<apb::StreamRequest>(cap);
+        uplink_tx
+            .send(opening_pb)
+            .await
+            .map_err(|_| ClientError::Transport("failed to enqueue opening live request".into()))?;
+
+        let mut client = self.client();
+        let req = self.request(
+            tokio_stream::wrappers::ReceiverStream::new(uplink_rx),
+            extra_headers,
+            false,
+        )?;
+        let stream = tokio::time::timeout(self.stream_open_bound(), client.send_live_message(req))
+            .await
+            .map_err(|_| ClientError::Timeout("gRPC live stream connect timed out".into()))?
+            .map(tonic::Response::into_inner)
+            .map_err(|s| status_to_error(&s))?;
+
+        let (down_tx, down_rx) = mpsc::channel(cap);
+        let task_handle = tokio::spawn(async move {
+            grpc_stream_reader_task(stream, down_tx).await;
+        });
+
+        let downlink = EventStream::from_typed(down_rx, Some(task_handle.abort_handle()), 200)
+            .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT);
+        let uplink = crate::streaming::LiveUplinkHandle::new(Arc::new(GrpcLiveUplink {
+            tx: tokio::sync::Mutex::new(Some(uplink_tx)),
+        }));
+        Ok(crate::streaming::LiveSession::new(downlink, uplink))
+    }
+}
+
+#[derive(Debug)]
+struct GrpcLiveUplink {
+    tx: tokio::sync::Mutex<Option<mpsc::Sender<apb::StreamRequest>>>,
+}
+
+impl crate::streaming::LiveUplink for GrpcLiveUplink {
+    fn send<'a>(
+        &'a self,
+        request: a2a_protocol_types::params::StreamRequest,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = ClientResult<Option<a2a_protocol_types::events::StreamResponse>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let pb_req = apb::StreamRequest::try_from(request).map_err(convert_error)?;
+            let sender = {
+                let guard = self.tx.lock().await;
+                guard.clone()
+            };
+            let Some(tx) = sender else {
+                return Err(ClientError::Transport(
+                    "gRPC live exchange uplink is closed".into(),
+                ));
+            };
+            tx.send(pb_req).await.map_err(|_| {
+                ClientError::Transport("gRPC live exchange uplink closed by peer".into())
+            })?;
+            Ok(None)
+        })
+    }
+
+    fn close<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let _ = self.tx.lock().await.take();
+        })
+    }
 }
 
 impl<T> Transport for GrpcTransport<T>
@@ -1411,6 +1503,19 @@ where
             return Box::pin(async { Err(super::query_unsupported()) });
         }
         Box::pin(self.execute_typed_streaming(request, extra_headers))
+    }
+
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        if !query.is_empty() {
+            return Box::pin(async { Err(super::query_unsupported()) });
+        }
+        Box::pin(self.execute_live_stream(opening, extra_headers))
     }
 }
 

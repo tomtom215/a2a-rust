@@ -364,15 +364,18 @@ fn prepare_message(
     lease: Option<Duration>,
     lease_group: Option<&LeaseGroup>,
 ) {
+    let Some(msg) = params.message.as_mut() else {
+        return;
+    };
     if let Some(lineage) = lineage {
-        lineage.attach(&mut params.message);
+        lineage.attach(msg);
     }
     if let Some(grant) = budget {
-        grant.budget().attach(&mut params.message);
+        grant.budget().attach(msg);
     }
     if let Some(group) = lease_group {
-        group.grant().attach(&mut params.message);
+        group.grant().attach(msg);
     } else if let Some(ttl) = lease {
-        Lease::new(ttl).attach(&mut params.message);
+        Lease::new(ttl).attach(msg);
     }
 }

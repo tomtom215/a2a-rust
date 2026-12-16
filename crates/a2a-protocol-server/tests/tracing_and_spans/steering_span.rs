@@ -10,6 +10,7 @@
 //! message went. A test binary of its own, as a thread-local subscriber needs
 //! (`card_span_over_tls.rs`).
 
+#![allow(deprecated)]
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 

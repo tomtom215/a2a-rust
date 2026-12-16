@@ -452,23 +452,24 @@ pub fn encode_jsonrpc_request(method: &str, params: &Value) -> CompatResult<(&'s
         "SendMessage" | "SendStreamingMessage" => {
             let parsed: MessageSendParams = serde_json::from_value(params.clone())
                 .map_err(|e| CompatError::new(V01, "params", e.to_string()))?;
-            let task_id = parsed
+            let msg = parsed
                 .message
+                .as_ref()
+                .ok_or_else(|| CompatError::missing(V01, "params.message"))?;
+            let task_id = msg
                 .task_id
                 .as_ref()
                 .map(|t| t.0.as_str())
                 .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    (!parsed.message.id.0.is_empty()).then_some(parsed.message.id.0.as_str())
-                })
+                .or_else(|| (!msg.id.0.is_empty()).then_some(msg.id.0.as_str()))
                 .unwrap_or("task-1")
                 .to_owned();
             let mut m = Map::new();
             m.insert("id".into(), Value::String(task_id));
-            if let Some(ref ctx) = parsed.message.context_id {
+            if let Some(ref ctx) = msg.context_id {
                 m.insert("sessionId".into(), Value::String(ctx.0.clone()));
             }
-            m.insert("message".into(), message_to_v01_json(&parsed.message));
+            m.insert("message".into(), message_to_v01_json(msg));
             if let Some(ref cfg) = parsed.configuration {
                 if let Some(hl) = cfg.history_length {
                     m.insert("historyLength".into(), Value::from(hl));

@@ -109,7 +109,12 @@ impl ResponseMediaType {
 pub fn is_negotiable_path(path: &str) -> bool {
     !matches!(
         path,
-        "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
+        "/" | "/.well-known/agent-card.json"
+            | "/.well-known/agent.json"
+            | "/.well-known/ai-catalog.json"
+            | "/health"
+            | "/ready"
+            | "/load"
     ) && !crate::dispatch::AdminControlPlane::matches_path(path)
 }
 

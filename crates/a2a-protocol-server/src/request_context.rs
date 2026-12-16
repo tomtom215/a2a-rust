@@ -10,6 +10,7 @@
 //! information it needs to process a request.
 
 use a2a_protocol_extensions::lineage::Lineage;
+use a2a_protocol_types::events::TaskArtifactUpdateEvent;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::{ContextId, Task, TaskId};
 use tokio_util::sync::CancellationToken;
@@ -108,6 +109,14 @@ pub struct RequestContext {
     /// Optional durable-execution turn checkpoint store; see
     /// [`turn_checkpoints`](Self::turn_checkpoints).
     pub(crate) turn_checkpoints: Option<std::sync::Arc<dyn crate::store::TurnCheckpointStore>>,
+
+    /// `true` when the request carried a real user message; `false` when the
+    /// turn was triggered by client-written artifact updates without a message.
+    has_message: bool,
+
+    /// Client-written artifact updates submitted with this turn (with server-assigned
+    /// task/context IDs, generation, role, and timestamps).
+    artifact_updates: Vec<TaskArtifactUpdateEvent>,
 }
 
 struct RedactedJson<'a>(&'a serde_json::Value);
@@ -159,6 +168,8 @@ impl std::fmt::Debug for RequestContext {
                 "turn_checkpoints",
                 &self.turn_checkpoints.as_ref().map(|_| "<present>"),
             )
+            .field("has_message", &self.has_message)
+            .field("artifact_updates_count", &self.artifact_updates.len())
             .finish()
     }
 }
@@ -185,7 +196,65 @@ impl RequestContext {
             inbox: None,
             continuation_requested: CancellationToken::new(),
             turn_checkpoints: None,
+            has_message: true,
+            artifact_updates: Vec::new(),
         }
+    }
+
+    /// Creates a [`RequestContext`] for an artifact-only continuation request
+    /// (carrying client-written artifact updates without a user message).
+    #[must_use]
+    pub fn artifact_only(
+        artifact_updates: Vec<TaskArtifactUpdateEvent>,
+        task_id: TaskId,
+        context_id: impl Into<ContextId>,
+    ) -> Self {
+        let context_id = context_id.into();
+        let placeholder = Message::user_text(format!("artifact-update-{}", task_id.0), "");
+        Self {
+            message: placeholder,
+            task_id,
+            lineage: Lineage::origin(context_id.as_ref()),
+            context_id,
+            stored_task: None,
+            metadata: None,
+            cancellation_token: CancellationToken::new(),
+            call_context: None,
+            approval: None,
+            budget: None,
+            accepted_output_modes: Vec::new(),
+            referenced_tasks: Vec::new(),
+            content_check: ContentCheck::NotChecked,
+            inbox: None,
+            continuation_requested: CancellationToken::new(),
+            turn_checkpoints: None,
+            has_message: false,
+            artifact_updates,
+        }
+    }
+
+    /// Returns the incoming user message when the request carried one, or
+    /// `None` for an artifact-only request.
+    #[must_use]
+    pub const fn user_message(&self) -> Option<&Message> {
+        if self.has_message {
+            Some(&self.message)
+        } else {
+            None
+        }
+    }
+
+    /// Returns any client-written artifact updates submitted with this request.
+    #[must_use]
+    pub fn artifact_updates(&self) -> &[TaskArtifactUpdateEvent] {
+        &self.artifact_updates
+    }
+
+    /// Attaches client-written artifact updates to this context.
+    #[must_use]
+    pub fn with_artifact_updates(mut self, updates: Vec<TaskArtifactUpdateEvent>) -> Self {
+        self.artifact_updates = updates;
+        self
     }
 
     /// Token cancelled when a client sends a follow-up message to this task

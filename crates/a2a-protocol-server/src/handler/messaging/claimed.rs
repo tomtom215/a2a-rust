@@ -123,8 +123,10 @@ impl RequestHandler {
         call_ctx: &CallContext,
         context_lock: &mut ContextLock,
     ) -> ServerResult<Claimed> {
-        let message = &params.message;
-        self.send_key_of(message)?;
+        let message = params.message.as_ref();
+        if let Some(msg) = message {
+            self.send_key_of(msg)?;
+        }
         let claim = match self.try_claim_turn(task_id).await? {
             TurnAttempt::Off => None,
             TurnAttempt::Held(claim) => Some(claim),
@@ -180,7 +182,7 @@ impl RequestHandler {
         task_id: &TaskId,
         claim: Option<TurnClaim>,
         stored: Option<Task>,
-        message: &Message,
+        message: Option<&Message>,
         if_generation_match: Option<i64>,
         call_ctx: &CallContext,
     ) -> ServerResult<Claimed> {
@@ -224,6 +226,9 @@ impl RequestHandler {
         }
         // The approval request the gate checks a decision against may have
         // been stored only now.
+        let Some(message) = message else {
+            return Ok(turn_read_at(Some(claim), Some(fresh), Regated::No, read_at));
+        };
         match Box::pin(self.gate_decision(Some(&fresh), message, call_ctx, true)).await? {
             Gated::Pass(approval) => Ok(turn_read_at(
                 Some(claim),

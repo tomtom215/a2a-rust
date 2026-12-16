@@ -269,6 +269,6 @@ pub async fn start(
 
 pub fn keyed(text: &str, key: &str) -> MessageSendParams {
     let mut params = job(text);
-    idempotency::set_key(&mut params.message, key).expect("a valid key");
+    idempotency::set_key(params.message.as_mut().unwrap(), key).expect("a valid key");
     params
 }

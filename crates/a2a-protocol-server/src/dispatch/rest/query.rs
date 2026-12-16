@@ -19,7 +19,12 @@ use crate::error::ServerError;
 fn is_route_head(segment: &str) -> bool {
     matches!(
         segment,
-        "message:send" | "message:stream" | "message" | "tasks" | "extendedAgentCard"
+        "message:send"
+            | "message:stream"
+            | "message:live"
+            | "message"
+            | "tasks"
+            | "extendedAgentCard"
     )
 }
 
@@ -73,7 +78,7 @@ pub fn is_route_with_legacy(method: &str, path: &str, legacy_routes: bool) -> bo
         name == "pushNotificationConfigs" || (legacy_routes && name == "pushNotificationConfig")
     };
     match (method, segments.as_slice()) {
-        ("POST", ["message:send" | "message:stream"])
+        ("POST", ["message:send" | "message:stream" | "message:live"])
         | ("GET", ["tasks" | "extendedAgentCard"]) => true,
         ("GET", ["tasks", id]) => !id.is_empty(),
         ("POST", ["tasks", id, "cancel"]) if legacy_routes => !id.is_empty(),

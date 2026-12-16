@@ -52,6 +52,10 @@ pub(crate) use eviction::TokenEvictionQueue;
 mod execute;
 mod fingerprint;
 mod idempotency;
+mod live;
+pub use live::{LiveHttpResult, LiveOpenResult};
+#[cfg(any(feature = "grpc", feature = "websocket"))]
+pub(crate) use live::{bind_duplex_uplink_tenant, stream_request_tenant};
 mod mode;
 mod quorum;
 mod respond;
@@ -59,6 +63,7 @@ mod start;
 use start::{Committed, Started};
 mod steer;
 pub(super) mod terminal;
+mod user_artifacts;
 mod validation;
 pub use validation::FileUrls;
 
@@ -86,7 +91,9 @@ impl RequestHandler {
         let start = Instant::now();
         trace_debug!(method = method_name, streaming, "handling send message");
         #[cfg(feature = "tracing")]
-        crate::rpc_span::record_message(&params.message);
+        if let Some(ref msg) = params.message {
+            crate::rpc_span::record_message(msg);
+        }
         self.metrics.on_request(method_name);
 
         // Shutdown has begun: refused before any work, so the client may
@@ -95,9 +102,10 @@ impl RequestHandler {
         let result = if self.admits_sends() {
             // Boxed: the send path's state is larger than clippy's
             // `large_futures` bound, and every binding awaits this.
-            let sent = Box::pin(self.send_message_inner(params, streaming, method_name, headers))
-                .await
-                .map_err(crate::error::ServerError::not_retry_safe);
+            let sent =
+                Box::pin(self.send_message_inner(params, streaming, false, method_name, headers))
+                    .await
+                    .map_err(crate::error::ServerError::not_retry_safe);
             match sent {
                 Ok(sent) => signed(&self.outbound, sent).await,
                 Err(e) => Err(e),
@@ -136,15 +144,16 @@ impl RequestHandler {
 
     /// The send path, phase by phase. Extracted from `on_send_message` so
     /// that the outer method can uniformly track success/error metrics.
-    async fn send_message_inner(
+    pub(super) async fn send_message_inner(
         &self,
         mut params: MessageSendParams,
         streaming: bool,
+        live_exchange: bool,
         method_name: &str,
         headers: Option<&HashMap<String, String>>,
     ) -> ServerResult<SendMessageResult> {
         let mut call_ctx = build_call_context(method_name, headers, self.inbound_trace_policy);
-        if let Some(task_id) = &params.message.task_id {
+        if let Some(task_id) = user_artifacts::effective_task_id(&params) {
             call_ctx = call_ctx.with_task_id(task_id.as_ref());
         }
         let mut call = self.interceptors.begin(&call_ctx);
@@ -163,17 +172,17 @@ impl RequestHandler {
                     // SPEC §3.3.4: reject clients that do not declare support for
                     // extensions the agent card marks required.
                     self.ensure_required_extensions(&call_ctx)?;
-                    self.ensure_review_answers_an_approval(&call_ctx, &params.message)?;
-                    if self.plugins.has_content_hooks() {
-                        Box::pin(
-                            self.plugins
-                                .inspect_inbound_message(&call_ctx, &mut params.message),
-                        )
-                        .await?;
+                    if let Some(msg) = params.message.as_ref() {
+                        self.ensure_review_answers_an_approval(&call_ctx, msg)?;
+                    }
+                    if self.plugins.has_content_hooks()
+                        && let Some(msg) = params.message.as_mut()
+                    {
+                        Box::pin(self.plugins.inspect_inbound_message(&call_ctx, msg)).await?;
                     }
 
                     let (mode, committed) = self
-                        .validate_and_commit(params, streaming, &call_ctx)
+                        .validate_and_commit(params, streaming, live_exchange, &call_ctx)
                         .await?;
 
                     // `after` runs in `call.finish`, once the response exists, not
@@ -185,9 +194,12 @@ impl RequestHandler {
                     let committed_task_id = match &committed {
                         Committed::Replay(task)
                         | Committed::Waiting(task)
-                        | Committed::Steered(task) => task.id.clone(),
+                        | Committed::Steered(task)
+                        | Committed::LiveDelivered(task) => task.id.clone(),
                         Committed::Started(started) => started.task.id.clone(),
                     };
+                    let keep_open_across_interrupted =
+                        live_exchange || call_ctx.protocol_version().supports_message_updates();
                     let response = match committed {
                         // Boxed: a replay is the cold path, and inlining it here grows
                         // the future every ordinary send carries.
@@ -200,11 +212,21 @@ impl RequestHandler {
                             Box::pin(self.respond_waiting(*task, streaming, mode)).await
                         }
                         Committed::Steered(task) => {
-                            Ok(Self::respond_steered(*task, streaming, mode))
+                            Box::pin(self.respond_steered(*task, streaming, false, mode)).await
+                        }
+                        Committed::LiveDelivered(task) => {
+                            Box::pin(self.respond_steered(*task, streaming, true, mode)).await
                         }
                         Committed::Started(started) => {
                             if mode.use_background {
-                                Ok(self.respond_in_background(*started, streaming, mode).await)
+                                Ok(self
+                                    .respond_in_background(
+                                        *started,
+                                        streaming,
+                                        keep_open_across_interrupted,
+                                        mode,
+                                    )
+                                    .await)
                             } else {
                                 self.respond_blocking(*started, mode).await
                             }
@@ -226,7 +248,7 @@ impl RequestHandler {
                             let reader = reader
                                 .with_protocol_version(version)
                                 .with_stream_filter(stream_filter);
-                            let reader = if version.supports_message_updates() {
+                            let reader = if version.supports_message_updates() || live_exchange {
                                 reader.with_v11_subscriber(
                                     self.generation_notifier
                                         .register_v11_subscriber(&committed_task_id),

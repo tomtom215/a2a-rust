@@ -308,10 +308,10 @@ fn a_message_without_an_id_or_parts_is_refused_before_sending() {
     assert_eq!(code(&make_params()), None);
     for id in ["", "  "] {
         let mut p = make_params();
-        p.message.id = MessageId::new(id);
+        p.message.as_mut().unwrap().id = MessageId::new(id);
         assert_eq!(code(&p), Some(ErrorCode::InvalidParams), "id {id:?}");
     }
     let mut p = make_params();
-    p.message.parts.clear();
+    p.message.as_mut().unwrap().parts.clear();
     assert_eq!(code(&p), Some(ErrorCode::InvalidParams));
 }

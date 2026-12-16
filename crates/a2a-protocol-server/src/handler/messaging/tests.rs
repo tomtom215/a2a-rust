@@ -142,7 +142,7 @@ async fn oversized_stored_history_is_trimmed_back_to_the_cap() {
         .expect("seed the oversized task");
 
     let mut params = make_params(None);
-    params.message.task_id = Some(task_id.clone());
+    params.message.as_mut().unwrap().task_id = Some(task_id.clone());
     let _ = handler.on_send_message(params, false, None).await;
 
     let stored = handler
@@ -357,7 +357,7 @@ async fn metadata_exactly_at_limit_is_accepted_but_one_byte_over_is_not() {
 
     // ── message metadata ──
     let mut params = make_params(None);
-    params.message.metadata = Some(metadata_of_exactly(MAX));
+    params.message.as_mut().unwrap().metadata = Some(metadata_of_exactly(MAX));
     assert!(
         !matches!(
             handler_with_metadata_limit(MAX)
@@ -369,7 +369,7 @@ async fn metadata_exactly_at_limit_is_accepted_but_one_byte_over_is_not() {
     );
 
     let mut params = make_params(None);
-    params.message.metadata = Some(metadata_of_exactly(MAX + 1));
+    params.message.as_mut().unwrap().metadata = Some(metadata_of_exactly(MAX + 1));
     assert!(
         matches!(
             handler_with_metadata_limit(MAX)
@@ -485,7 +485,7 @@ fn shape_response_history_covers_every_branch() {
 async fn empty_message_parts_returns_invalid_params() {
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.parts = vec![];
+    params.message.as_mut().unwrap().parts = vec![];
 
     let result = handler.on_send_message(params, false, None).await;
 
@@ -504,7 +504,8 @@ async fn oversized_message_metadata_returns_invalid_params() {
     // a non-object before the size check ever runs — so the test passed
     // without exercising the limit it names. Both size-check mutants
     // survived the 2026-08-07 sweep for exactly that reason.
-    params.message.metadata = Some(serde_json::json!({ "k": "x".repeat(1_100_000) }));
+    params.message.as_mut().unwrap().metadata =
+        Some(serde_json::json!({ "k": "x".repeat(1_100_000) }));
 
     let result = handler.on_send_message(params, false, None).await;
 
@@ -536,7 +537,7 @@ async fn non_object_message_metadata_returns_invalid_params() {
     // over gRPC (google.protobuf.Struct) and must be rejected at ingress.
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.metadata = Some(serde_json::json!([1, 2, 3]));
+    params.message.as_mut().unwrap().metadata = Some(serde_json::json!([1, 2, 3]));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -564,7 +565,7 @@ async fn scalar_request_metadata_returns_invalid_params() {
 async fn non_object_part_metadata_returns_invalid_params() {
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.parts[0].metadata = Some(serde_json::json!(42));
+    params.message.as_mut().unwrap().parts[0].metadata = Some(serde_json::json!(42));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -579,7 +580,7 @@ async fn object_metadata_is_accepted() {
     // An object metadata value is representable across all bindings.
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.metadata = Some(serde_json::json!({"k": "v"}));
+    params.message.as_mut().unwrap().metadata = Some(serde_json::json!({"k": "v"}));
     params.metadata = Some(serde_json::json!({"trace": 1}));
 
     let result = handler.on_send_message(params, false, None).await;
@@ -728,7 +729,7 @@ async fn concurrent_send_to_in_flight_task_is_rejected() {
 
     // Second send explicitly targets the same in-flight task.
     let mut second = make_params(Some("ctx-dup"));
-    second.message.task_id = Some(task.id.clone());
+    second.message.as_mut().unwrap().task_id = Some(task.id.clone());
     let result = handler.on_send_message(second, false, None).await;
     assert!(
         matches!(result, Err(ServerError::UnsupportedOperation(_))),
@@ -851,7 +852,7 @@ async fn too_long_task_id_returns_invalid_params() {
         .build()
         .unwrap();
     let mut params = make_params(None);
-    params.message.task_id = Some(TaskId::new("a".repeat(20)));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("a".repeat(20)));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -868,7 +869,7 @@ async fn empty_task_id_is_unset_and_a_new_task_starts() {
 
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.task_id = Some(TaskId::new(""));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new(""));
 
     let result = handler
         .on_send_message(params, false, None)
@@ -886,7 +887,7 @@ async fn whitespace_only_task_id_returns_invalid_params() {
 
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.task_id = Some(TaskId::new(" \t"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new(" \t"));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -930,7 +931,7 @@ async fn task_id_naming_no_existing_task_returns_task_not_found() {
     .await;
 
     let mut params = make_params(Some("ctx-existing"));
-    params.message.task_id = Some(TaskId::new("no-such-task"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("no-such-task"));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -948,7 +949,7 @@ async fn task_id_from_another_context_returns_invalid_params() {
     seed_task(&handler, "theirs", "ctx-other", TaskState::InputRequired).await;
 
     let mut params = make_params(Some("ctx-existing"));
-    params.message.task_id = Some(TaskId::new("theirs"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("theirs"));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -977,7 +978,7 @@ async fn a_live_sibling_task_in_the_same_context_is_still_addressable() {
     seed_task(&handler, "newer", "ctx-shared", TaskState::InputRequired).await;
 
     let mut params = make_params(Some("ctx-shared"));
-    params.message.task_id = Some(TaskId::new("older"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("older"));
 
     let result = handler
         .on_send_message(params, false, None)
@@ -1006,7 +1007,7 @@ async fn a_terminal_sibling_task_is_still_rejected() {
     seed_task(&handler, "live", "ctx-shared", TaskState::InputRequired).await;
 
     let mut params = make_params(Some("ctx-shared"));
-    params.message.task_id = Some(TaskId::new("done"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("done"));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -1065,7 +1066,7 @@ async fn continuation_appends_history_and_preserves_artifacts() {
     handler.task_store.save(&prior).await.unwrap();
 
     let mut params = make_params(Some("ctx-cont"));
-    params.message.task_id = Some(TaskId::new("cont-task"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("cont-task"));
     handler
         .on_send_message(params, false, None)
         .await
@@ -1217,7 +1218,7 @@ async fn history_is_capped_at_max_messages() {
     handler.task_store.save(&prior).await.unwrap();
 
     let mut params = make_params(Some("ctx-cap"));
-    params.message.task_id = Some(TaskId::new("cap-task"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("cap-task"));
     handler
         .on_send_message(params, false, None)
         .await
@@ -1269,7 +1270,7 @@ async fn history_is_capped_in_bytes() {
         .unwrap();
 
     let mut params = make_params(Some("ctx-bytes"));
-    params.message.task_id = Some(TaskId::new("bytes-task"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("bytes-task"));
     handler
         .on_send_message(params, false, None)
         .await
@@ -1346,7 +1347,7 @@ async fn send_response_omits_history_by_default_and_honors_history_length() {
     );
 
     let mut params = make_params(Some("ctx-resp"));
-    params.message.task_id = Some(task.id.clone());
+    params.message.as_mut().unwrap().task_id = Some(task.id.clone());
     params.configuration = Some(SendMessageConfiguration::new().with_history_length(10));
     let result = handler
         .on_send_message(params, false, None)
@@ -1521,7 +1522,7 @@ async fn send_message_to_terminal_task_returns_unsupported_operation() {
 
     // Send message with explicit task_id targeting the terminal task.
     let mut params = make_params(Some("done-ctx"));
-    params.message.task_id = Some(TaskId::new("done-task"));
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("done-task"));
     let result = handler.on_send_message(params, false, None).await;
     assert!(
         matches!(result, Err(ServerError::UnsupportedOperation(ref msg)) if msg.contains("terminal")),
@@ -1590,7 +1591,7 @@ async fn duplicate_task_id_without_context_match_returns_error() {
 
     // Send a message with a new context_id but the same task_id.
     let mut params = make_params(Some("brand-new-ctx"));
-    params.message.task_id = Some(TId::new("dup-task"));
+    params.message.as_mut().unwrap().task_id = Some(TId::new("dup-task"));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -1608,7 +1609,7 @@ async fn unknown_task_id_returns_task_not_found() {
 
     // Send message with a task_id that doesn't exist anywhere.
     let mut params = make_params(Some("fresh-ctx"));
-    params.message.task_id = Some(TId::new("nonexistent-task"));
+    params.message.as_mut().unwrap().task_id = Some(TId::new("nonexistent-task"));
 
     let result = handler.on_send_message(params, false, None).await;
     assert!(
@@ -1937,7 +1938,7 @@ async fn input_required_continuation_reuses_task_id() {
 
     // Send a continuation message with the same context_id and task_id.
     let mut params = make_params(Some("ctx-input"));
-    params.message.task_id = Some(existing_task_id.clone());
+    params.message.as_mut().unwrap().task_id = Some(existing_task_id.clone());
 
     let result = handler.on_send_message(params, false, None).await;
     let send_result = result.expect("continuation should succeed");
@@ -1986,7 +1987,7 @@ async fn a_live_token_alone_refuses_a_resend() {
     );
 
     let mut resend = make_params(Some("ctx-token-only"));
-    resend.message.task_id = Some(task_id.clone());
+    resend.message.as_mut().unwrap().task_id = Some(task_id.clone());
     let result = handler.on_send_message(resend, false, None).await;
     assert!(
         matches!(result, Err(ServerError::UnsupportedOperation(_))),
@@ -2030,7 +2031,7 @@ async fn a_cancelled_token_alone_does_not_refuse_a_resend() {
     );
 
     let mut resend = make_params(Some("ctx-cancelled-token"));
-    resend.message.task_id = Some(task_id.clone());
+    resend.message.as_mut().unwrap().task_id = Some(task_id.clone());
     let result = handler.on_send_message(resend, false, None).await;
     assert!(
         result.is_ok(),
@@ -2056,7 +2057,7 @@ async fn a_task_id_only_continuation_infers_the_context() {
         .unwrap();
 
     let mut params = make_params(None);
-    params.message.task_id = Some(task_id.clone());
+    params.message.as_mut().unwrap().task_id = Some(task_id.clone());
     let task = match handler.on_send_message(params, false, None).await {
         Ok(SendMessageResult::Response(SendMessageResponse::Task(t))) => t,
         other => panic!("expected the continuation to be accepted, got {other:?}"),
@@ -2406,7 +2407,7 @@ fn nul_requests() -> Vec<(&'static str, MessageSendParams)> {
     };
     let in_part = |part: Part| {
         let mut params = make_params(None);
-        params.message.parts = vec![part];
+        params.message.as_mut().unwrap().parts = vec![part];
         params
     };
     let mut filename = Part::text("x");
@@ -2423,11 +2424,16 @@ fn nul_requests() -> Vec<(&'static str, MessageSendParams)> {
         ),
         (
             "message metadata key",
-            with(|p| p.message.metadata = Some(serde_json::json!({"a\u{0}b": 1}))),
+            with(|p| {
+                p.message.as_mut().unwrap().metadata = Some(serde_json::json!({"a\u{0}b": 1}));
+            }),
         ),
         (
             "nested metadata value",
-            with(|p| p.message.metadata = Some(serde_json::json!({"o": {"l": ["x", "a\u{0}b"]}}))),
+            with(|p| {
+                p.message.as_mut().unwrap().metadata =
+                    Some(serde_json::json!({"o": {"l": ["x", "a\u{0}b"]}}));
+            }),
         ),
         (
             "request metadata",
@@ -2435,7 +2441,10 @@ fn nul_requests() -> Vec<(&'static str, MessageSendParams)> {
         ),
         (
             "extension",
-            with(|p| p.message.extensions = Some(vec!["https://x.example/a\u{0}b".into()])),
+            with(|p| {
+                p.message.as_mut().unwrap().extensions =
+                    Some(vec!["https://x.example/a\u{0}b".into()]);
+            }),
         ),
     ]
 }
@@ -2472,7 +2481,7 @@ async fn a_nul_character_in_any_field_of_a_send_is_refused() {
 async fn text_that_spells_a_nul_escape_is_not_refused() {
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.parts = vec![a2a_protocol_types::message::Part::text(
+    params.message.as_mut().unwrap().parts = vec![a2a_protocol_types::message::Part::text(
         "the escape is \\u0000, a backslash then u0000",
     )];
     handler
@@ -2502,7 +2511,7 @@ async fn text_that_spells_a_nul_escape_is_not_refused() {
 async fn an_empty_message_id_is_refused() {
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.id = MessageId::new("");
+    params.message.as_mut().unwrap().id = MessageId::new("");
 
     let err = handler
         .on_send_message(params, false, None)
@@ -2525,7 +2534,7 @@ async fn an_empty_message_id_is_refused() {
 async fn an_unspecified_role_is_refused() {
     let handler = make_handler();
     let mut params = make_params(None);
-    params.message.role = a2a_protocol_types::message::MessageRole::Unspecified;
+    params.message.as_mut().unwrap().role = a2a_protocol_types::message::MessageRole::Unspecified;
 
     let err = handler
         .on_send_message(params, false, None)
@@ -2544,7 +2553,7 @@ async fn an_over_long_message_id_is_refused() {
     let handler = make_handler();
     let over_limit = handler.limits.max_id_length + 1;
     let mut params = make_params(None);
-    params.message.id = MessageId::new("m".repeat(over_limit));
+    params.message.as_mut().unwrap().id = MessageId::new("m".repeat(over_limit));
 
     let err = handler
         .on_send_message(params, false, None)
@@ -2569,7 +2578,7 @@ async fn a_message_id_at_the_limit_is_accepted() {
     let handler = make_handler();
     let at_limit = handler.limits.max_id_length;
     let mut params = make_params(None);
-    params.message.id = MessageId::new("m".repeat(at_limit));
+    params.message.as_mut().unwrap().id = MessageId::new("m".repeat(at_limit));
 
     handler
         .on_send_message(params, false, None)
@@ -2598,9 +2607,9 @@ async fn a_uuid_message_id_survives_a_max_id_length_below_it() {
         .expect("handler must build");
 
     let mut params = make_params(None);
-    params.message.id = MessageId::new(uuid::Uuid::new_v4().to_string());
+    params.message.as_mut().unwrap().id = MessageId::new(uuid::Uuid::new_v4().to_string());
     assert_eq!(
-        params.message.id.0.len(),
+        params.message.as_ref().unwrap().id.0.len(),
         36,
         "precondition: a hyphenated v4 UUID is 36 characters"
     );
@@ -2626,7 +2635,7 @@ async fn an_id_past_the_floor_is_still_refused_when_the_limit_is_tight() {
         .expect("handler must build");
 
     let mut params = make_params(None);
-    params.message.id = MessageId::new("m".repeat(37));
+    params.message.as_mut().unwrap().id = MessageId::new("m".repeat(37));
 
     let err = handler
         .on_send_message(params, false, None)
@@ -2731,8 +2740,8 @@ async fn a_collected_agent_message_is_trimmed_to_the_cap() {
         .unwrap();
 
     let mut params = make_params(Some("ctx-collected-cap"));
-    params.message.id = MessageId::new("user-turn");
-    params.message.task_id = Some(TaskId::new("collected-cap"));
+    params.message.as_mut().unwrap().id = MessageId::new("user-turn");
+    params.message.as_mut().unwrap().task_id = Some(TaskId::new("collected-cap"));
     handler
         .on_send_message(params, false, None)
         .await
@@ -2770,8 +2779,8 @@ async fn a_continuation_keeps_what_earlier_turns_wrote() {
     let mut task_id: Option<TaskId> = None;
     for turn in 0..3 {
         let mut params = make_params(Some("ctx-multi"));
-        params.message.id = MessageId::new(format!("user-{turn}"));
-        params.message.task_id = task_id.clone();
+        params.message.as_mut().unwrap().id = MessageId::new(format!("user-{turn}"));
+        params.message.as_mut().unwrap().task_id = task_id.clone();
 
         let result = handler
             .on_send_message(params, false, None)
@@ -2829,7 +2838,7 @@ async fn a_send_asking_for_history_gets_the_whole_conversation() {
         .expect("build handler");
 
     let mut first = make_params(Some("ctx-histlen"));
-    first.message.id = MessageId::new("user-0");
+    first.message.as_mut().unwrap().id = MessageId::new("user-0");
     let result = handler
         .on_send_message(first, false, None)
         .await
@@ -2841,8 +2850,8 @@ async fn a_send_asking_for_history_gets_the_whole_conversation() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
     let mut second = make_params(Some("ctx-histlen"));
-    second.message.id = MessageId::new("user-1");
-    second.message.task_id = Some(task_id.clone());
+    second.message.as_mut().unwrap().id = MessageId::new("user-1");
+    second.message.as_mut().unwrap().task_id = Some(task_id.clone());
     second.configuration = Some(
         SendMessageConfiguration::new()
             .with_accepted_output_modes(vec![])
@@ -2950,8 +2959,8 @@ async fn park(handler: &RequestHandler, context: &str) -> TaskId {
 
 fn continuation(context: &str, task_id: &TaskId) -> MessageSendParams {
     let mut params = make_params(Some(context));
-    params.message.id = MessageId::new("msg-2");
-    params.message.task_id = Some(task_id.clone());
+    params.message.as_mut().unwrap().id = MessageId::new("msg-2");
+    params.message.as_mut().unwrap().task_id = Some(task_id.clone());
     params
 }
 
@@ -3330,7 +3339,7 @@ async fn a_send_dropped_mid_commit_releases_its_idempotency_key() {
     let (store, handler) = gated_handler(std::time::Duration::ZERO);
     let mut params = make_params(Some("ctx-key-drop"));
     a2a_protocol_extensions::idempotency::set_key(
-        &mut params.message,
+        params.message.as_mut().unwrap(),
         "retry-key-0001-0123456789abcdef",
     )
     .expect("valid key");

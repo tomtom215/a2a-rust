@@ -118,8 +118,8 @@ impl TypedRequest {
         match self {
             Self::SendMessage(p) | Self::SendStreamingMessage(p) => p
                 .message
-                .metadata
                 .as_ref()
+                .and_then(|message| message.metadata.as_ref())
                 .and_then(|metadata| metadata.get(IDEMPOTENCY_METADATA_KEY))
                 .and_then(serde_json::Value::as_str)
                 .is_some_and(|key| validate_key(key).is_ok()),

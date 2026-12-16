@@ -62,13 +62,13 @@ impl WebSocketDispatcher {
         let tls = self.tls.is_some();
         #[cfg(not(feature = "tls-rustls"))]
         let tls = false;
-        if let Some(why) = crate::serve::start::refusal(
-            &self.serve,
-            listener.local_addr().ok(),
-            tls,
-            self.handler
-                .undeclared_binding(a2a_protocol_types::WEBSOCKET_BINDING_URI),
-        ) {
+        #[allow(deprecated)]
+        let undeclared = self
+            .handler
+            .undeclared_binding(a2a_protocol_types::WEBSOCKET_BINDING_URI);
+        if let Some(why) =
+            crate::serve::start::refusal(&self.serve, listener.local_addr().ok(), tls, undeclared)
+        {
             return ServeReport {
                 accepted: 0,
                 drained: true,

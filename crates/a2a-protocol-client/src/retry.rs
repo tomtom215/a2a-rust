@@ -735,6 +735,21 @@ impl Transport for RetryTransport {
                 .await
         })
     }
+
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            self.call_made();
+            self.inner
+                .open_live_stream(opening, extra_headers, query)
+                .await
+        })
+    }
 }
 
 impl RetryTransport {

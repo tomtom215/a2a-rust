@@ -132,7 +132,7 @@ async fn a_halt_of_the_root_stops_the_delegated_child_and_refuses_the_job() {
     );
 
     let mut again = params();
-    lineage.attach(&mut again.message);
+    lineage.attach(again.message.as_mut().unwrap());
     let error = client.send_message(again).await.expect_err("halted");
     let ClientError::Protocol(error) = error else {
         panic!("expected a protocol error, got {error:?}");
@@ -149,7 +149,7 @@ async fn a_halt_of_the_root_stops_the_delegated_child_and_refuses_the_job() {
 
     // Another job is not halted.
     let mut other = params();
-    Lineage::origin("job-8").attach(&mut other.message);
+    Lineage::origin("job-8").attach(other.message.as_mut().unwrap());
     let mut other_params = other;
     other_params.configuration = Some(
         serde_json::from_value(serde_json::json!({ "returnImmediately": true })).expect("config"),

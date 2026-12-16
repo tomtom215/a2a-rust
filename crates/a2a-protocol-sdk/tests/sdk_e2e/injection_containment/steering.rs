@@ -7,6 +7,8 @@
 //! obeyed, and what the sender cannot do by messaging the task it cannot do
 //! by steering it.
 
+#![allow(deprecated)]
+
 use std::sync::Arc;
 use std::time::Duration;
 

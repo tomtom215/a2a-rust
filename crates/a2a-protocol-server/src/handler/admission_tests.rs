@@ -151,7 +151,7 @@ async fn the_wait_ends_at_max_wait_or_at_the_budget() {
     let mut budgeted = send("", "c2");
     Budget::new()
         .with_time(Duration::from_millis(50))
-        .attach(&mut budgeted.message);
+        .attach(budgeted.message.as_mut().unwrap());
     let started = tokio::time::Instant::now();
     let refused = h.on_send_message(budgeted, false, None).await;
     let Err(ServerError::InvalidParams(why)) = refused else {

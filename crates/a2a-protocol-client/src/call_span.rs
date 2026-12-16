@@ -124,11 +124,23 @@ impl CallSpan {
         record_agent(&span, peer);
         let (task_id, context_id) = match req {
             TypedRequest::SendMessage(p) | TypedRequest::SendStreamingMessage(p) => {
-                span.record("a2a.message.id", p.message.id.as_ref());
-                (
-                    p.message.task_id.as_ref().map(|t| t.as_ref().to_owned()),
-                    p.message.context_id.as_ref().map(|c| c.as_ref().to_owned()),
-                )
+                if let Some(msg) = p.message.as_ref() {
+                    span.record("a2a.message.id", msg.id.as_ref());
+                    (
+                        msg.task_id.as_ref().map(|t| t.as_ref().to_owned()),
+                        msg.context_id.as_ref().map(|c| c.as_ref().to_owned()),
+                    )
+                } else {
+                    let first = p.artifact_updates_slice().first();
+                    (
+                        first
+                            .filter(|u| !u.task_id.0.is_empty())
+                            .map(|u| u.task_id.0.clone()),
+                        first
+                            .filter(|u| !u.context_id.0.is_empty())
+                            .map(|u| u.context_id.0.clone()),
+                    )
+                }
             }
             TypedRequest::GetTask(p) => (Some(p.id.clone()), None),
             TypedRequest::CancelTask(p) => (Some(p.id.clone()), None),

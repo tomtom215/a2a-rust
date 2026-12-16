@@ -57,11 +57,10 @@ impl JsonRpcDispatcher {
             return BeforeRpcAction::Immediate(resp);
         }
 
-        // Serve the agent card at the well-known discovery path (spec §8.2),
-        // plus `/.well-known/agent.json` when `compat-v0` is configured.
-        // This must be handled before JSON-RPC body parsing: every method on
-        // this path is the card's to answer (`405` for all but GET and HEAD).
+        // Serve the agent card at the well-known discovery paths AND root
+        // `GET|HEAD /` (while `POST /` continues to JSON-RPC dispatch).
         if super::super::well_known::is_card_path(req.uri().path(), &self.config.supported_versions)
+            || super::super::well_known::is_root_card_request(req.method(), req.uri().path())
         {
             let call = crate::rpc_span::CardCall::start(
                 self.handler.inbound_trace_policy,
@@ -96,6 +95,29 @@ impl JsonRpcDispatcher {
                 negotiated,
                 is_head,
             };
+        }
+
+        // Serve the AI Catalog at `/.well-known/ai-catalog.json`.
+        if req.uri().path() == super::super::well_known::AI_CATALOG_PATH {
+            let is_head = *req.method() == hyper::Method::HEAD;
+            let mut resp = self.catalog_handler.as_ref().map_or_else(
+                || {
+                    const MISSING_BODY: &[u8] = br#"{"error":"ai catalog not configured"}"#;
+                    json_response(404, MISSING_BODY.to_vec())
+                },
+                |h| {
+                    let out = if is_head {
+                        h.handle(req)
+                    } else {
+                        h.handle_with_body(req)
+                    };
+                    out.map(http_body_util::BodyExt::boxed)
+                },
+            );
+            if let Some(ref cors) = self.cors {
+                cors.apply_headers_for(&mut resp, request_origin);
+            }
+            return BeforeRpcAction::Immediate(resp);
         }
 
         // The probes, as the HTTP+JSON dispatcher answers them (DEC-11).

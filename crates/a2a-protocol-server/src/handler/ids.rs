@@ -43,7 +43,11 @@ pub(super) fn refuse_control_chars_in_push_config(
     config: &TaskPushNotificationConfig,
 ) -> ServerResult<()> {
     refuse_control_chars(config.id.as_deref().unwrap_or_default(), "id")?;
-    refuse_control_chars(config.task_id.as_deref().unwrap_or_default(), "taskId")
+    refuse_control_chars(config.task_id.as_deref().unwrap_or_default(), "taskId")?;
+    refuse_control_chars(
+        config.protocol_version.as_deref().unwrap_or_default(),
+        "protocolVersion",
+    )
 }
 
 /// The `contextId` filter of `ListTasks`: not stored, but handed to every

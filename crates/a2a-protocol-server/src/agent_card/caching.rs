@@ -47,9 +47,8 @@ pub(crate) fn card_body_and_etag(
     Ok((serde_json::to_vec(card)?, etag))
 }
 
-/// Serializes an already-constructed Agent Card JSON value and computes a
+/// Serializes an already-constructed JSON value and computes a
 /// deterministic weak `ETag` over its sorted keys.
-#[cfg(feature = "compat-v0")]
 pub(crate) fn value_body_and_etag(
     value: &serde_json::Value,
 ) -> serde_json::Result<(Vec<u8>, String)> {

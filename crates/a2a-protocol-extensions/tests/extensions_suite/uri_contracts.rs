@@ -56,6 +56,7 @@ use a2a_protocol_extensions::provenance::{
     ContentSignature, PROVENANCE_EXTENSION_URI, PROVENANCE_METADATA_KEY, Provenance,
     mark_ai_generated, provenance_of,
 };
+#[allow(deprecated)]
 use a2a_protocol_extensions::steering::{
     self, Delivery, Receipt, STEERING_EXTENSION_URI, STEERING_METADATA_KEY,
 };
@@ -286,6 +287,7 @@ fn lease_extension_contract() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn steering_extension_contract() {
     let mut message = Message::user_text("m1", "use the cheaper index").with_task_id("t-1");
     steering::declare(&mut message);

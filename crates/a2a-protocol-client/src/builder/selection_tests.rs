@@ -7,6 +7,8 @@
 //! version, bindings in unexpected case, and interfaces this build cannot
 //! construct (audit C10).
 
+#![allow(deprecated)]
+
 use a2a_protocol_types::{AgentCapabilities, AgentCard, AgentInterface};
 
 use super::ClientBuilder;

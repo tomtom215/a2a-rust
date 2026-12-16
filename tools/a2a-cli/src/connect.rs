@@ -39,6 +39,7 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// server agree on this string.
 const BINDING_WEBSOCKET_LEGACY: &str = "WEBSOCKET";
 
+#[allow(deprecated)]
 fn is_websocket_binding(binding: &str) -> bool {
     binding.eq_ignore_ascii_case(a2a_protocol_types::WEBSOCKET_BINDING_URI)
         || binding.eq_ignore_ascii_case(BINDING_WEBSOCKET_LEGACY)

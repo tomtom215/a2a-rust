@@ -6,6 +6,7 @@
 //! Agent card HTTP handlers (static, dynamic, and caching utilities).
 
 pub mod caching;
+pub mod catalog_handler;
 pub mod dynamic_handler;
 pub mod hot_reload;
 pub mod lint;
@@ -13,12 +14,85 @@ mod per_caller;
 mod sorted_json;
 pub mod static_handler;
 
+pub use catalog_handler::{StaticAiCatalogHandler, default_catalog_for_card};
 pub use dynamic_handler::{AgentCardProducer, DynamicAgentCardHandler};
 pub use hot_reload::HotReloadAgentCardHandler;
 pub use lint::{card_credentials, card_warnings};
 pub use per_caller::ExtendedCardProvider;
 pub(crate) use per_caller::for_caller;
 pub use static_handler::StaticAgentCardHandler;
+
+/// Negotiates the `Content-Type` for an Agent Card response from the request's
+/// `Accept` header.
+///
+/// Returns `application/a2a-agent-card+json` when `Accept` explicitly includes
+/// `application/a2a-agent-card+json` with a positive quality factor (`q > 0`)
+/// greater than or equal to any explicit `application/json` quality factor.
+/// Otherwise returns `application/json` for backwards compatibility with
+/// callers that send no `Accept`, `*/*`, or prefer `application/json`.
+#[must_use]
+pub fn negotiate_card_content_type(accept: Option<&str>) -> &'static str {
+    let Some(accept) = accept else {
+        return a2a_protocol_types::JSON_CONTENT_TYPE;
+    };
+    let mut card_q: Option<u16> = None;
+    let mut json_q: Option<u16> = None;
+    for range in accept.split(',') {
+        let mut parts = range.split(';');
+        let ty = parts.next().unwrap_or("").trim();
+        let q = parts
+            .find_map(|p| {
+                let (k, v) = p.split_once('=')?;
+                k.trim()
+                    .eq_ignore_ascii_case("q")
+                    .then(|| parse_q_value(v.trim()))
+            })
+            .unwrap_or(Some(1000));
+        let Some(q) = q else { continue };
+        if ty.eq_ignore_ascii_case(a2a_protocol_types::A2A_AGENT_CARD_CONTENT_TYPE) {
+            card_q = Some(card_q.map_or(q, |prev| prev.max(q)));
+        } else if ty.eq_ignore_ascii_case(a2a_protocol_types::JSON_CONTENT_TYPE) {
+            json_q = Some(json_q.map_or(q, |prev| prev.max(q)));
+        }
+    }
+    match (card_q, json_q) {
+        (Some(c), json) if c > 0 && c >= json.unwrap_or(0) => {
+            a2a_protocol_types::A2A_AGENT_CARD_CONTENT_TYPE
+        }
+        _ => a2a_protocol_types::JSON_CONTENT_TYPE,
+    }
+}
+
+/// Parses an RFC 9110 `qvalue` (`0`..`1` with up to 3 decimal digits) as
+/// thousandths (`0..=1000`), or `None` if malformed.
+fn parse_q_value(raw: &str) -> Option<u16> {
+    let (whole, frac) = match raw.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (raw, ""),
+    };
+    if frac.len() > 3 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match whole {
+        "1" => {
+            if frac.bytes().all(|b| b == b'0') {
+                Some(1000)
+            } else {
+                None
+            }
+        }
+        "0" => {
+            let mut val: u16 = 0;
+            let mut mult: u16 = 100;
+            for b in frac.bytes() {
+                val += u16::from(b - b'0') * mult;
+                mult /= 10;
+            }
+            Some(val)
+        }
+        _ => None,
+    }
+}
 
 /// CORS `Access-Control-Allow-Origin` header value for public agent cards.
 pub const CORS_ALLOW_ALL: &str = "*";

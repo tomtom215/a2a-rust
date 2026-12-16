@@ -164,7 +164,13 @@ pub(super) fn resend_under(
             record.id
         )));
     };
-    idempotency::set_key(&mut params.message, key)
+    let Some(msg) = params.message.as_mut() else {
+        return Err(ClientError::Config(format!(
+            "journal record {} cannot attach idempotency key to a message-less send",
+            record.id
+        )));
+    };
+    idempotency::set_key(msg, key)
         .map_err(|e| ClientError::Config(format!("journal record {}: {e}", record.id)))
 }
 
@@ -215,9 +221,10 @@ async fn begin_new_record(
     let Some((journal, owner, agent, fenced_spec)) = new_record else {
         return Ok(None);
     };
-    let key = idempotency::key_of(&params.message)
-        .ok()
-        .flatten()
+    let key = params
+        .message
+        .as_ref()
+        .and_then(|msg| idempotency::key_of(msg).ok().flatten())
         .map(str::to_owned);
     let mut record = journal::new_record(owner, agent, params.tenant.clone(), key)
         .with_group_id(snap.group_id.take());

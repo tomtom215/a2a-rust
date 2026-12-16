@@ -20,31 +20,40 @@ use std::time::Duration;
 use a2a_protocol_server::RequestContext;
 use a2a_protocol_server::streaming::EventQueueWriter;
 use a2a_protocol_types::artifact::Artifact;
-use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
+use a2a_protocol_types::error::{A2aError, A2aResult};
+use a2a_protocol_types::events::{StreamError, StreamResponse, TaskArtifactUpdateEvent};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
-use a2a_protocol_types::task::TaskState;
+use a2a_protocol_types::params::MessageSendParams;
+use a2a_protocol_types::task::{Task, TaskState};
 
 use crate::ItkExecutor;
 
 /// Every behaviour this agent implements, by prefix. Longest first, so that
 /// no prefix shadows a longer one that begins with it.
-const BEHAVIOURS: [&str; 16] = [
+const BEHAVIOURS: [&str; 24] = [
+    "tck-stream-input-required",
+    "tck-user-artifact-echo",
     "tck-artifact-file-url",
-    "tck-client-parse",
     "tck-message-response",
+    "tck-progress-update",
+    "tck-artifact-shared",
+    "tck-artifact-owned",
+    "tck-input-required",
+    "tck-stream-chunked",
     "tck-artifact-text",
     "tck-artifact-data",
     "tck-artifact-file",
     "tck-complete-task",
-    "tck-input-required",
-    "tck-stream-chunked",
     "tck-auth-required",
+    "tck-client-parse",
+    "tck-hold-working",
     "tck-long-running",
     "tck-task-failure",
-    "tck-reject-task",
     "tck-stream-basic",
+    "tck-reject-task",
+    "tck-live-reject",
     "tck-multi-turn",
+    "tck-live-echo",
     "tck-cancel",
 ];
 
@@ -68,7 +77,9 @@ fn prefix_of(text: &str) -> Option<&'static str> {
 /// message's own text, else from the first user message in the stored task's
 /// history that names one.
 pub(crate) fn behaviour(ctx: &RequestContext) -> Option<(&'static str, bool)> {
-    if let Some(p) = texts(&ctx.message).find_map(prefix_of) {
+    if let Some(user_msg) = ctx.user_message()
+        && let Some(p) = texts(user_msg).find_map(prefix_of)
+    {
         return Some((p, ctx.stored_task.is_some()));
     }
     let history = ctx.stored_task.as_ref()?.history.as_ref()?;
@@ -78,6 +89,56 @@ pub(crate) fn behaviour(ctx: &RequestContext) -> Option<(&'static str, bool)> {
         .flat_map(texts)
         .find_map(prefix_of)
         .map(|p| (p, true))
+}
+
+/// Returns the behaviour prefix associated with `task` from its history.
+fn task_behaviour(task: &Task) -> Option<&'static str> {
+    let history = task.history.as_ref()?;
+    history
+        .iter()
+        .filter(|m| m.role == MessageRole::User)
+        .flat_map(texts)
+        .find_map(prefix_of)
+}
+
+/// Ownership policy for client writes to existing artifacts:
+/// - `tck-artifact-shared` allows collaborative client updates to agent artifacts.
+/// - Everything else rejects client writes to non-user artifacts with `InvalidParamsError`.
+pub(crate) fn allow_user_artifact_update(
+    task: &Task,
+    existing: &Artifact,
+    _update: &TaskArtifactUpdateEvent,
+) -> A2aResult<()> {
+    if task_behaviour(task) == Some("tck-artifact-shared") {
+        return Ok(());
+    }
+    if existing.role != Some(MessageRole::User) {
+        return Err(A2aError::invalid_params(format!(
+            "artifact '{}' is owned by the agent and cannot be modified by the client",
+            existing.id
+        )));
+    }
+    Ok(())
+}
+
+/// Live-input admission policy for `tck-live-reject`: declines any uplink message
+/// containing the word `"reject"` (case-insensitive) with a caller-only `StreamError`.
+#[allow(clippy::result_large_err)]
+pub(crate) fn admit_live_input(task: &Task, params: &MessageSendParams) -> Result<(), StreamError> {
+    if task_behaviour(task) == Some("tck-live-reject")
+        && let Some(msg) = params.message.as_ref()
+        && texts(msg).any(|t| {
+            t.split_whitespace().any(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .eq_ignore_ascii_case("reject")
+            })
+        })
+    {
+        return Err(StreamError::new("INVALID_PARAMS")
+            .with_message("message declined by tck-live-reject")
+            .with_reference_id(msg.id.0.clone()));
+    }
+    Ok(())
 }
 
 fn agent_message(ctx: &RequestContext, text: &str) -> Message {
@@ -142,9 +203,7 @@ pub(crate) async fn run(
     match behaviour {
         "tck-client-parse" => {
             let parsed = match crate::acts_client_parse::request(&ctx.message) {
-                Ok((operation, payload)) => {
-                    crate::acts_client_parse::parse(&operation, payload).await
-                }
+                Ok(req) => crate::acts_client_parse::parse(req).await,
                 Err(e) => Err(e),
             };
             match parsed {
@@ -249,6 +308,125 @@ pub(crate) async fn run(
                 .await?;
             }
             status(ctx, queue, Completed, "stream complete").await
+        }
+        "tck-progress-update" => {
+            status(ctx, queue, Working, "progress step 1").await?;
+            status(ctx, queue, Working, "progress step 2").await?;
+            status(ctx, queue, Completed, "progress complete").await
+        }
+        "tck-hold-working" => {
+            let delay_ms = ctx
+                .user_message()
+                .and_then(|m| {
+                    texts(m)
+                        .next()
+                        .and_then(|t| t.split_whitespace().nth(1))
+                        .and_then(|s| s.parse::<u64>().ok())
+                })
+                .unwrap_or(5000);
+            tokio::select! {
+                () = ctx.cancellation_token.cancelled() => {
+                    status(ctx, queue, Canceled, "task canceled").await
+                }
+                () = tokio::time::sleep(Duration::from_millis(delay_ms)) => {
+                    status(ctx, queue, Completed, "hold complete").await
+                }
+            }
+        }
+        "tck-stream-input-required" if continuation => {
+            status(ctx, queue, Completed, "resumed and completed").await
+        }
+        "tck-stream-input-required" => status(ctx, queue, InputRequired, "waiting for input").await,
+        "tck-user-artifact-echo" => {
+            let done = ctx.user_message().is_some_and(|m| {
+                texts(m).any(|t| t.split_whitespace().any(|w| w.eq_ignore_ascii_case("done")))
+            });
+            if done {
+                return status(ctx, queue, Completed, "user artifact echo complete").await;
+            }
+            let received: Vec<&str> = ctx
+                .artifact_updates()
+                .iter()
+                .flat_map(|u| u.artifact.parts.iter().filter_map(Part::text_content))
+                .collect();
+            let reply = if received.is_empty() {
+                "no-artifact".to_owned()
+            } else {
+                format!("artifact-received:{}", received.join(", "))
+            };
+            status(ctx, queue, InputRequired, &reply).await
+        }
+        "tck-artifact-owned" | "tck-artifact-shared" => {
+            if continuation {
+                let done = ctx.user_message().is_some_and(|m| {
+                    texts(m).any(|t| t.split_whitespace().any(|w| w.eq_ignore_ascii_case("done")))
+                });
+                if done {
+                    return status(ctx, queue, Completed, "artifact task complete").await;
+                }
+                let received: Vec<&str> = ctx
+                    .artifact_updates()
+                    .iter()
+                    .flat_map(|u| u.artifact.parts.iter().filter_map(Part::text_content))
+                    .collect();
+                let reply = if received.is_empty() {
+                    "artifact updated".to_owned()
+                } else {
+                    format!("artifact-received:{}", received.join(", "))
+                };
+                return status(ctx, queue, InputRequired, &reply).await;
+            }
+            let art_id = ctx
+                .user_message()
+                .and_then(|m| {
+                    texts(m)
+                        .next()
+                        .and_then(|t| t.split_whitespace().nth(1))
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "agent-artifact".to_owned());
+            artifact(
+                ctx,
+                queue,
+                &art_id,
+                Part::text("agent content"),
+                false,
+                true,
+            )
+            .await?;
+            status(ctx, queue, InputRequired, "artifact written").await
+        }
+        "tck-live-echo" | "tck-live-reject" => {
+            let Some(inbox) = ctx.inbox() else {
+                return status(ctx, queue, Failed, "live inbox unavailable").await;
+            };
+            let mut accepted: usize = 0;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                tokio::select! {
+                    () = ctx.cancellation_token.cancelled() => {
+                        return status(ctx, queue, Canceled, "task canceled").await;
+                    }
+                    () = tokio::time::sleep_until(deadline) => {
+                        return status(ctx, queue, Completed, "live exchange timed out").await;
+                    }
+                    steered = inbox.recv() => {
+                        let Some(steered) = steered else {
+                            return status(ctx, queue, Completed, "live inbox closed").await;
+                        };
+                        if let Some(msg) = steered.user_message() {
+                            let is_done = texts(msg).any(|t| {
+                                t.split_whitespace().any(|w| w.eq_ignore_ascii_case("done"))
+                            });
+                            if is_done {
+                                return status(ctx, queue, Completed, "live-echo done").await;
+                            }
+                            accepted += 1;
+                            status(ctx, queue, Working, &format!("live-echo:{accepted}")).await?;
+                        }
+                    }
+                }
+            }
         }
         other => {
             status(

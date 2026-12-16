@@ -710,7 +710,9 @@ pub fn send_params_from_rest_json(value: &Value) -> CompatResult<MessageSendPara
 #[must_use]
 pub fn send_params_to_rest_json(params: &MessageSendParams) -> Value {
     let mut obj = Map::new();
-    obj.insert("message".into(), message_to_rest_json(&params.message));
+    if let Some(ref msg) = params.message {
+        obj.insert("message".into(), message_to_rest_json(msg));
+    }
     let mut cfg_obj = Map::new();
     let blocking = params
         .configuration

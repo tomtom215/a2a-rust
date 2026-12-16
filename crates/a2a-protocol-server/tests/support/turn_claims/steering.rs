@@ -10,6 +10,7 @@
 //! handed through the store and reaches the executor on the one that does;
 //! with the claim gone it is refused, not lost.
 
+#![allow(deprecated)]
 use std::sync::Mutex;
 
 use a2a_protocol_extensions::steering::{self, Delivery, Receipt};
@@ -90,7 +91,7 @@ fn steering_replica(
 
 fn steering_params(task: &Task, text: &str) -> MessageSendParams {
     let mut p = params(text, Some(task), false);
-    steering::declare(&mut p.message);
+    steering::declare(p.message.as_mut().unwrap());
     p.configuration = None;
     p
 }

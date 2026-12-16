@@ -364,7 +364,9 @@ async fn resolve_params_for_resend(
             .await;
         return Ok(None);
     };
-    strip_stale_lease(&mut params.message);
+    if let Some(msg) = params.message.as_mut() {
+        strip_stale_lease(msg);
+    }
     if let Some(snap) = fenced::decode_budget(record, shared.cipher.as_ref()).await? {
         let now = shared.now_ms();
         if snap.is_out_of_time(now) {
@@ -377,7 +379,9 @@ async fn resolve_params_for_resend(
                 record.id
             )));
         }
-        snap.remaining_at(now).attach(&mut params.message);
+        if let Some(msg) = params.message.as_mut() {
+            snap.remaining_at(now).attach(msg);
+        }
     }
     Ok(Some(params))
 }

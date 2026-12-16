@@ -146,7 +146,7 @@ struct V11StampState {
     last_updated_at: Option<String>,
     artifacts: std::collections::HashMap<
         a2a_protocol_types::artifact::ArtifactId,
-        (i64, a2a_protocol_types::message::MessageRole),
+        (i64, a2a_protocol_types::message::MessageRole, usize),
     >,
 }
 
@@ -158,6 +158,7 @@ struct V11Commit {
         a2a_protocol_types::artifact::ArtifactId,
         i64,
         a2a_protocol_types::message::MessageRole,
+        usize,
     )>,
 }
 
@@ -466,7 +467,9 @@ impl InMemoryQueueWriter {
                 .role
                 .filter(|r| *r != a2a_protocol_types::message::MessageRole::Unspecified)
                 .unwrap_or(a2a_protocol_types::message::MessageRole::Agent);
-            state.artifacts.insert(art.id.clone(), (start_gen, role));
+            state
+                .artifacts
+                .insert(art.id.clone(), (start_gen, role, art.parts.len()));
         }
     }
 
@@ -500,7 +503,7 @@ impl InMemoryQueueWriter {
             }
             StreamResponse::ArtifactUpdate(a) => {
                 let ts = monotonic_timestamp(a.artifact.updated_at.as_deref(), floor);
-                let (start_gen, role) = state
+                let (start_gen, role, prev_parts) = state
                     .artifacts
                     .get(&a.artifact.id)
                     .copied()
@@ -510,8 +513,13 @@ impl InMemoryQueueWriter {
                             .role
                             .filter(|r| *r != a2a_protocol_types::message::MessageRole::Unspecified)
                             .unwrap_or(a2a_protocol_types::message::MessageRole::Agent);
-                        (next_gen, r)
+                        (next_gen, r, 0)
                     });
+                let next_parts = if a.append == Some(true) {
+                    prev_parts.saturating_add(a.artifact.parts.len())
+                } else {
+                    a.artifact.parts.len()
+                };
                 a.generation = Some(next_gen);
                 a.artifact.start_generation = Some(start_gen);
                 a.artifact.end_generation = Some(next_gen);
@@ -520,7 +528,7 @@ impl InMemoryQueueWriter {
                 Some(V11Commit {
                     generation: next_gen,
                     updated_at: ts,
-                    artifact: Some((a.artifact.id.clone(), start_gen, role)),
+                    artifact: Some((a.artifact.id.clone(), start_gen, role, next_parts)),
                 })
             }
             StreamResponse::MessageUpdate(u) => {
@@ -575,8 +583,10 @@ impl InMemoryQueueWriter {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.generation = commit.generation;
                 state.last_updated_at = Some(commit.updated_at);
-                if let Some((art_id, start_gen, role)) = commit.artifact {
-                    state.artifacts.entry(art_id).or_insert((start_gen, role));
+                if let Some((art_id, start_gen, role, next_parts)) = commit.artifact {
+                    state
+                        .artifacts
+                        .insert(art_id, (start_gen, role, next_parts));
                 }
             }
         }
@@ -630,6 +640,45 @@ impl InMemoryQueueWriter {
     /// travels with the event, so no other memory is ordered against it.
     pub(crate) fn current_seq(&self) -> u64 {
         self.seq.load(Ordering::Relaxed)
+    }
+
+    /// The highest v1.1 generation this writer has committed so far.
+    pub(crate) fn current_generation(&self) -> i64 {
+        self.v11_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generation
+    }
+
+    /// Returns a snapshot of every artifact's `(creator_role, parts_len)` known
+    /// on this running turn (seeded from the stored task plus any artifact
+    /// updates written during this turn).
+    pub(crate) fn artifact_states(
+        &self,
+    ) -> std::collections::HashMap<
+        a2a_protocol_types::artifact::ArtifactId,
+        (a2a_protocol_types::message::MessageRole, usize),
+    > {
+        self.v11_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .artifacts
+            .iter()
+            .map(|(id, &(_, role, parts))| (id.clone(), (role, parts)))
+            .collect()
+    }
+
+    /// Writes `event` in order and returns the log sequence number assigned to
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same error as [`EventQueueWriter::write`].
+    pub(crate) async fn write_returning_seq(&self, event: StreamResponse) -> A2aResult<u64> {
+        let order = self.order.lock().await;
+        let expected_seq = self.seq.load(Ordering::Relaxed) + 1;
+        self.write_in_order(event, order).await?;
+        Ok(expected_seq)
     }
 
     /// Reports dropped events to `metrics` — see
@@ -1351,6 +1400,11 @@ pub struct InMemoryQueueReader {
     v11_subscriber: Option<crate::handler::generation_notify::V11SubscriberGuard>,
     /// Optional content-interceptor / stream-filter hook bound to the request.
     stream_filter: Option<Box<crate::plugin::BoundStreamFilter>>,
+    /// Task id bound to a live exchange stream, when opened via `SendLiveMessage`.
+    live_bound_task_id: Option<TaskId>,
+    /// Minimum exclusive generation floor for update events when resumed with
+    /// `last_seen_generation`.
+    min_generation: Option<i64>,
 }
 
 // Hand-written because `ReattachFn` is a boxed closure, which cannot derive
@@ -1661,6 +1715,27 @@ impl InMemoryQueueReader {
         self
     }
 
+    /// Attaches the bound task id for a `SendLiveMessage` downlink stream.
+    #[must_use]
+    pub(crate) fn with_live_bound_task_id(mut self, task_id: TaskId) -> Self {
+        self.live_bound_task_id = Some(task_id);
+        self
+    }
+
+    /// Returns the task id bound to this stream when opened via `SendLiveMessage`.
+    #[must_use]
+    pub(crate) const fn live_bound_task_id(&self) -> Option<&TaskId> {
+        self.live_bound_task_id.as_ref()
+    }
+
+    /// Suppresses update events with `generation <= floor` (and any `Task`
+    /// snapshot strictly below `floor`) on resumed subscriptions.
+    #[must_use]
+    pub(crate) const fn with_min_generation(mut self, floor: i64) -> Self {
+        self.min_generation = Some(floor);
+        self
+    }
+
     /// Returns the negotiated [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
     /// for this stream subscriber (`F-019`).
     #[must_use]
@@ -1727,7 +1802,18 @@ impl InMemoryQueueReader {
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
             v11_subscriber: None,
             stream_filter: None,
+            live_bound_task_id: None,
+            min_generation: None,
         }
+    }
+
+    /// Creates a reader backed by an already-closed broadcast channel with no
+    /// initial snapshot event (for resumed subscriptions that skip the initial
+    /// `Task` snapshot when no turn queue is currently active).
+    pub(crate) fn closed_without_snapshot() -> Self {
+        let (tx, rx) = broadcast::channel(1);
+        drop(tx);
+        Self::new(rx)
     }
 
     /// Sets a pending first event to be yielded before broadcast events.
@@ -1840,6 +1926,8 @@ impl InMemoryQueueReader {
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
             v11_subscriber: None,
             stream_filter: None,
+            live_bound_task_id: None,
+            min_generation: None,
         }
     }
 
@@ -1878,6 +1966,8 @@ impl InMemoryQueueReader {
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
             v11_subscriber: None,
             stream_filter: None,
+            live_bound_task_id: None,
+            min_generation: None,
         }
     }
 }
@@ -1919,6 +2009,25 @@ impl EventQueueReader for InMemoryQueueReader {
                         hold.advance(self.owed_after());
                     }
                     continue;
+                }
+                if let Some(floor) = self.min_generation {
+                    let stale = match &frame.event {
+                        StreamResponse::StatusUpdate(u) => u.generation.is_some_and(|g| g <= floor),
+                        StreamResponse::ArtifactUpdate(u) => {
+                            u.generation.is_some_and(|g| g <= floor)
+                        }
+                        StreamResponse::MessageUpdate(u) => {
+                            u.generation.is_some_and(|g| g <= floor)
+                        }
+                        StreamResponse::Task(t) => t.generation.is_some_and(|g| g < floor),
+                        _ => false,
+                    };
+                    if stale {
+                        if let Some(hold) = &self.hold {
+                            hold.advance(self.owed_after());
+                        }
+                        continue;
+                    }
                 }
                 if let Some(filter) = &self.stream_filter {
                     match filter.apply(frame.event).await {

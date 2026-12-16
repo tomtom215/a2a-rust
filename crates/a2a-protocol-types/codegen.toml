@@ -552,14 +552,11 @@ aliases = ["task_view"]
 [messages.SendMessageRequest]
 derives = ["Debug", "Clone", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
-doc_append = "Context is given by `message.context_id`, as the proto defines it."
-
-[messages.SendMessageRequest.fields.message]
-type = "crate::message::Message"
-why = "kept non-optional while client-written artifact-only requests remain unimplemented"
+doc_append = "Context is given by `message.context_id`, or by `artifact_updates` for artifact-only updates to an existing task."
 
 [messages.SendMessageRequest.fields.artifact_updates]
 aliases = ["artifact_updates"]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_send_artifact_updates\""]
 
 [messages.StreamRequest]
 derives = ["Clone", "Serialize"]

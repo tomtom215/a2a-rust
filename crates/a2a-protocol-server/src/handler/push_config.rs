@@ -26,6 +26,7 @@ use super::locks::KeyKind;
 pub(super) fn unset_proto3_defaults(config: &mut TaskPushNotificationConfig) {
     super::helpers::unset_if_empty(&mut config.id);
     super::helpers::unset_if_empty(&mut config.token);
+    super::helpers::unset_if_empty(&mut config.protocol_version);
 }
 
 /// `InvalidParams` when a field the proto marks REQUIRED is empty. On gRPC
@@ -82,6 +83,23 @@ impl RequestHandler {
             return Err(ServerError::PushNotSupported);
         };
         super::ids::refuse_control_chars_in_push_config(&config)?;
+        if let Some(ref pv) = config.protocol_version {
+            let supported = match a2a_protocol_types::ProtocolVersion::parse(pv) {
+                Some(
+                    a2a_protocol_types::ProtocolVersion::V1_0
+                    | a2a_protocol_types::ProtocolVersion::V1_1,
+                ) => true,
+                #[cfg(feature = "compat-v0")]
+                Some(a2a_protocol_types::ProtocolVersion::V0_3) => true,
+                _ => false,
+            };
+            if !supported {
+                return Err(ServerError::InvalidField {
+                    field: "protocolVersion".into(),
+                    message: format!("unsupported or invalid push protocolVersion '{pv}'"),
+                });
+            }
+        }
         // a2a.proto marks `url` REQUIRED (spec §5.7). A JSON request without
         // the key is refused when it is read; an empty one, which is how an
         // absent string arrives over gRPC, reached the task lookup first and
@@ -233,6 +251,11 @@ impl RequestHandler {
                                 message: "taskId is required for CreateTaskPushNotificationConfig"
                                     .into(),
                             });
+                        }
+                        #[cfg(feature = "compat-v0")]
+                        if config.protocol_version.is_none() && call_ctx.protocol_version().is_v0()
+                        {
+                            config.protocol_version = Some("0.3".to_owned());
                         }
                         self.validate_and_store_push_config(config).await
                     }
@@ -1598,5 +1621,49 @@ mod tests {
             result.is_err(),
             "get_push_config for missing config should hit error metrics path"
         );
+    }
+
+    #[tokio::test]
+    async fn push_config_protocol_version_validation_is_fail_closed() {
+        let handler = make_push_handler();
+        save_task(&handler, "task-pv").await;
+
+        for bad in ["0.1", "0.2", "9.9", "not-a-version"] {
+            let mut cfg = make_push_config("task-pv");
+            cfg.protocol_version = Some(bad.to_owned());
+            let err = handler
+                .on_create_push_config(cfg, None)
+                .await
+                .expect_err("unsupported protocol_version must be rejected");
+            assert!(
+                matches!(err, ServerError::InvalidField { ref field, .. } if field == "protocolVersion"),
+                "{bad}: expected InvalidField(protocolVersion), got {err:?}"
+            );
+        }
+
+        let mut cfg_v03 = make_push_config("task-pv");
+        cfg_v03.protocol_version = Some("0.3".to_owned());
+        let res_v03 = handler.on_create_push_config(cfg_v03, None).await;
+        #[cfg(feature = "compat-v0")]
+        assert_eq!(
+            res_v03
+                .expect("0.3 push config allowed under compat-v0")
+                .protocol_version
+                .as_deref(),
+            Some("0.3")
+        );
+        #[cfg(not(feature = "compat-v0"))]
+        assert!(
+            matches!(res_v03, Err(ServerError::InvalidField { ref field, .. }) if field == "protocolVersion"),
+            "0.3 push config must fail closed without compat-v0, got {res_v03:?}"
+        );
+
+        for ok in ["1.0", "1.1"] {
+            let mut cfg = make_push_config("task-pv");
+            cfg.id = Some(format!("cfg-{ok}"));
+            cfg.protocol_version = Some(ok.to_owned());
+            let saved = handler.on_create_push_config(cfg, None).await.unwrap();
+            assert_eq!(saved.protocol_version.as_deref(), Some(ok));
+        }
     }
 }

@@ -593,8 +593,11 @@ mod conv {
                     blocking: true,
                 }),
             };
+            let msg = params
+                .message
+                .ok_or_else(|| ConvertError::missing("sendMessageRequest.message"))?;
             Ok(Self {
-                request: Some(params.message.try_into()?),
+                request: Some(msg.try_into()?),
                 configuration,
                 metadata: opt_json_to_struct(params.metadata)?,
             })

@@ -446,6 +446,23 @@ impl AgentExecutor for ItkExecutor {
             Ok(())
         })
     }
+
+    fn allow_user_artifact_update(
+        &self,
+        task: &a2a_protocol_types::task::Task,
+        existing: &a2a_protocol_types::artifact::Artifact,
+        update: &a2a_protocol_types::events::TaskArtifactUpdateEvent,
+    ) -> A2aResult<()> {
+        acts::allow_user_artifact_update(task, existing, update)
+    }
+
+    fn admit_live_input(
+        &self,
+        task: &a2a_protocol_types::task::Task,
+        params: &MessageSendParams,
+    ) -> Result<(), a2a_protocol_types::events::StreamError> {
+        acts::admit_live_input(task, params)
+    }
 }
 
 // ── Server wiring ────────────────────────────────────────────────────────────
@@ -461,9 +478,16 @@ fn build_card(http_port: u16, grpc_port: u16) -> AgentCard {
         let mut assembled = AgentCard::new(
             "a2a-rust ITK current agent",
             "0.7.0",
-            AgentInterface::new(http_url.clone(), "JSONRPC").with_protocol_version("1.0"),
+            AgentInterface::new(http_url.clone(), "JSONRPC").with_protocol_version("1.1"),
         )
         .with_description("ITK traversal agent built on a2a-protocol-server/client")
+        .with_interface(
+            AgentInterface::new(http_url.clone(), "HTTP+JSON").with_protocol_version("1.1"),
+        )
+        .with_interface(AgentInterface::new(grpc_url.clone(), "GRPC").with_protocol_version("1.1"))
+        .with_interface(
+            AgentInterface::new(http_url.clone(), "JSONRPC").with_protocol_version("1.0"),
+        )
         .with_interface(
             AgentInterface::new(http_url.clone(), "HTTP+JSON").with_protocol_version("1.0"),
         )
@@ -553,7 +577,11 @@ async fn main() {
         builder
             .with_agent_card(card)
             .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new())
-            .with_push_sender(a2a_protocol_server::push::HttpPushSender::new().allow_private_urls().allow_http())
+            .with_push_sender(
+                a2a_protocol_server::push::HttpPushSender::new()
+                    .allow_private_urls()
+                    .allow_http(),
+            )
             .build()
             .expect("build handler"),
     );
@@ -561,13 +589,27 @@ async fn main() {
     let http_addr = serve::serve_http(Arc::clone(&handler), http_port)
         .await
         .expect("bind http port");
-    let grpc = GrpcDispatcher::new(Arc::clone(&handler), GrpcConfig::default());
-    let grpc_addr = grpc
-        .serve_with_addr(("127.0.0.1", grpc_port))
+    let grpc_cfg = GrpcConfig::default().with_supported_versions([
+        a2a_protocol_types::ProtocolVersion::V1_0,
+        a2a_protocol_types::ProtocolVersion::V1_1,
+    ]);
+    let grpc = GrpcDispatcher::new(Arc::clone(&handler), grpc_cfg);
+    let grpc_listener = tokio::net::TcpListener::bind(("127.0.0.1", grpc_port))
         .await
         .expect("bind grpc port");
+    let grpc_addr = grpc_listener.local_addr().expect("grpc local addr");
+    let (grpc_stop_tx, grpc_stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let grpc_task = tokio::spawn(async move {
+        let _ = grpc
+            .serve_with_shutdown(grpc_listener, async move {
+                let _ = grpc_stop_rx.await;
+            })
+            .await;
+    });
 
     println!("itk-current-agent: http={http_addr} grpc={grpc_addr}");
     // Until SIGTERM or Ctrl+C, so `_telemetry` is dropped, and flushed.
     a2a_protocol_server::shutdown_signal().await;
+    let _ = grpc_stop_tx.send(());
+    let _ = grpc_task.await;
 }

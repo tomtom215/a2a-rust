@@ -39,7 +39,20 @@ pub fn of_turn(
     continued: Option<&Task>,
     context_id: &str,
 ) -> ServerResult<(Lineage, bool)> {
-    let claimed = Lineage::read(message).map_err(ServerError::Protocol)?;
+    of_turn_opt(Some(message), continued, context_id)
+}
+
+/// Optional-message variant of [`of_turn`] supporting artifact-only
+/// continuations that carry no user message.
+pub fn of_turn_opt(
+    message: Option<&Message>,
+    continued: Option<&Task>,
+    context_id: &str,
+) -> ServerResult<(Lineage, bool)> {
+    let claimed = match message {
+        Some(msg) => Lineage::read(msg).map_err(ServerError::Protocol)?,
+        None => None,
+    };
     let Some(task) = continued else {
         return Ok(claimed.map_or_else(
             || (Lineage::origin(context_id), false),

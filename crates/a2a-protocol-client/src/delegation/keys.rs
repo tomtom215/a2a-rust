@@ -31,10 +31,13 @@ use crate::error::{ClientError, ClientResult};
 
 /// Gives `params` a fresh key when it has none; whether it did.
 pub(super) fn add_key(params: &mut MessageSendParams) -> bool {
-    let added = matches!(idempotency::key_of(&params.message), Ok(None));
+    let Some(msg) = params.message.as_mut() else {
+        return false;
+    };
+    let added = matches!(idempotency::key_of(msg), Ok(None));
     if added {
         // A fresh key is 64 hex digits, always valid, so this cannot fail.
-        let _ = idempotency::set_key(&mut params.message, &fresh_key());
+        let _ = idempotency::set_key(msg, &fresh_key());
     }
     added
 }
@@ -56,14 +59,17 @@ impl Delegation {
                     && idempotency::refuses_keys(&e) =>
             {
                 trace_debug!("delegation: the agent cannot honour keys; sending without one");
-                idempotency::remove_key(&mut params.message);
+                if let Some(msg) = params.message.as_mut() {
+                    idempotency::remove_key(msg);
+                }
                 client.stream_message(params.clone()).await?
             }
             Err(e) => return Err(e),
         };
-        let idempotency_key = idempotency::key_of(&params.message)
-            .ok()
-            .flatten()
+        let idempotency_key = params
+            .message
+            .as_ref()
+            .and_then(|msg| idempotency::key_of(msg).ok().flatten())
             .map(str::to_owned);
         Ok(Self {
             client,
@@ -83,7 +89,7 @@ impl Delegation {
             resumed_at: None,
             opened_at: Some(tokio::time::Instant::now()),
             events_since_open: 0,
-            message: Some(params.message),
+            message: params.message,
             context_id: None,
             handed_back: false,
             continued: 0,

@@ -8,6 +8,7 @@
 //! own tests, and the grace and drain are
 //! `graceful_shutdown_bindings/websocket.rs`.
 
+#![allow(deprecated)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use a2a_protocol_server::WebSocketDispatcher;

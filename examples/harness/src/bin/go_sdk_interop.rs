@@ -234,7 +234,7 @@ async fn check_errors(tally: &mut Tally, client: &A2aClient) {
     );
 
     let mut orphan = make_send_params("continue");
-    orphan.message.task_id = Some("does-not-exist".into());
+    orphan.message.as_mut().unwrap().task_id = Some("does-not-exist".into());
     let stream = tokio::time::timeout(CALL_BUDGET, async {
         let mut stream = client.stream_message(orphan).await?;
         match stream.next().await {

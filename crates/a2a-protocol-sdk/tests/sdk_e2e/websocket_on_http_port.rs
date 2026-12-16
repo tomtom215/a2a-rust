@@ -9,6 +9,7 @@
 //! `a2a-protocol-server/tests/websocket_on_http_port.rs`.
 
 #![cfg(feature = "websocket")]
+#![allow(deprecated)]
 
 use std::sync::Arc;
 

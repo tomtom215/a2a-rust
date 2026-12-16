@@ -4,6 +4,7 @@
 //! What bounds a steering message, what it is not, and a turn ending under it
 //! (ADR 0036).
 
+#![allow(deprecated)]
 use std::sync::Arc;
 
 use a2a_protocol_extensions::steering::{self, Delivery, Receipt};
@@ -351,8 +352,11 @@ async fn a_message_that_finds_the_turn_ended_is_refused_and_not_counted_delivere
     assert_eq!(inbox.close(), 0, "the turn's executor has returned");
 
     let mut params = steering_to(&id.0, "too late");
-    a2a_protocol_extensions::idempotency::set_key(&mut params.message, "0123456789abcdef0123")
-        .unwrap();
+    a2a_protocol_extensions::idempotency::set_key(
+        params.message.as_mut().unwrap(),
+        "0123456789abcdef0123",
+    )
+    .unwrap();
     let refused = send(&rig.handler, params.clone()).await;
     match &refused {
         Err(error @ ServerError::Overloaded(text)) => {

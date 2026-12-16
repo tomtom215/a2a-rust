@@ -10,6 +10,7 @@
 //! routes through the same handler methods the JSON-RPC and REST bindings
 //! use, and converts the domain result back into protobuf.
 
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -149,6 +150,114 @@ fn reader_to_native_stream(
             let failed = failed.unwrap_or_else(|| A2aError::internal(status.message()));
             let _ = subscriber.tx.send(Err(status)).await;
             break StreamOutcome::Failed(failed);
+        }
+    }));
+    Box::pin(ReceiverStream::new(rx))
+}
+
+/// Drives a full-duplex gRPC `SendLiveMessage` exchange: delivers downlink
+/// events from `reader` while concurrently accepting subsequent uplink
+/// `StreamRequest` frames on `inbound` and routing any caller-only
+/// `StreamError` back solely on this stream.
+fn live_duplex_stream(
+    handler: Arc<RequestHandler>,
+    task_id: Option<a2a_protocol_types::task::TaskId>,
+    bound_tenant: Option<String>,
+    mut reader: crate::streaming::InMemoryQueueReader,
+    mut inbound: tonic::Streaming<apb::StreamRequest>,
+    headers: HashMap<String, String>,
+    capacity: usize,
+) -> NativeStream {
+    use crate::streaming::EventQueueReader;
+    let (tx, rx) = mpsc::channel(capacity.max(1));
+    let subscriber = crate::streaming::subscribers::Subscriber::new(reader.protocol_version(), tx);
+    tokio::spawn(crate::rpc_span::spanning_stream(async move {
+        let mut uplink_open = true;
+        loop {
+            enum Step {
+                Abandoned,
+                Uplink(Result<Option<apb::StreamRequest>, Status>),
+                Downlink(
+                    Option<a2a_protocol_types::error::A2aResult<crate::streaming::StreamEvent>>,
+                ),
+            }
+
+            let step = tokio::select! {
+                biased;
+                () = subscriber.tx.closed() => Step::Abandoned,
+                msg = inbound.message(), if uplink_open => Step::Uplink(msg),
+                next = reader.read() => Step::Downlink(next),
+            };
+
+            match step {
+                Step::Abandoned => break StreamOutcome::Abandoned,
+                Step::Uplink(Ok(Some(pb_req))) => {
+                    let outcome = match a2a_protocol_types::params::StreamRequest::try_from(pb_req)
+                    {
+                        Ok(mut req) => {
+                            if let Some(ref bound) = task_id {
+                                match crate::handler::bind_duplex_uplink_tenant(
+                                    &mut req,
+                                    bound_tenant.as_deref(),
+                                ) {
+                                    Ok(()) => handler
+                                        .on_send_live_uplink(bound, req, Some(&headers))
+                                        .await
+                                        .map(|_| ()),
+                                    Err(se) => Err(se),
+                                }
+                            } else {
+                                Err(
+                                    a2a_protocol_types::events::StreamError::new("INVALID_REQUEST")
+                                        .with_message("live exchange has no bound task"),
+                                )
+                            }
+                        }
+                        Err(conv_err) => Err(a2a_protocol_types::events::StreamError::new(
+                            "INVALID_PARAMS",
+                        )
+                        .with_message(conv_err.to_string())),
+                    };
+                    if let Err(stream_err) = outcome
+                        && let Ok(item) = apb::StreamResponse::try_from(
+                            a2a_protocol_types::events::StreamResponse::Error(stream_err),
+                        )
+                        && subscriber.tx.send(Ok(item)).await.is_err()
+                    {
+                        break StreamOutcome::Abandoned;
+                    }
+                }
+                Step::Uplink(Ok(None) | Err(_)) => {
+                    // Client half-close ends only the uplink; downlink continues
+                    // until the task reaches a terminal state.
+                    uplink_open = false;
+                }
+                Step::Downlink(Some(Ok(event))) => {
+                    if !subscriber.accepts(&event.event) {
+                        continue;
+                    }
+                    match apb::StreamResponse::try_from(event.event) {
+                        Ok(item) => {
+                            if subscriber.tx.send(Ok(item)).await.is_err() {
+                                break StreamOutcome::Abandoned;
+                            }
+                        }
+                        Err(e) => {
+                            let status = bad_response(e);
+                            let failed = A2aError::internal(status.message());
+                            let _ = subscriber.tx.send(Err(status)).await;
+                            break StreamOutcome::Failed(failed);
+                        }
+                    }
+                }
+                Step::Downlink(Some(Err(e))) => {
+                    let status =
+                        server_error_to_status(&crate::error::ServerError::Protocol(e.clone()));
+                    let _ = subscriber.tx.send(Err(status)).await;
+                    break StreamOutcome::Failed(e);
+                }
+                Step::Downlink(None) => break StreamOutcome::Completed,
+            }
         }
     }));
     Box::pin(ReceiverStream::new(rx))
@@ -355,11 +464,66 @@ impl A2aService for A2aServiceImpl {
 
     async fn send_live_message(
         &self,
-        _request: Request<tonic::Streaming<apb::StreamRequest>>,
+        request: Request<tonic::Streaming<apb::StreamRequest>>,
     ) -> Result<Response<Self::SendLiveMessageStream>, Status> {
-        Err(Status::unimplemented(
-            "SendLiveMessage is not yet supported",
-        ))
+        let (headers, mut inbound) = self.admit("SendLiveMessage", request, Ok).await?;
+        let capacity = self.config.stream_channel_capacity;
+
+        // Read the opening StreamRequest frame before opening the downlink.
+        // Spec §10.4.12: if the client half-closes before sending a request,
+        // the server ends the call with status OK.
+        let first_pb = match inbound.message().await {
+            Ok(Some(msg)) => msg,
+            Ok(None) => {
+                let empty: NativeStream = Box::pin(tokio_stream::empty());
+                return Ok(self.finish_response(&headers, empty));
+            }
+            Err(status) => return Err(self.finish_status(&headers, status)),
+        };
+
+        let first_req = match a2a_protocol_types::params::StreamRequest::try_from(first_pb) {
+            Ok(req) => req,
+            Err(unreadable) => {
+                let status = self
+                    .refuse_unreadable("SendLiveMessage", &headers, unreadable)
+                    .await;
+                return Err(self.finish_status(&headers, status));
+            }
+        };
+
+        let bound_tenant = crate::handler::stream_request_tenant(&first_req);
+
+        self.rpc_span("SendLiveMessage", &headers)
+            .run_with(
+                self.handler.on_send_live_open(first_req, Some(&headers)),
+                |out| match out {
+                    Ok(crate::handler::LiveOpenResult::Stream { task_id, reader }) => {
+                        let stream = live_duplex_stream(
+                            Arc::clone(&self.handler),
+                            task_id,
+                            bound_tenant,
+                            reader,
+                            inbound,
+                            headers.clone(),
+                            capacity,
+                        );
+                        Ok(self.finish_response(&headers, stream))
+                    }
+                    Ok(crate::handler::LiveOpenResult::Error(stream_err)) => {
+                        match apb::StreamResponse::try_from(
+                            a2a_protocol_types::events::StreamResponse::Error(stream_err),
+                        ) {
+                            Ok(item) => {
+                                let stream: NativeStream = Box::pin(tokio_stream::once(Ok(item)));
+                                Ok(self.finish_response(&headers, stream))
+                            }
+                            Err(e) => Err(self.finish_status(&headers, bad_response(e))),
+                        }
+                    }
+                    Err(e) => Err(self.finish_status(&headers, server_error_to_status(&e))),
+                },
+            )
+            .await
     }
 
     // ── Task lifecycle ───────────────────────────────────────────────────

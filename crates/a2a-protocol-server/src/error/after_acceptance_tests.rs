@@ -167,7 +167,7 @@ impl crate::push::PushSender for Accepts {
 }
 
 fn with_inline_push(mut params: MessageSendParams, task: Option<&str>) -> MessageSendParams {
-    params.message.task_id = task.map(TaskId::new);
+    params.message.as_mut().unwrap().task_id = task.map(TaskId::new);
     params.configuration = Some(
         SendMessageConfiguration::new().with_task_push_notification_config(
             TaskPushNotificationConfig::for_url("https://example.com/hook"),

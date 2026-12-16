@@ -442,9 +442,13 @@ impl GrpcDispatcher {
     pub fn well_known_card_service(&self) -> Option<super::WellKnownCard> {
         let card =
             crate::dispatch::well_known::card_handler(&self.handler, self.agent_card_max_age)?;
-        #[cfg_attr(not(feature = "compat-v0"), allow(unused_mut))]
         let mut wk =
             super::WellKnownCard::new(card, self.handler.inbound_trace_policy, self.serves_tls());
+        if let Some(catalog) =
+            crate::dispatch::well_known::catalog_handler(&self.handler, self.agent_card_max_age)
+        {
+            wk = wk.with_catalog(Arc::new(catalog));
+        }
         #[cfg(feature = "compat-v0")]
         if self
             .config

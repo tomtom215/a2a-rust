@@ -66,7 +66,7 @@ pub async fn a_retry_while_its_send_waits_on_another_replica_is_not_replayed(db:
 
     let task = send(&a, params("hold", None, true)).await.expect("A opens");
     let mut keyed = params("more", Some(&task), true);
-    keyed.message.metadata = Some(serde_json::json!({
+    keyed.message.as_mut().unwrap().metadata = Some(serde_json::json!({
         a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY: uuid::Uuid::new_v4().to_string(),
     }));
     let (first, retry) = tokio::join!(send(&b, keyed.clone()), async {
@@ -102,7 +102,7 @@ pub async fn a_retry_while_its_send_runs_on_another_replica_is_replayed(db: &imp
     })
     .await;
     let mut keyed = params("hold", Some(&task), true);
-    keyed.message.metadata = Some(serde_json::json!({
+    keyed.message.as_mut().unwrap().metadata = Some(serde_json::json!({
         a2a_protocol_extensions::idempotency::IDEMPOTENCY_METADATA_KEY: uuid::Uuid::new_v4().to_string(),
     }));
     send(&a, keyed.clone()).await.expect("the send runs on A");

@@ -174,6 +174,7 @@ pub struct RequestHandlerBuilder {
     push_outbox: Option<Arc<dyn crate::push::outbox::PushOutbox>>,
     interceptors: ServerInterceptorChain,
     agent_card: CardSetting,
+    ai_catalog: Option<a2a_protocol_types::ai_catalog::AiCatalog>,
     extended_agent_card: Option<Box<AgentCard>>,
     extended_card_provider: Option<Arc<dyn crate::agent_card::ExtendedCardProvider>>,
     executor_timeout: Option<Duration>,
@@ -267,6 +268,7 @@ impl RequestHandlerBuilder {
             push_outbox: None,
             interceptors: ServerInterceptorChain::new(),
             agent_card: CardSetting::Unset,
+            ai_catalog: None,
             extended_agent_card: None,
             extended_card_provider: None,
             executor_timeout: Some(DEFAULT_EXECUTOR_TIMEOUT),
@@ -978,6 +980,17 @@ impl RequestHandlerBuilder {
     #[must_use]
     pub fn with_extended_agent_card(mut self, card: AgentCard) -> Self {
         self.extended_agent_card = Some(Box::new(card));
+        self
+    }
+
+    /// Sets an explicit [`AiCatalog`](a2a_protocol_types::ai_catalog::AiCatalog)
+    /// served at `/.well-known/ai-catalog.json`.
+    ///
+    /// When omitted, HTTP dispatchers automatically synthesize a single-entry
+    /// catalog from the configured public [`AgentCard`].
+    #[must_use]
+    pub fn with_ai_catalog(mut self, catalog: a2a_protocol_types::ai_catalog::AiCatalog) -> Self {
+        self.ai_catalog = Some(catalog);
         self
     }
 
@@ -1695,17 +1708,17 @@ impl RequestHandlerBuilder {
                 );
             }
             if self.steering.is_some() {
+                #[allow(deprecated)]
+                let uri = a2a_protocol_extensions::steering::STEERING_EXTENSION_URI.to_owned();
                 wanted.push(
-                    AgentExtension::new(
-                        a2a_protocol_extensions::steering::STEERING_EXTENSION_URI.to_owned(),
-                    )
-                    .with_description(
-                        "A message to a running task, naming it and this extension, is \
+                    AgentExtension::new(uri)
+                        .with_description(
+                            "A message to a running task, naming it and this extension, is \
                          put in the inbox of the turn that runs it instead of being \
                          refused; the response says where it went."
-                            .to_owned(),
-                    )
-                    .with_required(false),
+                                .to_owned(),
+                        )
+                        .with_required(false),
                 );
             }
             wanted.extend(crate::handler::budget::always_declared());
@@ -1980,6 +1993,7 @@ impl RequestHandlerBuilder {
             },
             interceptors,
             agent_card,
+            ai_catalog: self.ai_catalog,
             extended_agent_card,
             extended_card_provider: self.extended_card_provider,
             advertised_extensions: wanted,
@@ -2237,6 +2251,7 @@ impl std::fmt::Debug for RequestHandlerBuilder {
             .field("agent_card", &s.card_setting())
             .field("extended_card", &s.extended_agent_card.is_some())
             .field("card_provider", &s.extended_card_provider.is_some())
+            .field("ai_catalog", &s.ai_catalog.is_some())
             .field("executor_timeout", &s.executor_timeout)
             .field("queue_capacity", &s.event_queue_capacity)
             .field("max_event_size", &s.max_event_size)

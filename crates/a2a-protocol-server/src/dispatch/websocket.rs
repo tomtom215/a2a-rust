@@ -576,6 +576,7 @@ impl WebSocketDispatcher {
         stop: impl std::future::Future<Output = ()>,
         conns: &Connections,
     ) {
+        #[allow(deprecated)]
         self.handler
             .warn_if_undeclared(a2a_protocol_types::WEBSOCKET_BINDING_URI);
         let mut stop = std::pin::pin!(stop);
@@ -1252,6 +1253,11 @@ struct Connection {
     /// Cancelled when a write timed out: the peer is not reading, so the
     /// connection is over and the read loop ends instead of waiting behind it.
     dead: tokio_util::sync::CancellationToken,
+    /// Active full-duplex `SendLiveMessage` exchanges on this connection, keyed
+    /// by JSON-RPC `id` string so subsequent uplink frames reusing that `id`
+    /// route directly to the bound `(task_id, tenant)`.
+    live_exchanges:
+        tokio::sync::Mutex<HashMap<String, (a2a_protocol_types::task::TaskId, Option<String>)>>,
 }
 
 impl Connection {
@@ -1261,6 +1267,7 @@ impl Connection {
             activity: ActivityClock::new(),
             write_timeout,
             dead: tokio_util::sync::CancellationToken::new(),
+            live_exchanges: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -1393,7 +1400,7 @@ async fn process_ws_message(
     let reply = (!rpc_req.id.is_absent()).then_some(&writer);
 
     match rpc_req.method.as_str() {
-        "SendStreamingMessage" | "SubscribeToTask" if reply.is_none() => {
+        "SendStreamingMessage" | "SubscribeToTask" | "SendLiveMessage" if reply.is_none() => {
             let _: Result<(), ServerError> = ws_span(handler, &rpc_req, headers)
                 .run(async {
                     Err(ServerError::UnsupportedOperation(format!(
@@ -1408,6 +1415,9 @@ async fn process_ws_message(
         }
         "SendStreamingMessage" => {
             dispatch_send_message(handler, &rpc_req, true, headers, id, reply).await;
+        }
+        "SendLiveMessage" => {
+            dispatch_live_message(handler, &rpc_req, headers, id, &writer).await;
         }
         "GetTask" => {
             dispatch_simple(handler, &rpc_req, id, headers, reply, |h, p, hdr| {
@@ -1594,6 +1604,112 @@ async fn dispatch_send_message(
             Err(e) => send_json(writer, &JsonRpcErrorResponse::new(id, ws_error(&e))).await,
         },
         Ok(SendMessageResult::Stream(reader)) => stream_events(writer, reader, id, end).await,
+        Err(e) => {
+            send_error(writer, id, &e).await;
+        }
+    }
+}
+
+/// Dispatches a `SendLiveMessage` frame over WebSocket.
+///
+/// WebSocket is a native full-duplex transport (spec §3.1.12): a new `id`
+/// opens a live exchange bound to the task created or named by its opening
+/// `request` or `subscribe`, and subsequent frames reusing that `id` route as
+/// duplex uplinks to the bound `(task_id, tenant)` (returning any per-request
+/// `StreamError` solely on that `id` without terminating the exchange).
+async fn dispatch_live_message(
+    handler: &RequestHandler,
+    rpc_req: &JsonRpcRequest,
+    headers: &HashMap<String, String>,
+    id: JsonRpcId,
+    writer: &WsSink,
+) {
+    let id_key = id
+        .as_ref()
+        .and_then(|v| serde_json::to_string(v).ok())
+        .unwrap_or_default();
+
+    let mut params: a2a_protocol_types::params::StreamRequest =
+        match parse_params(handler, rpc_req, headers).await {
+            Ok(p) => p,
+            Err(e) => {
+                send_error(writer, id, &e).await;
+                return;
+            }
+        };
+
+    // If this `id` already belongs to an open live exchange on this connection,
+    // treat this frame as a duplex uplink frame on that exchange.
+    let existing_bound = if id_key.is_empty() {
+        None
+    } else {
+        writer.live_exchanges.lock().await.get(&id_key).cloned()
+    };
+    if let Some((bound_task_id, bound_tenant)) = existing_bound {
+        let outcome =
+            match crate::handler::bind_duplex_uplink_tenant(&mut params, bound_tenant.as_deref()) {
+                Ok(()) => handler
+                    .on_send_live_uplink(&bound_task_id, params, Some(headers))
+                    .await
+                    .map(|_| ()),
+                Err(se) => Err(se),
+            };
+        if let Err(stream_err) = outcome {
+            let event = a2a_protocol_types::events::StreamResponse::Error(stream_err);
+            if let Ok(result) = result_value(&event) {
+                let resp = JsonRpcSuccessResponse {
+                    jsonrpc: JsonRpcVersion,
+                    id,
+                    result,
+                };
+                send_json(writer, &resp).await;
+            }
+        }
+        return;
+    }
+
+    let bound_tenant = crate::handler::stream_request_tenant(&params);
+    let call = handler.on_send_live_open(params, Some(headers));
+    let (outcome, end) = ws_span(handler, rpc_req, headers)
+        .run_with(call, |out| {
+            let streams = matches!(out, Ok(crate::handler::LiveOpenResult::Stream { .. }));
+            (out, streams.then(StreamEnd::claim).flatten())
+        })
+        .await;
+    match outcome {
+        Ok(crate::handler::LiveOpenResult::Stream { task_id, reader }) => {
+            if let Some(ref tid) = task_id
+                && !id_key.is_empty()
+            {
+                writer
+                    .live_exchanges
+                    .lock()
+                    .await
+                    .insert(id_key.clone(), (tid.clone(), bound_tenant));
+            }
+            stream_events(writer, reader, id, end).await;
+            if !id_key.is_empty() {
+                writer.live_exchanges.lock().await.remove(&id_key);
+            }
+        }
+        Ok(crate::handler::LiveOpenResult::Error(stream_err)) => {
+            let event = a2a_protocol_types::events::StreamResponse::Error(stream_err);
+            if let Ok(result) = result_value(&event) {
+                let resp = JsonRpcSuccessResponse {
+                    jsonrpc: JsonRpcVersion,
+                    id: id.clone(),
+                    result,
+                };
+                send_json(writer, &resp).await;
+            }
+            // Close the client's streaming entry cleanly after an opening StreamError.
+            let done = JsonRpcSuccessResponse {
+                jsonrpc: JsonRpcVersion,
+                id,
+                result: serde_json::json!({"status": "stream_complete"}),
+            };
+            send_json(writer, &done).await;
+        }
         Err(e) => {
             send_error(writer, id, &e).await;
         }

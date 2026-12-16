@@ -18,7 +18,7 @@ use crate::streaming::EventStream;
 ///
 /// Per-request values in `params.configuration` take precedence over
 /// client-level defaults so callers can override on a per-call basis.
-fn apply_client_config(params: &mut MessageSendParams, config: &ClientConfig) {
+pub(super) fn apply_client_config(params: &mut MessageSendParams, config: &ClientConfig) {
     // Not `SendMessageConfiguration::default()`, whose `["text/plain"]` kept
     // the client's own modes off every request without a configuration.
     let cfg = params.configuration.get_or_insert_with(|| {
@@ -64,7 +64,7 @@ impl A2aClient {
     /// capability as much as `CreateTaskPushNotificationConfig` does; a
     /// conformant agent refuses it with the same error (spec §3.3.4). Its
     /// webhook URL gets the same §13.2 check `create_push_config` applies.
-    fn require_inline_push_declared(
+    pub(super) fn require_inline_push_declared(
         &self,
         params: &MessageSendParams,
         method: &str,
@@ -76,6 +76,17 @@ impl A2aClient {
         {
             self.require_declared(crate::declared::Capability::PushNotifications, method)?;
             self.check_webhook_url(&push.url)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_user_artifacts_declared(
+        &self,
+        params: &MessageSendParams,
+        method: &str,
+    ) -> ClientResult<()> {
+        if !params.artifact_updates_slice().is_empty() {
+            self.require_declared(crate::declared::Capability::UserArtifacts, method)?;
         }
         Ok(())
     }
@@ -174,6 +185,7 @@ impl A2aClient {
     ) -> ClientResult<SendMessageResponse> {
         const METHOD: &str = "SendMessage";
         require_well_formed(&params)?;
+        self.require_user_artifacts_declared(&params, METHOD)?;
         self.require_inline_push_declared(&params, METHOD)?;
 
         // B-11: a long turn behind a load balancer. `stream_message` applies
@@ -240,6 +252,7 @@ impl A2aClient {
         const METHOD: &str = "SendStreamingMessage";
         self.require_declared(crate::declared::Capability::Streaming, METHOD)?;
         require_well_formed(&params)?;
+        self.require_user_artifacts_declared(&params, METHOD)?;
         self.require_inline_push_declared(&params, METHOD)?;
 
         params.tenant = self.tenant_or_default(params.tenant.take())?;
@@ -313,13 +326,24 @@ pub(crate) fn require_well_formed(params: &MessageSendParams) -> ClientResult<()
             a2a_protocol_types::error::A2aError::invalid_params(why),
         ))
     };
-    if params.message.id.0.trim().is_empty() {
-        return refuse(
-            "message.messageId is empty; a message needs an id (a2a.proto Message.message_id)",
-        );
+    let updates = params.artifact_updates_slice();
+    if params.message.is_none() && updates.is_empty() {
+        return refuse("send request must include either message or non-empty artifactUpdates");
     }
-    if params.message.parts.is_empty() {
-        return refuse("message.parts is empty; a message needs at least one part (spec §5.7)");
+    if let Some(ref msg) = params.message {
+        if msg.id.0.trim().is_empty() {
+            return refuse(
+                "message.messageId is empty; a message needs an id (a2a.proto Message.message_id)",
+            );
+        }
+        if msg.parts.is_empty() {
+            return refuse("message.parts is empty; a message needs at least one part (spec §5.7)");
+        }
+    }
+    for update in updates {
+        if update.artifact.id.0.trim().is_empty() {
+            return refuse("artifactUpdates[].artifact.artifactId must not be empty");
+        }
     }
     Ok(())
 }

@@ -76,10 +76,10 @@ fn key_changed(held_by: &MessageId, task: &TaskId) -> ServerError {
 }
 
 /// The fingerprint a keyed send's claim binds (`handler::messaging::fingerprint`).
-fn fingerprint_of(params: &MessageSendParams) -> RequestFingerprint {
+fn fingerprint_of(message: &Message, params: &MessageSendParams) -> RequestFingerprint {
     super::fingerprint::of_send(
         &crate::store::tenant::TenantContext::partition(),
-        &params.message,
+        message,
         params.configuration.as_ref(),
     )
 }
@@ -111,7 +111,9 @@ impl RequestHandler {
         task_id: &TaskId,
         context_lock: Option<&mut ContextLock>,
     ) -> ServerResult<SendKey> {
-        let message = &params.message;
+        let Some(message) = params.message.as_ref() else {
+            return Ok(SendKey::Absent);
+        };
         let Some(key) = self.send_key_of(message)? else {
             return Ok(SendKey::Absent);
         };
@@ -125,7 +127,7 @@ impl RequestHandler {
                 )),
             ));
         };
-        let fingerprint = fingerprint_of(params);
+        let fingerprint = fingerprint_of(message, params);
         let claim = idem
             .claim_idempotency_key_for(key, &message.id, task_id, &fingerprint)
             .await
@@ -194,7 +196,9 @@ impl RequestHandler {
         &self,
         params: &MessageSendParams,
     ) -> ServerResult<Option<Box<Task>>> {
-        let message = &params.message;
+        let Some(message) = params.message.as_ref() else {
+            return Ok(None);
+        };
         let Some(key) = self.send_key_of(message)? else {
             return Ok(None);
         };
@@ -209,7 +213,7 @@ impl RequestHandler {
             return Ok(None);
         };
         let holder_pending = holder.pending;
-        match holder.answer(&message.id, Some(&fingerprint_of(params))) {
+        match holder.answer(&message.id, Some(&fingerprint_of(message, params))) {
             IdempotencyClaim::Replay(task_id) => {
                 let task = self
                     .await_claimed_task(key, &task_id, holder_pending)

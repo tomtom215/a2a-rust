@@ -5,6 +5,7 @@
 //! is refused, what is delivered, and what a peer that does not ask for it
 //! keeps getting.
 
+#![allow(deprecated)]
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -417,7 +418,7 @@ async fn a_message_naming_another_context_is_refused_and_delivers_nothing() {
     let rig = rig(Mode::Block, Some(SteeringConfig::new()));
     let id = start(&rig).await;
     let mut params = steering_to(&id.0, "x");
-    params.message.context_id = Some("another-context".into());
+    params.message.as_mut().unwrap().context_id = Some("another-context".into());
     let refused = send(&rig.handler, params).await;
     assert!(
         matches!(refused, Err(ServerError::InvalidParams(_))),

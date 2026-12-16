@@ -195,20 +195,26 @@ impl StaticAgentCardHandler {
         if !super::performs(req.method()) {
             return super::method_not_allowed();
         }
+        let accept = crate::dispatch::field_value(req.headers(), "accept");
+        let content_type = super::negotiate_card_content_type(accept.as_deref());
         let result = check_conditional(req, &self.etag, &self.last_modified);
         match result {
             ConditionalResult::NotModified => self.not_modified_response(),
-            ConditionalResult::SendFull => self.full_response(strip_body),
+            ConditionalResult::SendFull => self.full_response(strip_body, content_type),
         }
     }
 
     /// Handles a request without conditional headers (legacy compatibility).
     #[must_use]
     pub fn handle_unconditional(&self) -> hyper::Response<Full<Bytes>> {
-        self.full_response(false)
+        self.full_response(false, a2a_protocol_types::JSON_CONTENT_TYPE)
     }
 
-    fn full_response(&self, is_head: bool) -> hyper::Response<Full<Bytes>> {
+    fn full_response(
+        &self,
+        is_head: bool,
+        content_type: &'static str,
+    ) -> hyper::Response<Full<Bytes>> {
         let body = if is_head {
             Bytes::new()
         } else {
@@ -216,14 +222,19 @@ impl StaticAgentCardHandler {
         };
         let mut builder = hyper::Response::builder()
             .status(200)
-            .header("content-type", "application/json")
+            .header("content-type", content_type)
             .header("content-length", self.card_json.len())
             .header("access-control-allow-origin", CORS_ALLOW_ALL)
             .header("etag", &self.etag)
             .header("last-modified", &self.last_modified)
             .header("cache-control", self.cache_config.header_value());
+        // RFC 9110 §12.5.5: the response's `Content-Type` is negotiated from
+        // `Accept`, so `Vary` MUST always name `Accept` regardless of which
+        // media type won so shared caches do not cross-serve representations.
         if let Some(vary) = self.vary {
-            builder = builder.header("vary", vary);
+            builder = builder.header("vary", format!("{vary}, Accept"));
+        } else {
+            builder = builder.header("vary", "Accept");
         }
         builder
             .body(Full::new(body))
@@ -237,7 +248,9 @@ impl StaticAgentCardHandler {
             .header("last-modified", &self.last_modified)
             .header("cache-control", self.cache_config.header_value());
         if let Some(vary) = self.vary {
-            builder = builder.header("vary", vary);
+            builder = builder.header("vary", format!("{vary}, Accept"));
+        } else {
+            builder = builder.header("vary", "Accept");
         }
         builder
             .body(Full::new(Bytes::new()))

@@ -7,12 +7,14 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use a2a_protocol_types::events::TaskArtifactUpdateEvent;
 use a2a_protocol_types::message::Message;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-/// A steering message as the executor receives it: the message, and who sent
-/// it as authentication established.
+/// A live input or steering message as the executor receives it: the message
+/// (when present), any client-written artifact updates, and who sent it as
+/// authentication established.
 ///
 /// The text has no more authority than its sender has over the task, which is
 /// the authority of any other message sent to it
@@ -20,24 +22,92 @@ use tokio::sync::Notify;
 /// approval. Treat it as the user text it is.
 ///
 /// [`docs/injection-containment.md`]: https://github.com/tomtom215/a2a-rust/blob/main/docs/injection-containment.md
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Steered {
     /// The message, as sent and validated.
+    ///
+    /// When [`artifact_only`](Self::artifact_only) is `true`, this holds a
+    /// synthetic placeholder message; prefer [`user_message`](Self::user_message)
+    /// when handling requests that may carry only artifact updates.
     pub message: Message,
     /// The caller's authenticated identity
     /// ([`CallContext::caller_identity`](crate::CallContext::caller_identity)),
     /// when authentication established one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Client-written artifact updates delivered alongside (or without)
+    /// [`message`](Self::message), with server-assigned ids, generation, role,
+    /// and timestamps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifact_updates: Vec<TaskArtifactUpdateEvent>,
+    /// `true` when this delivery carried only client-written artifact updates
+    /// and no user message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub artifact_only: bool,
 }
 
 impl Steered {
-    /// A steering message from `from`.
+    /// A steering or live message from `from`.
     #[must_use]
     pub const fn new(message: Message, from: Option<String>) -> Self {
-        Self { message, from }
+        Self {
+            message,
+            from,
+            artifact_updates: Vec::new(),
+            artifact_only: false,
+        }
+    }
+
+    /// An artifact-only live update from `from`.
+    #[must_use]
+    pub fn artifact_only(
+        artifact_updates: Vec<TaskArtifactUpdateEvent>,
+        from: Option<String>,
+    ) -> Self {
+        Self {
+            message: Message::user_text("artifact-only-update", ""),
+            from,
+            artifact_updates,
+            artifact_only: true,
+        }
+    }
+
+    /// Attaches client-written artifact updates to this delivery.
+    #[must_use]
+    pub fn with_artifact_updates(mut self, artifact_updates: Vec<TaskArtifactUpdateEvent>) -> Self {
+        self.artifact_updates = artifact_updates;
+        self
+    }
+
+    /// Returns the user message when this delivery included one (`None` for
+    /// artifact-only deliveries).
+    #[must_use]
+    pub const fn user_message(&self) -> Option<&Message> {
+        if self.artifact_only {
+            None
+        } else {
+            Some(&self.message)
+        }
+    }
+
+    /// Returns any client-written artifact updates delivered with this entry.
+    #[must_use]
+    pub fn artifact_updates(&self) -> &[TaskArtifactUpdateEvent] {
+        &self.artifact_updates
+    }
+}
+
+impl PartialEq for Steered {
+    fn eq(&self, other: &Self) -> bool {
+        self.message == other.message
+            && self.from == other.from
+            && self.artifact_only == other.artifact_only
+            && self.artifact_updates.len() == other.artifact_updates.len()
+            && (self.artifact_updates.is_empty()
+                || serde_json::to_value(&self.artifact_updates).ok()
+                    == serde_json::to_value(&other.artifact_updates).ok())
     }
 }
 
@@ -82,7 +152,44 @@ pub struct Inbox {
 #[derive(Debug, Default)]
 struct State {
     queue: VecDeque<Steered>,
+    reserved: usize,
     closed: bool,
+}
+
+/// An atomically reserved slot in a running turn's [`Inbox`].
+///
+/// Dropping the reservation without calling [`commit`](Self::commit) releases
+/// the slot immediately so no capacity leaks on error or cancellation.
+pub(crate) struct InboxReservation<'a> {
+    inbox: &'a Inbox,
+    committed: bool,
+}
+
+impl InboxReservation<'_> {
+    /// Commits `steered` into the reserved slot and wakes a waiting reader.
+    ///
+    /// If the turn closed between reservation and commit, the slot is released
+    /// without pushing.
+    pub(crate) fn commit(mut self, steered: Steered) {
+        let mut state = self.inbox.lock();
+        state.reserved = state.reserved.saturating_sub(1);
+        self.committed = true;
+        if state.closed {
+            return;
+        }
+        state.queue.push_back(steered);
+        drop(state);
+        self.inbox.ready.notify_one();
+    }
+}
+
+impl Drop for InboxReservation<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            let mut state = self.inbox.lock();
+            state.reserved = state.reserved.saturating_sub(1);
+        }
+    }
 }
 
 impl Inbox {
@@ -112,13 +219,31 @@ impl Inbox {
         if state.closed {
             return Err(Refused::Closed);
         }
-        if state.queue.len() >= self.capacity {
+        if state.queue.len().saturating_add(state.reserved) >= self.capacity {
             return Err(Refused::Full);
         }
         state.queue.push_back(steered);
         drop(state);
         self.ready.notify_one();
         Ok(())
+    }
+
+    /// Atomically reserves a slot in the inbox before publishing live events,
+    /// so a full inbox refuses the request cleanly without mutating task state,
+    /// generation, or subscriber streams.
+    pub(crate) fn try_reserve(&self) -> Result<InboxReservation<'_>, Refused> {
+        let mut state = self.lock();
+        if state.closed {
+            return Err(Refused::Closed);
+        }
+        if state.queue.len().saturating_add(state.reserved) >= self.capacity {
+            return Err(Refused::Full);
+        }
+        state.reserved = state.reserved.saturating_add(1);
+        Ok(InboxReservation {
+            inbox: self,
+            committed: false,
+        })
     }
 
     /// The oldest message, if there is one. Never waits.
@@ -334,5 +459,32 @@ mod tests {
             serde_json::from_value::<Steered>(wire).expect("reads"),
             anonymous
         );
+    }
+
+    #[test]
+    fn try_reserve_enforces_capacity_releases_on_drop_and_commits() {
+        let inbox = Inbox::new(2);
+        let r1 = inbox.try_reserve().expect("slot 1");
+        let r2 = inbox.try_reserve().expect("slot 2");
+        assert!(matches!(inbox.try_reserve(), Err(Refused::Full)));
+        assert_eq!(inbox.try_push(steered("x")), Err(Refused::Full));
+
+        // Dropping r2 releases its reserved slot immediately.
+        drop(r2);
+        assert_eq!(inbox.try_push(steered("direct")), Ok(()));
+        assert!(matches!(inbox.try_reserve(), Err(Refused::Full)));
+
+        // Committing r1 delivers into its reserved slot without overflowing.
+        r1.commit(steered("reserved"));
+        assert_eq!(inbox.try_recv().map(|s| id(&s)).as_deref(), Some("direct"));
+        assert_eq!(
+            inbox.try_recv().map(|s| id(&s)).as_deref(),
+            Some("reserved")
+        );
+        assert_eq!(inbox.try_recv(), None);
+
+        // Closed inbox refuses try_reserve.
+        inbox.close();
+        assert!(matches!(inbox.try_reserve(), Err(Refused::Closed)));
     }
 }

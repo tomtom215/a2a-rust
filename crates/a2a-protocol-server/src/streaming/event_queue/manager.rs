@@ -588,6 +588,16 @@ impl EventQueueManager {
         })
     }
 
+    /// Returns the active [`InMemoryQueueWriter`] for `task_id` in the current
+    /// partition, if a turn is currently running.
+    pub(crate) async fn writer(&self, task_id: &TaskId) -> Option<Arc<InMemoryQueueWriter>> {
+        let map = self.writers.read().await;
+        TenantContext::with_partition(|partition| {
+            map.get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                .map(Arc::clone)
+        })
+    }
+
     /// A receiver on the task's live queue, the exact position it attached
     /// after (see [`InMemoryQueueWriter::attach`]), and the queue's mark of
     /// how far its events are stored, or `None` when the task has no queue.

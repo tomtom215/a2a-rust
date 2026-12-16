@@ -61,6 +61,16 @@ pub const A2A_VERSION: &str = "1.0";
 /// `Accept` prefers `application/json` or asks only for `text/event-stream`.
 pub const A2A_CONTENT_TYPE: &str = "application/a2a+json";
 
+/// The A2A Agent Card media type (spec §8.3).
+///
+/// Returned by Agent Card discovery endpoints when the client's `Accept` header
+/// requests or prefers `application/a2a-agent-card+json`, and used as the entry
+/// `type` in AI Catalog documents (`/.well-known/ai-catalog.json`).
+pub const A2A_AGENT_CARD_CONTENT_TYPE: &str = "application/a2a-agent-card+json";
+
+/// The well-known path for AI Catalog discovery.
+pub const AI_CATALOG_PATH: &str = "/.well-known/ai-catalog.json";
+
 /// This project's identifier for its §12 WebSocket binding, as
 /// [`AgentInterface::protocol_binding`](crate::agent_card::AgentInterface).
 ///
@@ -90,6 +100,10 @@ pub const A2A_CONTENT_TYPE: &str = "application/a2a+json";
 /// a card should accept the legacy `"WEBSOCKET"` spelling as well: it is what
 /// this project emitted before 0.11.0 and what other implementations of the
 /// same binding may still emit.
+#[deprecated(
+    since = "0.17.0",
+    note = "proprietary WebSocket binding URI; prefer A2A v1.1 SendLiveMessage over standard bindings"
+)]
 pub const WEBSOCKET_BINDING_URI: &str = "https://a2a-rust.com/bindings/websocket/v1";
 
 /// Content type emitted by the JSON-RPC binding, and by the HTTP+JSON binding
@@ -149,6 +163,7 @@ impl std::fmt::Debug for RedactedLen {
 }
 
 pub mod agent_card;
+pub mod ai_catalog;
 pub mod artifact;
 pub mod auth_rejection;
 pub mod cipher;
@@ -189,6 +204,7 @@ mod kani_proofs;
 // ── Flat re-exports ───────────────────────────────────────────────────────────
 
 pub use agent_card::{AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill};
+pub use ai_catalog::{AI_CATALOG_SPEC_VERSION, AiCatalog, AiCatalogEntry, AiCatalogHost};
 pub use artifact::{Artifact, ArtifactId};
 pub use auth_rejection::{AuthRejection, AuthRejectionKind};
 pub use bytes::Bytes;

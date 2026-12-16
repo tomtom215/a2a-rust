@@ -12,6 +12,8 @@
 //! is the error you get. The reply says where the message went and never that
 //! the executor acted on it ([`Steering`]).
 
+#![allow(deprecated)]
+
 use std::sync::Arc;
 
 use a2a_protocol_extensions::idempotency;

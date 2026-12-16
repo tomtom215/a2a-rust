@@ -648,6 +648,61 @@ pub fn send_response_from_v03_json(value: &Value) -> CompatResult<SendMessageRes
     }
 }
 
+/// Converts a [`StreamResponse`] into a bare A2A v0.3.0 `Task` JSON payload
+/// (`{"kind": "task", ...}`) for v0.3 push notification webhook delivery.
+///
+/// When `task_snapshot` is provided for the same task, its full state
+/// (`artifacts`, `history`, `metadata`) is preserved while applying the
+/// event's status or artifact update so every webhook delivery reflects the
+/// current event as a complete v0.3 `Task`.
+#[must_use]
+pub fn stream_response_to_v03_task_json(
+    event: &StreamResponse,
+    task_snapshot: Option<&Task>,
+) -> Value {
+    match event {
+        StreamResponse::Task(t) => task_to_v03_json(t),
+        StreamResponse::StatusUpdate(ev) => {
+            let mut task = task_snapshot
+                .filter(|t| t.id == ev.task_id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    Task::new(ev.task_id.clone(), ev.context_id.clone(), ev.status.clone())
+                });
+            task.status = ev.status.clone();
+            task_to_v03_json(&task)
+        }
+        StreamResponse::ArtifactUpdate(ev) => {
+            let mut task = task_snapshot
+                .filter(|t| t.id == ev.task_id)
+                .cloned()
+                .unwrap_or_else(|| {
+                    Task::new(
+                        ev.task_id.clone(),
+                        ev.context_id.clone(),
+                        TaskStatus::new(TaskState::Working),
+                    )
+                });
+            let artifacts = task.artifacts.get_or_insert_with(Vec::new);
+            if let Some(existing) = artifacts.iter_mut().find(|a| a.id == ev.artifact.id) {
+                if ev.append != Some(true) && existing.parts.is_empty() {
+                    *existing = ev.artifact.clone();
+                }
+            } else {
+                artifacts.push(ev.artifact.clone());
+            }
+            task_to_v03_json(&task)
+        }
+        StreamResponse::Message(m) => {
+            task_snapshot.map_or_else(|| message_to_v03_json(m), task_to_v03_json)
+        }
+        StreamResponse::MessageUpdate(ev) => {
+            task_snapshot.map_or_else(|| message_to_v03_json(&ev.message), task_to_v03_json)
+        }
+        StreamResponse::Error(err) => serde_json::to_value(err).unwrap_or(Value::Null),
+    }
+}
+
 /// Converts a v1.0 [`StreamResponse`] into an unwrapped A2A v0.3.0 JSON-RPC SSE
 /// event object with `"kind"` discriminator and computed `"final"` boolean on
 /// status updates.
@@ -1016,7 +1071,9 @@ pub fn send_params_from_v03_json(value: &Value) -> CompatResult<MessageSendParam
 #[must_use]
 pub fn send_params_to_v03_json(params: &MessageSendParams) -> Value {
     let mut obj = Map::new();
-    obj.insert("message".into(), message_to_v03_json(&params.message));
+    if let Some(ref msg) = params.message {
+        obj.insert("message".into(), message_to_v03_json(msg));
+    }
     if let Some(ref cfg) = params.configuration {
         let mut cfg_obj = Map::new();
         if !cfg.accepted_output_modes.is_empty() {

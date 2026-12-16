@@ -155,7 +155,8 @@ async fn executor_failures_inner() -> Result<String, String> {
     // A follow-up on the failed task is refused: the retry is a new task.
     let failed_id = first_failed_id.ok_or("no task failed, so the injector did not fire")?;
     let mut follow_up = send_params("try again on the same task");
-    follow_up.message.task_id = Some(a2a_protocol_types::task::TaskId::new(failed_id.clone()));
+    follow_up.message.as_mut().unwrap().task_id =
+        Some(a2a_protocol_types::task::TaskId::new(failed_id.clone()));
     match client.send_message(follow_up).await {
         Ok(_) => {
             return Err(format!(

@@ -179,7 +179,7 @@ pub use catalog::{OriginPinnedJkuResolver, VerifiedAgentCatalog};
 pub use client::A2aClient;
 pub use config::{ClientConfig, GrpcBareAddressScheme};
 pub use credential_preflight::CredentialPreflight;
-pub use discovery::resolve_agent_card;
+pub use discovery::{resolve_agent_card, resolve_agent_cards_from_catalog, resolve_ai_catalog};
 pub use error::{ClientError, ClientResult, RefusalTrust};
 pub use interceptor::{CallInterceptor, ClientRequest, ClientResponse, InterceptorChain};
 pub use message_id::new_message_id;
@@ -188,7 +188,10 @@ pub use otel_baggage::{BaggagePolicy, Propagators};
 #[cfg(feature = "tls-rustls")]
 pub use pool::{HttpPool, HttpPoolBuilder};
 pub use retry::{RetryBudget, RetryPolicy};
-pub use streaming::{EventStream, GenerationObservation, GenerationTracker};
+pub use streaming::{
+    EventStream, GenerationObservation, GenerationTracker, LiveSession, LiveUplink,
+    LiveUplinkHandle,
+};
 #[cfg(feature = "tls-rustls")]
 pub use tls::{PostQuantumTlsPolicy, TlsConfigBuilder, TlsNegotiationReport, TlsPolicyError};
 pub use token_provider::{

@@ -9,6 +9,7 @@
 //! `AgentCard`". A listener serving a binding the card does not declare is
 //! reported when it starts.
 
+#![allow(deprecated)]
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
 
 use crate::builder::RequestHandlerBuilder;

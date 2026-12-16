@@ -27,6 +27,8 @@ pub enum SubscribeMethod {
     /// Send `POST` per §11.3.2 prose; retry once with `GET` on HTTP `405`.
     #[default]
     PostWithGetFallback,
+    /// Send `GET` per A2A v1.1 / `a2a.proto` `google.api.http`; retry once with `POST` on HTTP `405`.
+    GetWithPostFallback,
     /// Always send `POST` per §11.3.2 prose (no fallback).
     PostOnly,
     /// Always send `GET` per `a2a.proto` `google.api.http` / grpc-gateway.
@@ -37,17 +39,30 @@ impl RestTransport {
     /// Configures the HTTP verb strategy used for `SubscribeToTask`
     /// (`/tasks/{id}:subscribe`).
     ///
-    /// Defaults to [`SubscribeMethod::PostWithGetFallback`].
+    /// Defaults to [`SubscribeMethod::PostWithGetFallback`] on A2A `1.0` / `0.3`
+    /// and [`SubscribeMethod::GetWithPostFallback`] on A2A `>= 1.1`.
     #[must_use]
     pub fn with_subscribe_method(mut self, method: SubscribeMethod) -> Self {
-        Arc::make_mut(&mut self.inner).subscribe_method = method;
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.subscribe_method = method;
+        inner.subscribe_method_explicit = true;
         self
     }
 
-    /// Returns the configured `SubscribeToTask` HTTP verb strategy.
+    /// Returns the effective `SubscribeToTask` HTTP verb strategy.
+    ///
+    /// When [`with_subscribe_method`](Self::with_subscribe_method) was not
+    /// explicitly called and the negotiated protocol version is `>= 1.1`,
+    /// defaults to [`SubscribeMethod::GetWithPostFallback`].
     #[must_use]
     pub fn subscribe_method(&self) -> SubscribeMethod {
-        self.inner.subscribe_method
+        if self.inner.subscribe_method_explicit {
+            self.inner.subscribe_method
+        } else if self.inner.protocol_version.supports_message_updates() {
+            SubscribeMethod::GetWithPostFallback
+        } else {
+            self.inner.subscribe_method
+        }
     }
 }
 
@@ -85,6 +100,12 @@ pub(super) fn route_for(method: &str) -> Option<Route> {
         "SendStreamingMessage" => Some(Route {
             http_method: HttpMethod::Post,
             path_template: "/message:stream",
+            path_params: &[],
+            streaming: true,
+        }),
+        "SendLiveMessage" => Some(Route {
+            http_method: HttpMethod::Post,
+            path_template: "/message:live",
             path_params: &[],
             streaming: true,
         }),

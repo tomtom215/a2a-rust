@@ -27,9 +27,32 @@ use crate::handler::RequestHandler;
 /// The well-known path of the agent card (spec §8.2).
 pub const PATH: &str = "/.well-known/agent-card.json";
 
+/// The well-known AI Catalog discovery path.
+pub const AI_CATALOG_PATH: &str = a2a_protocol_types::AI_CATALOG_PATH;
+
 /// The legacy A2A `v0.1` / `v0.2` / `v0.3` discovery fallback path.
 #[cfg(feature = "compat-v0")]
 pub const LEGACY_PATH: &str = "/.well-known/agent.json";
+
+/// Returns `true` if `req` is a `GET` or `HEAD` to `"/"` requesting root
+/// Agent Card discovery (`GET {agentUrl}`).
+#[must_use]
+pub(crate) fn is_root_card_request(method: &hyper::Method, path: &str) -> bool {
+    path == "/" && matches!(*method, hyper::Method::GET | hyper::Method::HEAD)
+}
+
+/// Builds a [`StaticAiCatalogHandler`](crate::agent_card::StaticAiCatalogHandler)
+/// from `handler`'s effective AI catalog (explicit or derived from its public
+/// agent card).
+pub(crate) fn catalog_handler(
+    handler: &crate::handler::RequestHandler,
+    max_age: u32,
+) -> Option<crate::agent_card::StaticAiCatalogHandler> {
+    let catalog = handler.ai_catalog()?;
+    crate::agent_card::StaticAiCatalogHandler::new(&catalog)
+        .ok()
+        .map(|h| h.with_max_age(max_age))
+}
 
 /// Returns `true` if `path` is a well-known Agent Card discovery path for a
 /// server configured with `supported_versions`.

@@ -93,22 +93,42 @@ impl RequestHandler {
         Ok(SendMessageResult::Stream(reader))
     }
 
-    /// Answers a steering message queued into a running turn's inbox: returns
-    /// the task carrying the steering delivery receipt (single `Task` event
-    /// when streaming).
-    pub(super) fn respond_steered(
+    /// Answers a steering or live message delivered into a running turn:
+    /// returns the task (or subscribes on a live exchange stream).
+    pub(super) async fn respond_steered(
+        &self,
         task: Task,
         streaming: bool,
+        live_exchange: bool,
         mode: SendMode,
-    ) -> SendMessageResult {
+    ) -> ServerResult<SendMessageResult> {
         let mut snapshot = task;
-        shape_response_task(&mut snapshot, mode.response_history_length, mode.task_view);
+        let response_history_length = mode.response_history_length;
+        let task_view = mode.task_view;
+        shape_response_task(&mut snapshot, response_history_length, task_view);
         if streaming {
-            SendMessageResult::Stream(InMemoryQueueReader::snapshot_then_end(
-                StreamResponse::Task(snapshot),
+            if live_exchange && !snapshot.status.state.is_terminal() {
+                let task_id = snapshot.id.clone();
+                let reader = self
+                    .subscription(
+                        &task_id,
+                        snapshot,
+                        move |task| shape_response_task(task, response_history_length, task_view),
+                        None,
+                    )
+                    .await?
+                    .with_live_bound_task_id(task_id);
+                return Ok(SendMessageResult::Stream(reader));
+            }
+            let bound = snapshot.id.clone();
+            Ok(SendMessageResult::Stream(
+                InMemoryQueueReader::snapshot_then_end(StreamResponse::Task(snapshot))
+                    .with_live_bound_task_id(bound),
             ))
         } else {
-            SendMessageResult::Response(SendMessageResponse::Task(snapshot))
+            Ok(SendMessageResult::Response(SendMessageResponse::Task(
+                snapshot,
+            )))
         }
     }
 
@@ -174,6 +194,7 @@ impl RequestHandler {
         &self,
         started: Started,
         streaming: bool,
+        keep_open_across_interrupted: bool,
         mode: SendMode,
     ) -> SendMessageResult {
         let response_history_length = mode.response_history_length;
@@ -232,7 +253,11 @@ impl RequestHandler {
                 // F14: a stream whose executor ended without finishing the
                 // task (it panicked) ends with the task's stored terminal
                 // state, not with nothing.
-                .with_closed_early(Some(self.closed_early_hook(snapshot.id.clone())));
+                .with_closed_early(Some(self.closed_early_hook(snapshot.id.clone())))
+                .with_live_bound_task_id(snapshot.id.clone());
+            if keep_open_across_interrupted {
+                reader = reader.with_reattach(self.subscribe_reattach_hook(snapshot.id.clone()));
+            }
             reader.set_provisional_task(StreamResponse::Task(snapshot));
             SendMessageResult::Stream(reader)
         } else {

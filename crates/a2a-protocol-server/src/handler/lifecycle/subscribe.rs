@@ -701,6 +701,16 @@ impl RequestHandler {
 
                             let task_id = task_id_param(&params.id, self.limits.max_id_length)?;
 
+                            if let Some(last_seen_gen) = params.last_seen_generation
+                                && last_seen_gen < 0
+                            {
+                                return Err(ServerError::InvalidField {
+                                    field: "lastSeenGeneration".into(),
+                                    message: "lastSeenGeneration must be non-negative".into(),
+                                });
+                            }
+                            let last_seen_gen = params.last_seen_generation.filter(|&g| g > 0);
+
                             // Verify the task exists.
                             let task = self
                                 .task_store
@@ -731,22 +741,30 @@ impl RequestHandler {
                                 Some(task_id.clone()),
                                 self.interceptors.exposes_internal_errors(),
                             );
-                            self.subscription(&task_id, task, |_| {}, last_event_id(headers))
-                                .await
-                                .map(|reader| {
-                                    let reader = reader
-                                        .with_subscriber(slot)
-                                        .with_protocol_version(version)
-                                        .with_stream_filter(stream_filter);
-                                    if version.supports_message_updates() {
-                                        reader.with_v11_subscriber(
-                                            self.generation_notifier
-                                                .register_v11_subscriber(&task_id),
-                                        )
-                                    } else {
-                                        reader
-                                    }
-                                })
+                            let reader = if let Some(last_seen_gen) = last_seen_gen {
+                                self.subscription_from_generation(
+                                    &task_id,
+                                    task,
+                                    |_| {},
+                                    last_seen_gen,
+                                )
+                                .await?
+                            } else {
+                                self.subscription(&task_id, task, |_| {}, last_event_id(headers))
+                                    .await?
+                            };
+                            let reader = reader
+                                .with_subscriber(slot)
+                                .with_protocol_version(version)
+                                .with_stream_filter(stream_filter);
+                            let reader = if version.supports_message_updates() {
+                                reader.with_v11_subscriber(
+                                    self.generation_notifier.register_v11_subscriber(&task_id),
+                                )
+                            } else {
+                                reader
+                            };
+                            Ok(reader)
                         }
                         .await;
                         call.finish(result).await
@@ -965,6 +983,7 @@ mod gap_tests;
 mod final_snapshot_hook_tests;
 #[cfg(test)]
 mod finished_tests;
+mod generation;
 mod hold;
 #[cfg(test)]
 mod idle_backoff_tests;

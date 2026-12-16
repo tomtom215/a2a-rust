@@ -144,11 +144,16 @@ async fn the_prefix_matches_whole_segments_only() {
     )
     .await;
     assert_eq!(status, 404);
-    let (status, _) = http(addr, "GET", "/agents/billing/", "").await;
+    let (status, _) = http(addr, "GET", "/agents/billingX/", "").await;
+    assert_eq!(status, 404, "partial segment match at root must not match");
+    let (status, body) = http(addr, "GET", "/agents/billing/", "").await;
     assert_eq!(
-        status, 404,
-        "the bare prefix is the root, which serves nothing on GET"
+        status, 200,
+        "the bare prefix is the agent root URL, which serves the public Agent Card on GET: {body}"
     );
+    assert!(body.contains("prefixed-agent"), "{body}");
+    let (status, _) = http(addr, "POST", "/agents/billing/", "{}").await;
+    assert_eq!(status, 404, "REST root serves nothing on POST");
 }
 
 /// On the combined dispatcher, JSON-RPC's path is under the prefix too.

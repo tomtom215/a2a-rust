@@ -217,14 +217,12 @@ mod tests {
     #[test]
     fn send_params_carry_text_ids_and_a_fresh_message_id() {
         let p = send_params(&args(false));
-        assert_eq!(p.message.parts.len(), 1);
-        assert_eq!(p.message.text(), Some("hi"));
-        assert_eq!(
-            p.message.context_id.as_ref().map(|c| c.0.as_str()),
-            Some("ctx")
-        );
-        assert_eq!(p.message.task_id.as_ref().map(|t| t.0.as_str()), Some("t1"));
-        assert_ne!(p.message.id.0, "", "a message id is generated");
+        let msg = p.message.as_ref().expect("message present");
+        assert_eq!(msg.parts.len(), 1);
+        assert_eq!(msg.text(), Some("hi"));
+        assert_eq!(msg.context_id.as_ref().map(|c| c.0.as_str()), Some("ctx"));
+        assert_eq!(msg.task_id.as_ref().map(|t| t.0.as_str()), Some("t1"));
+        assert_ne!(msg.id.0, "", "a message id is generated");
         assert!(p.configuration.is_none(), "no config unless asked");
     }
 

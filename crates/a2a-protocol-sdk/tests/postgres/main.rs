@@ -28,3 +28,5 @@ mod rolling_upgrade_10_to_14;
 #[cfg(all(feature = "audit", feature = "encryption"))]
 mod sql_tx_indexes_reaper_audit;
 mod tenant_caller_isolation;
+#[cfg(feature = "encryption")]
+mod v1_1_part2;

@@ -111,3 +111,48 @@ behaviors:
     description: "Parse a canonical wire payload with this SDK's client and return the result"
     response_type: task
     terminal_state: TASK_STATE_COMPLETED
+
+  - prefix: "tck-progress-update"
+    description: "Stream working progress updates with messages before completing"
+    response_type: task
+    terminal_state: TASK_STATE_COMPLETED
+    streaming: true
+
+  - prefix: "tck-hold-working"
+    description: "Hold in WORKING for the requested millisecond delay, then complete"
+    response_type: task
+    terminal_state: TASK_STATE_COMPLETED
+    delay_ms: 5000
+
+  - prefix: "tck-stream-input-required"
+    description: "Stream WORKING then INPUT_REQUIRED, completing on continuation"
+    response_type: task
+    terminal_state: TASK_STATE_INPUT_REQUIRED
+    streaming: true
+
+  - prefix: "tck-user-artifact-echo"
+    description: "Accept client-written artifacts and echo their text in INPUT_REQUIRED status"
+    response_type: task
+    terminal_state: TASK_STATE_INPUT_REQUIRED
+
+  - prefix: "tck-live-echo"
+    description: "Stay in WORKING on a live exchange, echoing accepted uplink messages until done"
+    response_type: task
+    terminal_state: TASK_STATE_COMPLETED
+    streaming: true
+
+  - prefix: "tck-live-reject"
+    description: "Decline uplink messages containing 'reject' with StreamError while staying open"
+    response_type: task
+    terminal_state: TASK_STATE_COMPLETED
+    streaming: true
+
+  - prefix: "tck-artifact-owned"
+    description: "Write an agent-owned artifact, park in INPUT_REQUIRED, and reject client edits"
+    response_type: task
+    terminal_state: TASK_STATE_INPUT_REQUIRED
+
+  - prefix: "tck-artifact-shared"
+    description: "Write a collaborative agent artifact, park in INPUT_REQUIRED, and allow client edits"
+    response_type: task
+    terminal_state: TASK_STATE_INPUT_REQUIRED

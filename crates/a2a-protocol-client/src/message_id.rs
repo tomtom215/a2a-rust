@@ -20,7 +20,7 @@ use a2a_protocol_types::MessageId;
 /// use a2a_protocol_types::{Message, MessageSendParams};
 ///
 /// let params = MessageSendParams::new(Message::user_text(new_message_id(), "hello"));
-/// assert!(!params.message.id.as_ref().is_empty());
+/// assert!(!params.message.as_ref().unwrap().id.as_ref().is_empty());
 /// assert_ne!(new_message_id(), new_message_id());
 /// ```
 #[must_use]

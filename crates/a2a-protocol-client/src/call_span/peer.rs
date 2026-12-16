@@ -67,10 +67,10 @@ impl Peer {
         endpoint: &str,
         agent: Option<Arc<(String, String, String)>>,
     ) -> Self {
-        let (system, carries_headers, carries_trace_context) = if binding
-            .eq_ignore_ascii_case(a2a_protocol_types::WEBSOCKET_BINDING_URI)
-            || binding.eq_ignore_ascii_case("WEBSOCKET")
-        {
+        #[allow(deprecated)]
+        let is_ws = binding.eq_ignore_ascii_case(a2a_protocol_types::WEBSOCKET_BINDING_URI)
+            || binding.eq_ignore_ascii_case("WEBSOCKET");
+        let (system, carries_headers, carries_trace_context) = if is_ws {
             (Some("jsonrpc"), false, true)
         } else {
             let sys = match binding.to_ascii_uppercase().as_str() {

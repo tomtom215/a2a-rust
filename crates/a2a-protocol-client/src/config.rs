@@ -338,6 +338,10 @@ pub struct ClientConfig {
     /// `405 Method Not Allowed`.
     pub subscribe_method: crate::transport::SubscribeMethod,
 
+    /// Whether [`subscribe_method`](Self::subscribe_method) was explicitly set
+    /// by the caller (rather than left at its default).
+    pub(crate) subscribe_method_explicit: bool,
+
     /// Opt-in HTTP wire compression settings (`compression` feature).
     /// Default: `None` (disabled).
     #[cfg(feature = "compression")]
@@ -411,6 +415,7 @@ impl ClientConfig {
             require_https_webhooks: false,
             refusal_trust: crate::RefusalTrust::PeerMarked,
             subscribe_method: crate::transport::SubscribeMethod::default(),
+            subscribe_method_explicit: false,
             #[cfg(feature = "compression")]
             http_compression: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
@@ -444,6 +449,7 @@ impl Default for ClientConfig {
             require_https_webhooks: false,
             refusal_trust: crate::RefusalTrust::PeerMarked,
             subscribe_method: crate::transport::SubscribeMethod::default(),
+            subscribe_method_explicit: false,
             #[cfg(feature = "compression")]
             http_compression: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,

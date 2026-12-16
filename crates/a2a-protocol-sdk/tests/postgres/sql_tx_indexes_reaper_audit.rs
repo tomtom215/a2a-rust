@@ -723,6 +723,7 @@ mod postgres_suite {
         // Send genuine encrypted steering via replica B.
         let mut steer_msg = Message::user_text("m-steer-1", "PG-STEER-SECRET-777");
         steer_msg.task_id = Some(task_id.clone());
+        #[allow(deprecated)]
         a2a_protocol_extensions::steering::declare(&mut steer_msg);
         let steer_params = MessageSendParams::new(steer_msg);
         replica_b

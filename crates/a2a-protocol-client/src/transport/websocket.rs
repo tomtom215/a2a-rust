@@ -1088,6 +1088,124 @@ impl WebSocketTransport {
             .with_first_event_timeout(inner.request_timeout)
             .holding((entry, inner)))
     }
+
+    /// Opens a full-duplex WebSocket `SendLiveMessage` exchange using a shared
+    /// JSON-RPC request ID for the opening frame and subsequent uplinks.
+    async fn execute_live_stream(
+        &self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &HashMap<String, String>,
+    ) -> ClientResult<crate::streaming::LiveSession> {
+        let inner = self.connection().await?;
+        let mut params = serde_json::to_value(&opening).map_err(ClientError::Serialization)?;
+        prepare_ws_params(
+            "SendLiveMessage",
+            &mut params,
+            extra_headers,
+            &inner.trace_drop_warned,
+        );
+
+        let rpc_req = build_rpc_request("SendLiveMessage", params);
+        let request_id_value = rpc_req
+            .id
+            .as_value()
+            .cloned()
+            .unwrap_or_else(|| serde_json::Value::String(Uuid::new_v4().to_string()));
+        let request_id = request_id_value.as_str().unwrap_or("").to_owned();
+        let body = serde_json::to_string(&rpc_req).map_err(ClientError::Serialization)?;
+
+        let (tx, rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(64);
+        let entry = PendingGuard::register(
+            &inner.pending,
+            inner.max_pending_requests,
+            request_id,
+            PendingRequest::Streaming(tx),
+        )?;
+
+        let budget = inner.request_timeout;
+        let deadline = crate::deadline::tokio_from_now(budget);
+        enqueue(
+            &inner.write_tx,
+            WriteCommand { text: body },
+            deadline,
+            false,
+            budget,
+        )
+        .await?;
+
+        let uplink = crate::streaming::LiveUplinkHandle::new(Arc::new(WsLiveUplink {
+            inner: Arc::clone(&inner),
+            request_id: request_id_value,
+            extra_headers: extra_headers.clone(),
+            closed: AtomicBool::new(false),
+        }));
+        let downlink = EventStream::new(rx)
+            .with_first_event_timeout(inner.request_timeout)
+            .holding((entry, inner));
+        Ok(crate::streaming::LiveSession::new(downlink, uplink))
+    }
+}
+
+struct WsLiveUplink {
+    inner: Arc<Inner>,
+    request_id: serde_json::Value,
+    extra_headers: HashMap<String, String>,
+    closed: AtomicBool,
+}
+
+impl std::fmt::Debug for WsLiveUplink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WsLiveUplink")
+            .field("request_id", &self.request_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl crate::streaming::LiveUplink for WsLiveUplink {
+    fn send<'a>(
+        &'a self,
+        request: a2a_protocol_types::params::StreamRequest,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = ClientResult<Option<a2a_protocol_types::events::StreamResponse>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            if self.closed.load(Ordering::Acquire) {
+                return Err(ClientError::Transport(
+                    "WebSocket live exchange uplink is closed".into(),
+                ));
+            }
+            let mut params = serde_json::to_value(&request).map_err(ClientError::Serialization)?;
+            prepare_ws_params(
+                "SendLiveMessage",
+                &mut params,
+                &self.extra_headers,
+                &self.inner.trace_drop_warned,
+            );
+            let rpc_req =
+                JsonRpcRequest::with_params(self.request_id.clone(), "SendLiveMessage", params);
+            let body = serde_json::to_string(&rpc_req).map_err(ClientError::Serialization)?;
+            let budget = self.inner.request_timeout;
+            let deadline = crate::deadline::tokio_from_now(budget);
+            enqueue(
+                &self.inner.write_tx,
+                WriteCommand { text: body },
+                deadline,
+                false,
+                budget,
+            )
+            .await?;
+            Ok(None)
+        })
+    }
+
+    fn close<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        self.closed.store(true, Ordering::Release);
+        Box::pin(async {})
+    }
 }
 
 impl Transport for WebSocketTransport {
@@ -1122,6 +1240,19 @@ impl Transport for WebSocketTransport {
         extra_headers: &'a HashMap<String, String>,
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
         Box::pin(self.execute_streaming_request(method, params, extra_headers))
+    }
+
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        if !query.is_empty() {
+            return Box::pin(async { Err(super::query_unsupported()) });
+        }
+        Box::pin(self.execute_live_stream(opening, extra_headers))
     }
 }
 

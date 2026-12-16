@@ -267,11 +267,17 @@ async fn dual_http_server_serves_v10_and_v03_jsonrpc_and_rest_concurrently() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    let vary_tokens: Vec<&str> = hdrs
+        .get("vary")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').map(str::trim).collect())
+        .unwrap_or_default();
     assert!(
-        hdrs.get("vary")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.eq_ignore_ascii_case(A2A_VERSION_HEADER)),
-        "dual card must send Vary: A2A-Version, got {:?}",
+        vary_tokens
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(A2A_VERSION_HEADER))
+            && vary_tokens.iter().any(|t| t.eq_ignore_ascii_case("Accept")),
+        "dual card must send Vary covering A2A-Version and Accept, got {:?}",
         hdrs.get("vary")
     );
     let dual_json: Value = serde_json::from_slice(&body).unwrap();

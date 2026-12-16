@@ -539,7 +539,16 @@ async fn deliver_in_scope(lanes: &Lanes, outboxed: &Outboxed, claimed: ClaimedDe
     };
     let task_id = TaskId::new(delivery.task_id.clone());
     let timeout_label = super::timeout_outcome(&*lanes.sender, &lanes.limits);
-    let attempted = crate::push::with_delivery_id(
+    #[cfg(feature = "compat-v0")]
+    let v03_snapshot = if super::config_is_v0(&config) {
+        match lanes.tasks.as_ref() {
+            Some(tasks) => tasks.get(&task_id).await.ok().flatten(),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let send_fut = crate::push::with_delivery_id(
         delivery.delivery_id.clone(),
         super::attempt(
             &task_id,
@@ -549,8 +558,15 @@ async fn deliver_in_scope(lanes: &Lanes, outboxed: &Outboxed, claimed: ClaimedDe
             lanes.limits.push_delivery_timeout,
             timeout_label,
         ),
-    )
-    .await;
+    );
+    #[cfg(feature = "compat-v0")]
+    let attempted = if let Some(task) = v03_snapshot {
+        crate::push::with_v03_task_snapshot(task, send_fut).await
+    } else {
+        send_fut.await
+    };
+    #[cfg(not(feature = "compat-v0"))]
+    let attempted = send_fut.await;
     lanes.metrics.on_push_delivery(attempted.outcome);
     if attempted.settled {
         finish(outbox.complete(seq).await);

@@ -787,6 +787,145 @@ impl JsonRpcTransport {
         let stream = stream.with_protocol_version(self.inner.protocol_version);
         Ok(stream)
     }
+
+    /// Executes a JSON-RPC `SendLiveMessage` exchange (SSE downlink or single
+    /// `StreamResponse` response, with HTTP JSON-RPC uplinks).
+    async fn execute_live_stream(
+        &self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<crate::streaming::LiveSession> {
+        let params = serde_json::to_value(&opening).map_err(ClientError::Serialization)?;
+        let (request_id, req) =
+            self.build_request("SendLiveMessage", &params, extra_headers, true, query)?;
+        let deadline = crate::deadline::tokio_from_now(self.inner.stream_connect_timeout);
+        let resp = tokio::time::timeout_at(deadline, self.inner.client.request(req))
+            .await
+            .map_err(|_| ClientError::Timeout("stream connect timed out".into()))?
+            .map_err(|e| ClientError::HttpClient(crate::error::chain(&e)))?;
+
+        let status = resp.status();
+        self.record_load(resp.headers());
+        if !status.is_success() {
+            let retry_after = crate::error::parse_retry_after(resp.headers());
+            let body_bytes = super::collect_and_decompress_response_limited(
+                resp,
+                self.inner.max_response_size,
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+                &self.inner.compression,
+            )
+            .await?;
+            let body_str = String::from_utf8_lossy(&body_bytes);
+            return Err(ClientError::UnexpectedStatus {
+                status: status.as_u16(),
+                body: super::truncate_body(&body_str),
+                retry_after,
+            });
+        }
+
+        let content_type = resp
+            .headers()
+            .get(hyper::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let actual_status = status.as_u16();
+        let uplink = crate::streaming::LiveUplinkHandle::new(Arc::new(JsonRpcLiveUplink {
+            transport: self.clone(),
+            extra_headers: extra_headers.clone(),
+            query: query.to_vec(),
+            closed: std::sync::atomic::AtomicBool::new(false),
+        }));
+
+        if content_type.starts_with("text/event-stream") {
+            super::compression::reject_compressed_sse(resp.headers())?;
+            let (tx, rx) = mpsc::channel::<crate::streaming::event_stream::BodyChunk>(64);
+            let task_handle = self.forward_stream_body(resp, deadline, tx).await?;
+            let stream = EventStream::with_status(rx, task_handle.abort_handle(), actual_status)
+                .with_first_event_timeout(crate::config::DEFAULT_STREAM_FIRST_EVENT_TIMEOUT)
+                .expecting_id(request_id);
+            #[cfg(feature = "compat-v0")]
+            let stream = stream.with_protocol_version(self.inner.protocol_version);
+            return Ok(crate::streaming::LiveSession::new(stream, uplink));
+        }
+
+        let body_bytes = super::collect_and_decompress_response_limited(
+            resp,
+            self.inner.max_response_size,
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
+            &self.inner.compression,
+        )
+        .await?;
+        let envelope: JsonRpcResponse<a2a_protocol_types::events::StreamResponse> =
+            serde_json::from_slice(&body_bytes).map_err(ClientError::Serialization)?;
+        match envelope {
+            JsonRpcResponse::Success(ok) => {
+                let (tx, rx) = mpsc::channel(1);
+                let _ = tx.send(Ok(ok.result)).await;
+                let stream = EventStream::from_typed(rx, None, actual_status);
+                Ok(crate::streaming::LiveSession::new(
+                    stream,
+                    crate::streaming::LiveUplinkHandle::new(Arc::new(
+                        crate::streaming::live::ClosedLiveUplink,
+                    )),
+                ))
+            }
+            JsonRpcResponse::Error(err) => Err(crate::transport::jsonrpc_client_error(
+                err.error.code,
+                err.error.message,
+                err.error.data,
+            )),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct JsonRpcLiveUplink {
+    transport: JsonRpcTransport,
+    extra_headers: HashMap<String, String>,
+    query: Vec<(String, String)>,
+    closed: std::sync::atomic::AtomicBool,
+}
+
+impl crate::streaming::LiveUplink for JsonRpcLiveUplink {
+    fn send<'a>(
+        &'a self,
+        request: a2a_protocol_types::params::StreamRequest,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = ClientResult<Option<a2a_protocol_types::events::StreamResponse>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(ClientError::Transport(
+                    "live exchange uplink is closed".into(),
+                ));
+            }
+            let params = serde_json::to_value(&request).map_err(ClientError::Serialization)?;
+            let value = self
+                .transport
+                .execute_request_with_query(
+                    "SendLiveMessage",
+                    &params,
+                    &self.extra_headers,
+                    &self.query,
+                )
+                .await?;
+            let resp: a2a_protocol_types::events::StreamResponse =
+                serde_json::from_value(value).map_err(ClientError::Serialization)?;
+            Ok(Some(resp))
+        })
+    }
+
+    fn close<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        self.closed
+            .store(true, std::sync::atomic::Ordering::Release);
+        Box::pin(async {})
+    }
 }
 
 impl JsonRpcTransport {
@@ -898,6 +1037,16 @@ impl Transport for JsonRpcTransport {
         query: &'a [(String, String)],
     ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
         Box::pin(self.execute_streaming_request_with_query(method, params, extra_headers, query))
+    }
+
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        Box::pin(self.execute_live_stream(opening, extra_headers, query))
     }
 
     fn supports_typed(&self) -> bool {

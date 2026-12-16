@@ -203,7 +203,7 @@ async fn a_lease_outside_the_bounds_is_refused_before_any_work() {
 async fn a_malformed_grant_is_refused() {
     let h = leased(InMemoryLeaseStore::new(), tasks());
     let mut p = params(None);
-    p.message.metadata = Some(serde_json::json!({
+    p.message.as_mut().unwrap().metadata = Some(serde_json::json!({
         a2a_protocol_extensions::lease::LEASE_METADATA_KEY: {"ttlMs": "soon"}
     }));
     assert!(matches!(

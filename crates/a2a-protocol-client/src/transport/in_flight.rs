@@ -161,6 +161,21 @@ impl Transport for InFlightTransport {
         })
     }
 
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let _permit = self.permits.try_acquire().map_err(|_| self.refused())?;
+            self.inner
+                .open_live_stream(opening, extra_headers, query)
+                .await
+        })
+    }
+
     fn rpc_system(&self) -> Option<&'static str> {
         self.inner.rpc_system()
     }

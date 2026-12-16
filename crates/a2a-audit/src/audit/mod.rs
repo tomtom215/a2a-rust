@@ -184,6 +184,7 @@ pub(crate) async fn record_cancel_requested(
 /// and where it went: who steered what, by digest, when the server accepted
 /// it (ADR 0036). Not written for a refused message, nor for a retry the
 /// idempotency key answered, which delivered nothing.
+#[allow(deprecated)]
 pub(crate) async fn record_steered(
     log: &std::sync::Arc<AuditLog>,
     metrics: &dyn Metrics,

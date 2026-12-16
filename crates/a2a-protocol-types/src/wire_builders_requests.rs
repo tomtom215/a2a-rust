@@ -17,7 +17,8 @@ use serde_json::Value;
 
 use crate::params::{
     CancelTaskParams, DeletePushConfigParams, GetExtendedAgentCardParams, GetPushConfigParams,
-    ListPushConfigsParams, ListTasksParams, SendMessageConfiguration, TaskIdParams,
+    ListPushConfigsParams, ListTasksParams, MessageSendParams, SendMessageConfiguration,
+    StreamRequest, StreamRequestPayload, TaskIdParams,
 };
 use crate::push::TaskPushNotificationConfig;
 use crate::responses::{ListPushConfigsResponse, TaskListResponse};
@@ -205,6 +206,33 @@ impl DeletePushConfigParams {
     }
 
     /// Scopes the request to `tenant`.
+    #[must_use]
+    pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
+        self.tenant = Some(tenant.into());
+        self
+    }
+}
+
+impl StreamRequest {
+    /// Creates a [`StreamRequest`] carrying a [`MessageSendParams`] payload.
+    #[must_use]
+    pub fn request(request: MessageSendParams) -> Self {
+        Self {
+            tenant: request.tenant.clone(),
+            payload: Some(StreamRequestPayload::Request(Box::new(request))),
+        }
+    }
+
+    /// Creates a [`StreamRequest`] carrying a [`TaskIdParams`] subscribe payload.
+    #[must_use]
+    pub fn subscribe(subscribe: TaskIdParams) -> Self {
+        Self {
+            tenant: subscribe.tenant.clone(),
+            payload: Some(StreamRequestPayload::Subscribe(subscribe)),
+        }
+    }
+
+    /// Scopes the stream request to `tenant`.
     #[must_use]
     pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
         self.tenant = Some(tenant.into());

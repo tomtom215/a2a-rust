@@ -8,10 +8,11 @@
 //! the per-context lock the caller holds, so the find + decide + save
 //! sequence for one context cannot interleave with another send's.
 
-use a2a_protocol_types::message::Message;
+use a2a_protocol_types::params::MessageSendParams;
 use a2a_protocol_types::task::{Task, TaskId};
 
 use super::super::RequestHandler;
+use super::user_artifacts::{effective_context_id, effective_task_id};
 use crate::error::{ServerError, ServerResult};
 
 /// What [`resolve_task_id`](super::MessageHandler::resolve_task_id) decided.
@@ -70,11 +71,11 @@ impl RequestHandler {
     /// an existing task).
     pub(super) async fn resolve_context_id(
         &self,
-        message: &Message,
+        params: &MessageSendParams,
     ) -> ServerResult<(String, bool)> {
-        if let Some(ref ctx) = message.context_id {
+        if let Some(ctx) = effective_context_id(params) {
             Ok((ctx.0.clone(), false))
-        } else if let Some(ref msg_task_id) = message.task_id {
+        } else if let Some(msg_task_id) = effective_task_id(params) {
             match self.task_store.get(msg_task_id).await? {
                 Some(task) => Ok((task.context_id.0, false)),
                 None => Err(ServerError::TaskNotFound(msg_task_id.clone())),
@@ -93,11 +94,11 @@ impl RequestHandler {
         &self,
         context_id: &str,
         minted: bool,
-        message: &Message,
+        params: &MessageSendParams,
     ) -> ServerResult<Option<Task>> {
         if minted {
             Ok(None)
-        } else if let Some(named) = &message.task_id {
+        } else if let Some(named) = effective_task_id(params) {
             self.find_named_task(context_id, named).await
         } else {
             self.find_task_by_context(context_id).await
@@ -122,11 +123,11 @@ impl RequestHandler {
     ///   all (SPEC §3.4.2).
     pub(super) async fn resolve_task_id(
         &self,
-        message: &Message,
+        params: &MessageSendParams,
         stored_task: Option<&Task>,
         if_generation_match: Option<i64>,
     ) -> ServerResult<Resolution> {
-        let Some(ref msg_task_id) = message.task_id else {
+        let Some(msg_task_id) = effective_task_id(params) else {
             // §3.4.3: "Clients MAY use contextId without taskId to start a new
             // task within an existing conversation context." So this forks
             // unconditionally, and deliberately: it does not consult

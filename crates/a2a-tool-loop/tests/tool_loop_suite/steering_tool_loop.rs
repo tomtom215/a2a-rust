@@ -10,6 +10,8 @@
 //! sees the model read it, as a user turn after the tool's result; and an
 //! executor not built to read it is unaffected.
 
+#![allow(deprecated)]
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};

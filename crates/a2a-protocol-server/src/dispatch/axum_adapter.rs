@@ -353,6 +353,7 @@ impl A2aRouter {
         #[cfg(feature = "websocket")]
         let ws_upgrades = self.websocket.clone();
         #[cfg(feature = "websocket")]
+        #[allow(deprecated)]
         if ws_upgrades.is_some() {
             self.handler
                 .warn_if_undeclared(a2a_protocol_types::WEBSOCKET_BINDING_URI);
@@ -372,6 +373,9 @@ impl A2aRouter {
             self.config.agent_card_max_age,
             &self.config.supported_versions,
         );
+        let catalog_handler =
+            super::well_known::catalog_handler(&self.handler, self.config.agent_card_max_age)
+                .map(Arc::new);
         #[cfg(feature = "compat-v0")]
         let serves_v03 = self
             .config
@@ -381,6 +385,7 @@ impl A2aRouter {
             handler: Arc::clone(&self.handler),
             config: Arc::new(self.config.clone()),
             card_handler,
+            catalog_handler,
         };
         let checks = state.clone();
         let loads = Arc::clone(&state.handler);
@@ -400,10 +405,18 @@ impl A2aRouter {
                 disp
             });
 
+        #[cfg(feature = "websocket")]
+        let has_ws = ws_upgrades.is_some();
+        #[cfg(not(feature = "websocket"))]
+        let has_ws = false;
+        let mount_root_card_on_core =
+            !(has_ws || jsonrpc_dispatcher.is_some() && self.jsonrpc_path == "/");
+
         #[allow(unused_mut)]
         let mut extra_routes = build_jsonrpc_and_ws_router(
             jsonrpc_dispatcher,
             &self.jsonrpc_path,
+            state.clone(),
             #[cfg(feature = "websocket")]
             ws_upgrades,
         );
@@ -414,7 +427,10 @@ impl A2aRouter {
 
         let core_router = match self.mode {
             BindingMode::Rest | BindingMode::Combined => {
-                let routes = attach_legacy_card_route(a2a_routes(), &self.config);
+                let mut routes = attach_legacy_card_route(a2a_routes(), &self.config);
+                if mount_root_card_on_core {
+                    routes = routes.route("/", get(handle_agent_card));
+                }
                 routes
                     // Not a router-wide `fallback`: that would answer every unknown path of an app
                     // this router is merged into, and axum refuses to merge two routers that both have one.
@@ -429,7 +445,10 @@ impl A2aRouter {
                     .layer(axum::middleware::from_fn(negotiate_media_type))
             }
             BindingMode::JsonRpc => {
-                let routes = attach_legacy_card_route(jsonrpc_aux_routes(), &self.config);
+                let mut routes = attach_legacy_card_route(jsonrpc_aux_routes(), &self.config);
+                if mount_root_card_on_core {
+                    routes = routes.route("/", get(handle_agent_card));
+                }
                 routes
                     .with_state(state)
                     .merge(admin_router)
@@ -495,6 +514,7 @@ fn attach_legacy_card_route(
 fn build_jsonrpc_and_ws_router(
     jsonrpc: Option<super::JsonRpcDispatcher>,
     jsonrpc_path: &str,
+    card_state: A2aState,
     #[cfg(feature = "websocket")] websocket: Option<super::websocket::WebSocketUpgrades>,
 ) -> Router {
     #[cfg(feature = "websocket")]
@@ -524,7 +544,7 @@ fn build_jsonrpc_and_ws_router(
     if let Some(disp) = jsonrpc {
         let disp_post = disp.clone();
         let disp_opt = disp;
-        let mr: MethodRouter = MethodRouter::new()
+        let mut mr: MethodRouter = MethodRouter::new()
             .post(move |req: axum::extract::Request| {
                 let d = disp_post.clone();
                 async move { dispatch_axum_jsonrpc(d, req).await }
@@ -533,6 +553,13 @@ fn build_jsonrpc_and_ws_router(
                 let d = disp_opt.clone();
                 async move { dispatch_axum_jsonrpc(d, req).await }
             });
+        if jsonrpc_path == "/" {
+            let st = card_state;
+            mr = mr.get(move |req: axum::extract::Request| {
+                let s = st.clone();
+                async move { handle_agent_card(State(s), req).await }
+            });
+        }
         router = router.route(jsonrpc_path, mr);
     }
     #[cfg(feature = "websocket")]
@@ -587,6 +614,7 @@ async fn dispatch_axum_rest(
 fn jsonrpc_aux_routes() -> Router<A2aState> {
     Router::new()
         .route("/.well-known/agent-card.json", get(handle_agent_card))
+        .route(super::well_known::AI_CATALOG_PATH, get(handle_ai_catalog))
         .route("/health", get(handle_health))
         .route("/ready", get(handle_ready))
         .route("/load", get(handle_load))
@@ -599,6 +627,7 @@ fn a2a_routes() -> Router<A2aState> {
         // Messaging (colon-suffixed paths are literal — no conflict)
         .route("/message:send", post(handle_send_message))
         .route("/message:stream", post(handle_stream_message))
+        .route("/message:live", post(handle_live_message))
         // Task lifecycle: list tasks (no path param)
         .route("/tasks", get(handle_list_tasks))
         // All /tasks/* routes go through a catch-all dispatcher because Axum
@@ -609,6 +638,7 @@ fn a2a_routes() -> Router<A2aState> {
         // Canonical proto `additional_bindings` (`/{tenant}/...`, §11.3)
         .route("/{tenant}/message:send", post(handle_send_message))
         .route("/{tenant}/message:stream", post(handle_stream_message))
+        .route("/{tenant}/message:live", post(handle_live_message))
         .route("/{tenant}/tasks", get(handle_list_tasks))
         .route(
             "/{tenant}/tasks/{*rest}",
@@ -621,6 +651,7 @@ fn a2a_routes() -> Router<A2aState> {
             "/tenants/{tenant}/message:stream",
             post(handle_stream_message),
         )
+        .route("/tenants/{tenant}/message:live", post(handle_live_message))
         .route("/tenants/{tenant}/tasks", get(handle_list_tasks))
         .route(
             "/tenants/{tenant}/tasks/{*rest}",
@@ -630,8 +661,9 @@ fn a2a_routes() -> Router<A2aState> {
             "/tenants/{tenant}/extendedAgentCard",
             get(handle_extended_card),
         )
-        // Agent card discovery & probes
+        // Agent card & AI Catalog discovery + probes
         .route("/.well-known/agent-card.json", get(handle_agent_card))
+        .route(super::well_known::AI_CATALOG_PATH, get(handle_ai_catalog))
         .route("/health", get(handle_health))
         .route("/ready", get(handle_ready))
         .route("/load", get(handle_load))
@@ -834,6 +866,8 @@ struct A2aState {
     /// The public card with its `ETag`, `Last-Modified` and `Cache-Control`,
     /// as the JSON-RPC and REST dispatchers serve it (spec §8.6).
     card_handler: Option<Arc<super::well_known::VersionedCardSet>>,
+    /// The AI Catalog served at `/.well-known/ai-catalog.json`.
+    catalog_handler: Option<Arc<crate::agent_card::StaticAiCatalogHandler>>,
 }
 
 fn card_handler(
@@ -981,6 +1015,16 @@ async fn handle_tasks_catchall(
                 ("POST", "/message:stream", tenant_in_path),
                 &hdrs,
                 handle_send_inner(&state, true, tenant, &hdrs, body),
+            )
+            .await;
+        }
+        if rest_path == "/message:live" {
+            return rpc_call(
+                &state.handler,
+                "SendLiveMessage",
+                ("POST", "/message:live", tenant_in_path),
+                &hdrs,
+                handle_live_inner(&state, tenant, &hdrs, body),
             )
             .await;
         }
@@ -1254,6 +1298,29 @@ async fn handle_stream_message(
     .await
 }
 
+async fn handle_live_message(
+    State(state): State<A2aState>,
+    uri: axum::http::Uri,
+    CallHeaders(hdrs): CallHeaders,
+    TimedBody(body): TimedBody,
+) -> axum::response::Response {
+    let RouteTenant::Matched {
+        tenant,
+        tenant_in_path,
+    } = route_tenant("POST", &uri, "/message:live")
+    else {
+        return crate::rpc_span::refused(plain_error(404, "not found"));
+    };
+    rpc_call(
+        &state.handler,
+        "SendLiveMessage",
+        ("POST", "/message:live", tenant_in_path),
+        &hdrs,
+        handle_live_inner(&state, tenant, &hdrs, body),
+    )
+    .await
+}
+
 async fn handle_list_tasks(
     State(state): State<A2aState>,
     uri: axum::http::Uri,
@@ -1346,6 +1413,16 @@ async fn handle_agent_card(
     resp
 }
 
+async fn handle_ai_catalog(
+    State(state): State<A2aState>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    state.catalog_handler.as_ref().map_or_else(
+        || plain_error(404, "ai catalog not configured"),
+        |h| h.handle(&req).map(Body::new),
+    )
+}
+
 /// Liveness: is this process able to serve at all?
 ///
 /// Deliberately checks nothing. A liveness probe that depends on a downstream
@@ -1433,6 +1510,37 @@ async fn handle_send_inner(
             Some(state.config.sse_channel_capacity),
             None, // REST: bare StreamResponse per Section 11.7
         )),
+        Err(e) => handler_error_to_response(&e),
+    }
+}
+
+async fn handle_live_inner(
+    state: &A2aState,
+    tenant: Option<String>,
+    hdrs: &HashMap<String, String>,
+    body: Bytes,
+) -> axum::response::Response {
+    let slice: &[u8] = if body.iter().all(u8::is_ascii_whitespace) {
+        b"{}"
+    } else {
+        &body
+    };
+    let mut params: a2a_protocol_types::params::StreamRequest =
+        match crate::dispatch::rest::params_from_slice(slice) {
+            Ok(p) => p,
+            Err(e) => return refuse_unreadable(state, "SendLiveMessage", hdrs, e).await,
+        };
+    if tenant.is_some() {
+        params.tenant = tenant;
+    }
+    match state.handler.on_send_live_http(params, Some(hdrs)).await {
+        Ok(crate::handler::LiveHttpResult::Stream(reader)) => hyper_to_axum(build_sse_response(
+            reader,
+            Some(state.config.sse_keep_alive_interval),
+            Some(state.config.sse_channel_capacity),
+            None,
+        )),
+        Ok(crate::handler::LiveHttpResult::Response(resp)) => a2a_json(&resp),
         Err(e) => handler_error_to_response(&e),
     }
 }
@@ -1676,6 +1784,7 @@ mod tests {
                 default_cfg.agent_card_max_age,
                 &default_cfg.supported_versions,
             ),
+            catalog_handler: None,
             handler,
             config: Arc::new(default_cfg),
         }
@@ -2139,6 +2248,7 @@ mod readiness_tests {
             handler: Arc::new(builder.build().expect("build handler")),
             config: Arc::new(super::super::DispatchConfig::default()),
             card_handler: None,
+            catalog_handler: None,
         }
     }
 

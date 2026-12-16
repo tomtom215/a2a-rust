@@ -223,12 +223,17 @@ pub fn delivery_concurrency(
 
 /// Whether `config`'s declared protocol version allows delivering `event`.
 ///
-/// `TaskMessageUpdateEvent` is only delivered to webhooks that registered
-/// `protocol_version >= 1.1`.
+/// - `StreamResponse::Error` (`StreamError`) is caller-only and is NEVER
+///   delivered to any push notification webhook.
+/// - `TaskMessageUpdateEvent` is only delivered to webhooks that registered
+///   `protocol_version >= 1.1`.
 pub(super) fn event_allowed_for_config(
     event: &StreamResponse,
     config: &a2a_protocol_types::push::TaskPushNotificationConfig,
 ) -> bool {
+    if matches!(event, StreamResponse::Error(_)) {
+        return false;
+    }
     if !matches!(event, StreamResponse::MessageUpdate(_)) {
         return true;
     }
@@ -237,6 +242,16 @@ pub(super) fn event_allowed_for_config(
         .as_deref()
         .and_then(a2a_protocol_types::ProtocolVersion::parse)
         .is_some_and(a2a_protocol_types::ProtocolVersion::supports_message_updates)
+}
+
+/// Returns `true` if `config` targets a v0.x webhook protocol version (`0.3`).
+#[cfg(feature = "compat-v0")]
+pub(super) fn config_is_v0(config: &a2a_protocol_types::push::TaskPushNotificationConfig) -> bool {
+    config
+        .protocol_version
+        .as_deref()
+        .and_then(a2a_protocol_types::ProtocolVersion::parse)
+        .is_some_and(a2a_protocol_types::ProtocolVersion::is_v0)
 }
 
 /// Delivers `event` to every config, at most `concurrency` at a time, each

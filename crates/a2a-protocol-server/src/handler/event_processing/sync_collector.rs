@@ -1220,6 +1220,8 @@ impl SyncCollector {
         let timeout_label = super::background::timeout_outcome(sender.as_ref(), &self.limits);
         let job = SyncPushJob {
             store: std::sync::Arc::clone(&self.push_config_store),
+            #[cfg(feature = "compat-v0")]
+            tasks: std::sync::Arc::clone(&self.task_store),
             sender,
             task_id,
             events,
@@ -1249,6 +1251,8 @@ impl SyncCollector {
 /// event to every config of the task, sequentially, under one budget.
 struct SyncPushJob {
     store: std::sync::Arc<dyn crate::push::PushConfigStore>,
+    #[cfg(feature = "compat-v0")]
+    tasks: std::sync::Arc<dyn crate::store::TaskStore>,
     sender: std::sync::Arc<dyn crate::push::PushSender>,
     task_id: TaskId,
     events: Vec<StreamResponse>,
@@ -1287,8 +1291,19 @@ impl SyncPushJob {
             self.push_delivery_timeout,
             self.push_delivery_budget,
         );
+        #[cfg(feature = "compat-v0")]
+        let v03_snapshot = if configs.iter().any(|c| {
+            c.protocol_version
+                .as_deref()
+                .and_then(a2a_protocol_types::ProtocolVersion::parse)
+                .is_some_and(a2a_protocol_types::ProtocolVersion::is_v0)
+        }) {
+            self.tasks.get(&self.task_id).await.ok().flatten()
+        } else {
+            None
+        };
         for event in &self.events {
-            super::background::deliver_to_every_config(
+            let fut = super::background::deliver_to_every_config(
                 &self.task_id,
                 self.sender.as_ref(),
                 &configs,
@@ -1297,8 +1312,13 @@ impl SyncPushJob {
                 concurrency,
                 self.metrics.as_ref(),
                 self.timeout_label,
-            )
-            .await;
+            );
+            #[cfg(feature = "compat-v0")]
+            if let Some(ref task) = v03_snapshot {
+                crate::push::with_v03_task_snapshot(task.clone(), fut).await;
+                continue;
+            }
+            fut.await;
         }
     }
 }

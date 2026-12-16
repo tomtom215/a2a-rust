@@ -943,7 +943,7 @@ enum Phase {
 /// before closing" (§11.7).
 const fn ends_stream(event: &StreamResponse) -> bool {
     let state = match event {
-        StreamResponse::Message(_) => return true,
+        StreamResponse::Message(_) | StreamResponse::Error(_) => return true,
         StreamResponse::Task(task) => task.status.state,
         StreamResponse::StatusUpdate(update) => update.status.state,
         _ => return false,

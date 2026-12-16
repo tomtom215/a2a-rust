@@ -296,15 +296,47 @@ impl PushLanes {
             let task_id = task_id.clone();
             let event = event.clone();
             async move {
-                super::deliver_push_bg(
+                let Some(configs) =
+                    super::list_configs(&task_id, &*lanes.store, &lanes.limits, &*lanes.metrics)
+                        .await
+                else {
+                    return;
+                };
+                if configs.is_empty() {
+                    return;
+                }
+                let concurrency = super::delivery_concurrency(
+                    configs.len(),
+                    1,
+                    lanes.limits.push_delivery_timeout,
+                    lanes.limits.push_delivery_budget,
+                );
+                let timeout_label = super::timeout_outcome(&*lanes.sender, &lanes.limits);
+                #[cfg(feature = "compat-v0")]
+                let snapshot = if configs.iter().any(super::config_is_v0) {
+                    match lanes.tasks.as_ref() {
+                        Some(tasks) => tasks.get(&task_id).await.ok().flatten(),
+                        None => None,
+                    }
+                } else {
+                    None
+                };
+                let fut = super::deliver_to_every_config(
                     &task_id,
+                    &*lanes.sender,
+                    &configs,
                     &event,
-                    &*lanes.store,
-                    Some(&*lanes.sender),
-                    &lanes.limits,
+                    lanes.limits.push_delivery_timeout,
+                    concurrency,
                     &*lanes.metrics,
-                )
-                .await;
+                    timeout_label,
+                );
+                #[cfg(feature = "compat-v0")]
+                if let Some(task) = snapshot {
+                    crate::push::with_v03_task_snapshot(task, fut).await;
+                    return;
+                }
+                fut.await;
             }
         };
         self.enqueue(task_id, ends_turn(event), delivery);

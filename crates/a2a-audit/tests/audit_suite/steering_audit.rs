@@ -4,6 +4,8 @@
 //! The audit trail of a steering message (ADR 0036): who sent what to which
 //! task, and where it went.
 
+#![allow(deprecated)]
+
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;

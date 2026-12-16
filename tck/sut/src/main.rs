@@ -208,6 +208,12 @@ impl AgentExecutor for TckSutExecutor {
                 return Self::status(ctx, queue, TaskState::Completed).await;
             }
 
+            // ── Push notification delivery (a2a-tck@0.3.x): stay non-terminal
+            //    so the test can attach a push config and trigger a state change.
+            if id.starts_with("test-push-delivery") {
+                return Self::status(ctx, queue, TaskState::InputRequired).await;
+            }
+
             // ── Artifact shapes (file-url before file: prefix overlap) ────────
             if id.starts_with("tck-artifact-file-url") {
                 Self::artifact(ctx, queue, vec![Self::file_url_part()]).await?;
@@ -391,6 +397,7 @@ fn make_agent_card(
         // official suite ignores a binding name it does not know; the in-repo
         // TCK's `--binding websocket` leg discovers the socket here, the same
         // way a real client would.
+        #[allow(deprecated)]
         if let Some(url) = ws_url {
             card = card.with_interface(AgentInterface::new(
                 url,

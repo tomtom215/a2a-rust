@@ -1163,7 +1163,7 @@ fn unrecognised_fields_are_ignored_not_rejected() {
         "tckExtraParam": 42,
     }))
     .expect("an unknown field nested in `message` must not fail the request");
-    assert_eq!(sent.message.parts.len(), 1);
+    assert_eq!(sent.message.as_ref().expect("message").parts.len(), 1);
 }
 
 // ── accepted-field lists ─────────────────────────────────────────────────────

@@ -98,6 +98,8 @@ impl<P: AgentCardProducer> DynamicAgentCardHandler<P> {
         // (§13.1.2); until 2026-10-13 the first line alone was read, for any
         // method.
         let if_none_match = crate::dispatch::field_value(req.headers(), "if-none-match");
+        let accept = crate::dispatch::field_value(req.headers(), "accept");
+        let content_type = super::negotiate_card_content_type(accept.as_deref());
 
         match self.valid_card().await {
             Ok(card) => match card_body_and_etag(&card) {
@@ -111,6 +113,7 @@ impl<P: AgentCardProducer> DynamicAgentCardHandler<P> {
                             .status(304)
                             .header("etag", &etag)
                             .header("cache-control", self.cache_config.header_value())
+                            .header("vary", "Accept")
                             .body(Full::new(Bytes::new()))
                             .unwrap_or_else(|_| fallback_error_response())
                     } else {
@@ -122,11 +125,12 @@ impl<P: AgentCardProducer> DynamicAgentCardHandler<P> {
                         };
                         hyper::Response::builder()
                             .status(200)
-                            .header("content-type", "application/json")
+                            .header("content-type", content_type)
                             .header("content-length", content_length)
                             .header("access-control-allow-origin", CORS_ALLOW_ALL)
                             .header("etag", &etag)
                             .header("cache-control", self.cache_config.header_value())
+                            .header("vary", "Accept")
                             .body(Full::new(body))
                             .unwrap_or_else(|_| fallback_error_response())
                     }

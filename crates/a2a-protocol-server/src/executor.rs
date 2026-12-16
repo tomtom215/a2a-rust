@@ -198,6 +198,57 @@ pub trait AgentExecutor: Send + Sync + 'static {
     fn delegation_journal_sealed(&self) -> Option<bool> {
         None
     }
+
+    /// Checks whether a client-supplied artifact update may modify an existing
+    /// artifact on `task`.
+    ///
+    /// By default, clients may only update artifacts whose creator `role` is
+    /// [`MessageRole::User`](a2a_protocol_types::message::MessageRole::User).
+    /// Updating an agent-authored artifact is rejected with
+    /// [`ErrorCode::InvalidParams`](a2a_protocol_types::error::ErrorCode::InvalidParams)
+    /// unless the executor overrides this method to allow collaborative writes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`A2aError`](a2a_protocol_types::error::A2aError) when the
+    /// client is not permitted to update `existing`.
+    fn allow_user_artifact_update(
+        &self,
+        _task: &a2a_protocol_types::task::Task,
+        existing: &a2a_protocol_types::artifact::Artifact,
+        _update: &a2a_protocol_types::events::TaskArtifactUpdateEvent,
+    ) -> A2aResult<()> {
+        if existing.role == Some(a2a_protocol_types::message::MessageRole::User) {
+            Ok(())
+        } else {
+            Err(a2a_protocol_types::error::A2aError::invalid_params(
+                format!(
+                    "client is not permitted to update agent-authored artifact '{}'",
+                    existing.id
+                ),
+            ))
+        }
+    }
+
+    /// Validates an incoming live input targeting a running `task`.
+    ///
+    /// Return `Err(StreamError)` to decline the input with a caller-only,
+    /// non-fatal [`StreamError`](a2a_protocol_types::events::StreamError)
+    /// without terminating the task or mutating task state, timeline, or
+    /// generation. The default implementation admits all validated inputs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StreamError`](a2a_protocol_types::events::StreamError) when
+    /// the executor declines the live input.
+    #[allow(clippy::result_large_err)]
+    fn admit_live_input(
+        &self,
+        _task: &a2a_protocol_types::task::Task,
+        _params: &a2a_protocol_types::params::MessageSendParams,
+    ) -> Result<(), a2a_protocol_types::events::StreamError> {
+        Ok(())
+    }
 }
 
 /// The status-message metadata key that marks a turn a shutdown handed back

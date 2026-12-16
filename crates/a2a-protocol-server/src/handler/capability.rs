@@ -48,6 +48,30 @@ impl RequestHandler {
         Ok(())
     }
 
+    /// Enforces the `userArtifacts` capability contract (spec §3.3.4).
+    ///
+    /// Client-written artifacts are opt-in: returns
+    /// [`ServerError::UnsupportedOperation`] unless the configured agent card
+    /// advertises `capabilities.userArtifacts == true` (a no-op when no agent
+    /// card is configured).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServerError::UnsupportedOperation`] when the configured card
+    /// does not advertise `userArtifacts == true`.
+    pub(crate) fn ensure_user_artifacts_supported(&self) -> ServerResult<()> {
+        if let Some(card) = &self.agent_card
+            && card.capabilities.user_artifacts != Some(true)
+        {
+            return Err(ServerError::UnsupportedOperation(
+                "agent does not support client-written artifacts \
+                 (AgentCard.capabilities.userArtifacts is not true)"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Enforces the push-notification capability contract (spec §3.3.4).
     ///
     /// Returns [`ServerError::PushNotSupported`] when a card is configured but

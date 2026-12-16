@@ -177,16 +177,11 @@ fn handle_send_stream(
 ) -> ClientResult<EventStream> {
     let send_params: MessageSendParams =
         serde_json::from_value(params).map_err(ClientError::Serialization)?;
-    let key = idempotency::key_of(&send_params.message)
-        .ok()
-        .flatten()
-        .map(str::to_owned);
-    let budget = Budget::read(&send_params.message).ok().flatten();
-    let has_lease = Lease::read(&send_params.message).ok().flatten().is_some();
-    let has_group_lease = LeaseGroupGrant::read(&send_params.message)
-        .ok()
-        .flatten()
-        .is_some();
+    let msg = send_params.message.as_ref().expect("message");
+    let key = idempotency::key_of(msg).ok().flatten().map(str::to_owned);
+    let budget = Budget::read(msg).ok().flatten();
+    let has_lease = Lease::read(msg).ok().flatten().is_some();
+    let has_group_lease = LeaseGroupGrant::read(msg).ok().flatten().is_some();
     worker.resends.lock().expect("lock").push(ResendSeen {
         key,
         budget,

@@ -134,6 +134,7 @@ impl Binding {
             Self::Jsonrpc => a2a_protocol_client::config::BINDING_JSONRPC,
             Self::Rest => a2a_protocol_client::config::BINDING_HTTP_JSON,
             Self::Grpc => a2a_protocol_client::config::BINDING_GRPC,
+            #[allow(deprecated)]
             Self::Websocket => a2a_protocol_types::WEBSOCKET_BINDING_URI,
         }
     }
@@ -423,6 +424,7 @@ mod tests {
         assert_eq!(Binding::Jsonrpc.label(), "JSONRPC");
         assert_eq!(Binding::Rest.label(), "HTTP+JSON");
         assert_eq!(Binding::Grpc.label(), "GRPC");
+        #[allow(deprecated)]
         let ws = a2a_protocol_types::WEBSOCKET_BINDING_URI;
         assert_eq!(Binding::Websocket.label(), ws);
     }

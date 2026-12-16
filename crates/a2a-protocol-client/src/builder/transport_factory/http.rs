@@ -11,6 +11,7 @@ use crate::config::{BINDING_GRPC, BINDING_HTTP_JSON, BINDING_JSONRPC, ClientConf
 use crate::error::{ClientError, ClientResult};
 use crate::origin::OriginState;
 use crate::transport::{JsonRpcTransport, RestTransport, Transport};
+#[allow(deprecated)]
 use a2a_protocol_types::WEBSOCKET_BINDING_URI;
 
 /// Constructs the HTTP transport for `binding` at `endpoint`.
@@ -61,7 +62,7 @@ pub(super) fn build_http_transport(
             Ok(Box::new(transport))
         }
         Some(BINDING_HTTP_JSON) => {
-            let transport = RestTransport::from_client(
+            let mut transport = RestTransport::from_client(
                 endpoint,
                 client()?,
                 config.request_timeout,
@@ -69,9 +70,11 @@ pub(super) fn build_http_transport(
             )?
             .with_max_response_size(config.max_response_size)
             .with_send_timeout(config.send_timeout)
-            .with_subscribe_method(config.subscribe_method)
             .with_protocol_version(config.protocol_version)
             .with_load_origin(load_origin);
+            if config.subscribe_method_explicit {
+                transport = transport.with_subscribe_method(config.subscribe_method);
+            }
             #[cfg(feature = "compression")]
             let transport = match &config.http_compression {
                 Some(comp) => transport.with_compression(comp.clone()),
@@ -80,6 +83,7 @@ pub(super) fn build_http_transport(
             Ok(Box::new(transport))
         }
         Some(BINDING_GRPC) => Err(ClientError::Config(GRPC_NOT_SYNC.into())),
+        #[allow(deprecated)]
         Some(ws) if ws == WEBSOCKET_BINDING_URI => Err(ClientError::Config(WS_NOT_SYNC.into())),
         _ => Err(ClientError::Config(format!(
             "unknown protocol binding: {binding}"

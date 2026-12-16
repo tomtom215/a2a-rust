@@ -361,11 +361,14 @@ impl ClientBuilder {
         binding: &str,
         endpoint: &str,
     ) -> ClientResult<(Box<dyn Transport>, String)> {
+        #[allow(deprecated)]
         use a2a_protocol_types::WEBSOCKET_BINDING_URI;
 
         use crate::builder::selection::canonical_binding;
         use crate::config::{BINDING_GRPC, BINDING_HTTP_JSON};
 
+        #[allow(deprecated)]
+        let ws_uri = WEBSOCKET_BINDING_URI;
         match canonical_binding(binding) {
             Some(BINDING_JSONRPC | BINDING_HTTP_JSON) => {
                 let t = http_transport(
@@ -403,9 +406,9 @@ impl ClientBuilder {
                     Err(ClientError::Config(GRPC_NOT_SYNC.into()))
                 }
             }
-            Some(ws) if ws == WEBSOCKET_BINDING_URI => {
+            Some(ws) if ws == ws_uri => {
                 super::selection::validate_binding_protocol_version(
-                    WEBSOCKET_BINDING_URI,
+                    ws_uri,
                     self.config.protocol_version,
                 )?;
                 #[cfg(feature = "websocket")]

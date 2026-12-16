@@ -222,6 +222,61 @@ where
     deserializer.deserialize_any(OptProtoI64Visitor)
 }
 
+/// Deserializes an optional `SendMessageRequest.artifactUpdates` list where
+/// `taskId` and `contextId` may be omitted on task-creating requests.
+///
+/// Standalone [`crate::events::TaskArtifactUpdateEvent`] deserialization
+/// continues to require `taskId` and `contextId` on server-emitted stream
+/// events; only client-submitted `artifactUpdates` allow omitting them so the
+/// server can populate the newly created task's identifiers.
+///
+/// # Errors
+///
+/// Returns a deserialization error if an entry is malformed or missing its
+/// `artifact` payload.
+pub fn deserialize_opt_send_artifact_updates<'de, D>(
+    deserializer: D,
+) -> Result<Option<Vec<crate::events::TaskArtifactUpdateEvent>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ClientArtifactUpdate {
+        #[serde(default, alias = "task_id")]
+        task_id: Option<crate::task::TaskId>,
+        #[serde(default, alias = "context_id")]
+        context_id: Option<crate::task::ContextId>,
+        artifact: crate::artifact::Artifact,
+        #[serde(default)]
+        append: Option<bool>,
+        #[serde(default, alias = "last_chunk")]
+        last_chunk: Option<bool>,
+        #[serde(default)]
+        metadata: Option<serde_json::Value>,
+        #[serde(default, deserialize_with = "deserialize_opt_proto_i64")]
+        generation: Option<i64>,
+    }
+
+    let raw: Option<Vec<ClientArtifactUpdate>> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(raw.map(|items| {
+        items
+            .into_iter()
+            .map(|u| crate::events::TaskArtifactUpdateEvent {
+                task_id: u.task_id.unwrap_or_else(|| crate::task::TaskId::new("")),
+                context_id: u
+                    .context_id
+                    .unwrap_or_else(|| crate::task::ContextId::new("")),
+                artifact: u.artifact,
+                append: u.append,
+                last_chunk: u.last_chunk,
+                metadata: u.metadata,
+                generation: u.generation,
+            })
+            .collect()
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

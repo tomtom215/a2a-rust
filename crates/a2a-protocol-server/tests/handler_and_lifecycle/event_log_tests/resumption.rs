@@ -238,8 +238,8 @@ async fn a_continuation_resumes_the_log_rather_than_colliding_with_it() {
     // turn would have left it.
     let task_id = parked_task_with_log(&store, 4).await;
     let mut params = MessageSendParams::new(Message::user_text("m2", "continue"));
-    params.message.task_id = Some(task_id.clone());
-    params.message.context_id = Some(ContextId::new("c-1"));
+    params.message.as_mut().unwrap().task_id = Some(task_id.clone());
+    params.message.as_mut().unwrap().context_id = Some(ContextId::new("c-1"));
 
     handler
         .on_send_message(params, false, None)

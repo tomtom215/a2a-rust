@@ -7,7 +7,9 @@
 
 #![allow(deprecated)]
 
-use super::messaging::{task_state_from_i32, task_view_from_i32};
+use super::messaging::{
+    artifact_update_from_send_request, task_state_from_i32, task_view_from_i32,
+};
 use super::{
     ConvertError, empty_if_none, i32_from_u32, metadata_from_proto, metadata_to_proto,
     none_if_empty, none_if_false, rfc3339_to_timestamp, timestamp_to_rfc3339, u32_from_i32,
@@ -120,6 +122,9 @@ impl TryFrom<pb::SendMessageRequest> for MessageSendParams {
     type Error = ConvertError;
 
     fn try_from(value: pb::SendMessageRequest) -> Result<Self, Self::Error> {
+        if value.message.is_none() && value.artifact_updates.is_empty() {
+            return Err(ConvertError::missing("sendMessageRequest.message"));
+        }
         let artifact_updates = if value.artifact_updates.is_empty() {
             None
         } else {
@@ -127,16 +132,13 @@ impl TryFrom<pb::SendMessageRequest> for MessageSendParams {
                 value
                     .artifact_updates
                     .into_iter()
-                    .map(TryInto::try_into)
+                    .map(artifact_update_from_send_request)
                     .collect::<Result<_, _>>()?,
             )
         };
         Ok(Self {
             tenant: none_if_empty(value.tenant),
-            message: value
-                .message
-                .ok_or_else(|| ConvertError::missing("sendMessageRequest.message"))?
-                .try_into()?,
+            message: value.message.map(TryInto::try_into).transpose()?,
             configuration: value.configuration.map(TryInto::try_into).transpose()?,
             metadata: metadata_from_proto(value.metadata, "sendMessageRequest.metadata")?,
             artifact_updates,
@@ -150,7 +152,7 @@ impl TryFrom<MessageSendParams> for pb::SendMessageRequest {
     fn try_from(value: MessageSendParams) -> Result<Self, Self::Error> {
         Ok(Self {
             tenant: empty_if_none(value.tenant),
-            message: Some(value.message.try_into()?),
+            message: value.message.map(TryInto::try_into).transpose()?,
             configuration: value.configuration.map(TryInto::try_into).transpose()?,
             metadata: metadata_to_proto(value.metadata, "sendMessageRequest.metadata")?,
             artifact_updates: value

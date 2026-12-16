@@ -26,6 +26,11 @@ tokio::task_local! {
     /// The delivery id the request being prepared is to carry, set by
     /// [`with_delivery_id`] (the outbox's worker); absent, a new one.
     static DELIVERY_ID: String;
+
+    /// Optional current `Task` snapshot used when formatting bare v0.3 `Task`
+    /// webhook payloads (`compat-v0`).
+    #[cfg(feature = "compat-v0")]
+    static V03_TASK_SNAPSHOT: a2a_protocol_types::task::Task;
 }
 
 /// Runs `f` with `id` as the `A2A-Delivery-Id` of the deliveries it makes.
@@ -35,6 +40,24 @@ tokio::task_local! {
 /// with [`current_delivery_id`].
 pub async fn with_delivery_id<F: std::future::Future>(id: String, f: F) -> F::Output {
     DELIVERY_ID.scope(id, f).await
+}
+
+/// Runs `f` with `task` available as the v0.3 `Task` snapshot for webhook
+/// configs targeting protocol version `0.3`.
+#[cfg(feature = "compat-v0")]
+pub async fn with_v03_task_snapshot<F: std::future::Future>(
+    task: a2a_protocol_types::task::Task,
+    f: F,
+) -> F::Output {
+    V03_TASK_SNAPSHOT.scope(task, f).await
+}
+
+/// Returns the scoped v0.3 `Task` snapshot if one was set by
+/// [`with_v03_task_snapshot`].
+#[cfg(feature = "compat-v0")]
+#[must_use]
+pub fn current_v03_task_snapshot() -> Option<a2a_protocol_types::task::Task> {
+    V03_TASK_SNAPSHOT.try_with(Clone::clone).ok()
 }
 
 /// The delivery id [`with_delivery_id`] set for the delivery being made, if
@@ -52,6 +75,7 @@ pub(super) struct Prepared {
     authorization: Option<String>,
     token: Option<String>,
     body: Bytes,
+    content_type: &'static str,
     delivery_id: String,
 }
 
@@ -82,14 +106,13 @@ impl Prepared {
         // any `Authorization` header.
         let authorization = authorization_header(config)?;
 
-        let body = serde_json::to_vec(event)
-            .map(Bytes::from)
-            .map_err(|e| A2aError::internal(format!("push serialization: {e}")))?;
+        let (body, content_type) = serialize_payload(config, event)?;
 
         Ok(Self {
             authorization,
             token: config.token.clone(),
             body,
+            content_type,
             // One per delivery, the same on every attempt of it (audit D-05),
             // and on every attempt from every replica when the delivery is an
             // outbox row's (ADR 0037).
@@ -184,7 +207,7 @@ impl Prepared {
         // on it.
         let mut builder = hyper::Request::builder()
             .method(hyper::Method::POST)
-            .header("content-type", a2a_protocol_types::A2A_CONTENT_TYPE)
+            .header("content-type", self.content_type)
             .header(DELIVERY_ID_HEADER, self.delivery_id.as_str());
 
         if let Some(uri) = uri {
@@ -227,6 +250,40 @@ impl Prepared {
             .body(Full::new(self.body.clone()))
             .map_err(|e| A2aError::internal(format!("push request build: {e}")))
     }
+}
+
+/// Formats an outbound webhook payload according to `config.protocol_version`.
+///
+/// - `0.3` (when `compat-v0` is enabled): bare v0.3 `Task` JSON with
+///   `Content-Type: application/json`.
+/// - `1.0` (or unset) and `1.1`: A2A `StreamResponse` JSON with
+///   `Content-Type: application/a2a+json`.
+fn serialize_payload(
+    config: &TaskPushNotificationConfig,
+    event: &StreamResponse,
+) -> A2aResult<(Bytes, &'static str)> {
+    #[cfg(feature = "compat-v0")]
+    if config
+        .protocol_version
+        .as_deref()
+        .and_then(a2a_protocol_types::ProtocolVersion::parse)
+        .is_some_and(a2a_protocol_types::ProtocolVersion::is_v0)
+    {
+        let snapshot = current_v03_task_snapshot();
+        let value = a2a_protocol_types::compat::v03::stream_response_to_v03_task_json(
+            event,
+            snapshot.as_ref(),
+        );
+        let bytes = serde_json::to_vec(&value)
+            .map(Bytes::from)
+            .map_err(|e| A2aError::internal(format!("v0.3 push serialization: {e}")))?;
+        return Ok((bytes, "application/json"));
+    }
+    let _ = config;
+    let body = serde_json::to_vec(event)
+        .map(Bytes::from)
+        .map_err(|e| A2aError::internal(format!("push serialization: {e}")))?;
+    Ok((body, a2a_protocol_types::A2A_CONTENT_TYPE))
 }
 
 /// What one attempt came to.

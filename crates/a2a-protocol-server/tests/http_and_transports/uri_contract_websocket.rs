@@ -29,7 +29,7 @@
 //! The extensions' twin is the types crate's `tests/uri_contracts.rs`.
 
 #![cfg(feature = "websocket")]
-
+#![allow(deprecated)]
 #[path = "../uri_contract_websocket/golden.rs"]
 mod golden;
 

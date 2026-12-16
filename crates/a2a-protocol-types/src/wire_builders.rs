@@ -312,6 +312,13 @@ impl TaskArtifactUpdateEvent {
         }
     }
 
+    /// Creates a client-submitted artifact update with omitted `task_id` and
+    /// `context_id`, for attachment to a task-creating `SendMessageRequest`.
+    #[must_use]
+    pub fn for_new_task(artifact: Artifact) -> Self {
+        Self::new(TaskId::new(""), ContextId::new(""), artifact)
+    }
+
     /// Says whether the parts are added to the artifact the client already
     /// has (`true`) or replace it (`false`).
     #[must_use]

@@ -283,10 +283,11 @@ impl a2a_protocol_server::store::TaskRepository for GatedDelete {
 impl a2a_protocol_server::store::TaskStore for GatedDelete {}
 
 fn into_context(mut params: MessageSendParams, id: &str) -> MessageSendParams {
-    params.message.context_id = Some(a2a_protocol_types::task::ContextId::new("ctx-race"));
-    params.message.id = a2a_protocol_types::MessageId::new(id);
+    params.message.as_mut().unwrap().context_id =
+        Some(a2a_protocol_types::task::ContextId::new("ctx-race"));
+    params.message.as_mut().unwrap().id = a2a_protocol_types::MessageId::new(id);
     // The GatedDelete store does not support idempotency keys.
-    params.message.metadata = None;
+    params.message.as_mut().unwrap().metadata = None;
     params
 }
 

@@ -5,6 +5,8 @@
 //! and composable [`AuditPlugin`] implementing
 //! [`Plugin`](a2a_protocol_server::Plugin).
 
+#![allow(deprecated)]
+
 use std::sync::Arc;
 
 use a2a_protocol_extensions::steering::Delivery;

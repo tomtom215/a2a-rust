@@ -269,8 +269,9 @@ async fn inline_config_respects_the_per_task_quota() {
     // ...and a *continuation* send carrying an inline config must be rejected
     // for the same reason, by the same check.
     let mut followup = send_with(Some(inline_config("http://127.0.0.1:9/c")), "ctx-quota");
-    followup.message.id = MessageId::new("msg-followup");
-    followup.message.task_id = Some(a2a_protocol_types::task::TaskId::new(&task_id));
+    followup.message.as_mut().unwrap().id = MessageId::new("msg-followup");
+    followup.message.as_mut().unwrap().task_id =
+        Some(a2a_protocol_types::task::TaskId::new(&task_id));
     let inline = handler.on_send_message(followup, false, None).await;
     assert!(
         inline.is_err(),

@@ -52,7 +52,12 @@ pub(super) async fn validate_a2a_request(
             let requested_ext = if super::super::well_known::is_card_path(
                 req.uri().path(),
                 &state.config.supported_versions,
-            ) || matches!(req.uri().path(), "/health" | "/ready" | "/load")
+            ) || super::super::well_known::is_root_card_request(
+                req.method(),
+                req.uri().path(),
+            ) || req.uri().path()
+                == super::super::well_known::AI_CATALOG_PATH
+                || matches!(req.uri().path(), "/health" | "/ready" | "/load")
                 || super::super::AdminControlPlane::matches_path(req.uri().path())
             {
                 None
@@ -115,6 +120,8 @@ fn check_request(
     // not perform is its `405` with `Allow`, as on the other listeners, not a
     // version or media-type error.
     let versionless = super::super::well_known::is_card_path(path, &config.supported_versions)
+        || path == super::super::well_known::AI_CATALOG_PATH
+        || super::super::well_known::is_root_card_request(req.method(), path)
         || matches!(
             *req.method(),
             axum::http::Method::GET | axum::http::Method::HEAD

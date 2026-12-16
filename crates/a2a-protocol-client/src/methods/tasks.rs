@@ -230,6 +230,38 @@ impl A2aClient {
         self.subscribe(id.into(), Some(last_event_id.into())).await
     }
 
+    /// Resubscribes to a task with full [`TaskIdParams`] (including
+    /// `last_seen_generation` and optional `tenant`).
+    ///
+    /// # Errors
+    ///
+    /// As [`subscribe_to_task`](Self::subscribe_to_task).
+    pub async fn subscribe_to_task_with_params(
+        &self,
+        params: TaskIdParams,
+    ) -> ClientResult<EventStream> {
+        self.subscribe_params(params, None).await
+    }
+
+    /// Resubscribes to a task strictly after `last_seen_generation`.
+    ///
+    /// When the server's event log contiguously covers every generation after
+    /// `last_seen_generation`, it skips the initial `Task` snapshot and streams
+    /// only events with `generation > last_seen_generation`. Otherwise it opens
+    /// with a `Task` snapshot and streams subsequent events without duplicates.
+    ///
+    /// # Errors
+    ///
+    /// As [`subscribe_to_task`](Self::subscribe_to_task).
+    pub async fn subscribe_to_task_from_generation(
+        &self,
+        id: impl Into<String>,
+        last_seen_generation: i64,
+    ) -> ClientResult<EventStream> {
+        let params = TaskIdParams::new(id).with_last_seen_generation(last_seen_generation);
+        self.subscribe_params(params, None).await
+    }
+
     async fn subscribe(
         &self,
         id: String,
@@ -247,14 +279,20 @@ impl A2aClient {
         id: String,
         last_event_id: Option<String>,
     ) -> ClientResult<EventStream> {
+        let mut built = TaskIdParams::new(id);
+        built.tenant = tenant;
+        self.subscribe_params(built, last_event_id).await
+    }
+
+    async fn subscribe_params(
+        &self,
+        mut params: TaskIdParams,
+        last_event_id: Option<String>,
+    ) -> ClientResult<EventStream> {
         const METHOD: &str = "SubscribeToTask";
         self.require_declared(crate::declared::Capability::Streaming, METHOD)?;
 
-        let params = {
-            let mut built = TaskIdParams::new(id);
-            built.tenant = self.tenant_or_default(tenant)?;
-            built
-        };
+        params.tenant = self.tenant_or_default(params.tenant.take())?;
 
         if self.uses_typed_path() {
             let mut extra_headers = std::collections::HashMap::new();

@@ -10,7 +10,7 @@
 //! Until 2026-10-18 the listener was `ws://` only and accepted any origin.
 
 #![cfg(feature = "websocket")]
-
+#![allow(deprecated)]
 use std::sync::Arc;
 
 use a2a_protocol_server::builder::RequestHandlerBuilder;

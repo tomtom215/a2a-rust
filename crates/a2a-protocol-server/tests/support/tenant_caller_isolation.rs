@@ -24,6 +24,7 @@
 //! - Multi-replica turn-claim wait (`claims/mod.rs`)
 //! - Reaper isolation (lapsed lease, halted parked, abandoned task) (`claims/reaper/*`)
 
+#![allow(deprecated)]
 pub use std::collections::HashMap;
 pub use std::future::Future;
 pub use std::pin::Pin;

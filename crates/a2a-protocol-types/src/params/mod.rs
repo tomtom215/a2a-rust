@@ -179,7 +179,10 @@ mod tests {
             .with_configuration(SendMessageConfiguration::new().with_history_length(10));
         let json = serde_json::to_string(&params).expect("serialize");
         let back: MessageSendParams = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(back.message.id, MessageId::new("msg-1"));
+        assert_eq!(
+            back.message.as_ref().map(|m| &m.id),
+            Some(&MessageId::new("msg-1"))
+        );
     }
 
     #[test]
@@ -358,6 +361,7 @@ accepted_fields!(
     ]
 );
 accepted_fields!(GetExtendedAgentCardParams, ["tenant"]);
+accepted_fields!(StreamRequest, ["request", "subscribe", "tenant"]);
 
 // ── Constructors ──────────────────────────────────────────────────────────────
 

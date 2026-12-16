@@ -12,6 +12,7 @@
 //! The handler's own cases (the inbox, its bounds, idempotency, the other
 //! replica) are unit tests beside the code (`handler/messaging/steer_tests.rs`).
 
+#![allow(deprecated)]
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;

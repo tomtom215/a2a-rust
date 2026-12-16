@@ -41,6 +41,20 @@ where
     result.map(|stream| stream.holding(std::panic::AssertUnwindSafe(guard)))
 }
 
+/// Opens a live exchange under `guard`, matching [`stream`].
+pub async fn live_stream<F>(
+    mut guard: CallGuard,
+    call: F,
+) -> ClientResult<crate::streaming::LiveSession>
+where
+    F: Future<Output = ClientResult<crate::streaming::LiveSession>>,
+{
+    let result = call.await;
+    guard.record(outcome_of(&result));
+    guard.release_permit();
+    result.map(|session| session.map_downlink(|d| d.holding(std::panic::AssertUnwindSafe(guard))))
+}
+
 /// A [`Transport`] whose calls pass through one origin's state.
 pub struct OriginTransport {
     inner: Box<dyn Transport>,
@@ -191,6 +205,23 @@ impl Transport for OriginTransport {
                 guard,
                 self.inner
                     .send_typed_streaming_request_with_query(request, extra_headers, query),
+            )
+            .await
+        })
+    }
+
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let guard = self.admit()?;
+            live_stream(
+                guard,
+                self.inner.open_live_stream(opening, extra_headers, query),
             )
             .await
         })

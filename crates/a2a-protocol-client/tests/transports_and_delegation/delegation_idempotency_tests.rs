@@ -149,7 +149,7 @@ async fn a_key_is_added_for_an_agent_whose_card_honours_one_and_reaches_the_same
 
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     let mut again = params("m-1");
-    idempotency::set_key(&mut again.message, &key).expect("valid");
+    idempotency::set_key(again.message.as_mut().unwrap(), &key).expect("valid");
     let (kept, second) = delegate(&client, again).await;
     assert_eq!(
         kept.as_deref(),
@@ -212,7 +212,7 @@ async fn start_with_adds_a_key_for_an_honouring_agent_and_keeps_the_callers() {
     assert!(idempotency::validate_key(&key).is_ok());
 
     let mut again = params("m-4");
-    idempotency::set_key(&mut again.message, &key).expect("valid");
+    idempotency::set_key(again.message.as_mut().unwrap(), &key).expect("valid");
     let child = Delegation::start_with(Arc::clone(&client), again, DelegationOptions::new())
         .await
         .expect("start");

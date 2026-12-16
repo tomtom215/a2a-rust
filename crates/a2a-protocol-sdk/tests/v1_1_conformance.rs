@@ -3,7 +3,7 @@
 
 //! Cross-binding end-to-end conformance tests for A2A v1.1:
 //! - Protocol version negotiation (`A2A-Version: 1.1` opt-in vs default `1.0`)
-//!   and gRPC `SendLiveMessage` unimplemented stub;
+//!   and gRPC `SendLiveMessage` empty-payload fail-open `StreamError`;
 //! - `Task.generation` & `if_generation_match` across JSON-RPC, REST, Axum,
 //!   gRPC, and WebSocket with exact wire error fidelity (`-32010` / HTTP `409`
 //!   / gRPC `ABORTED` / `"TASK_GENERATION_MISMATCH"` + `ErrorInfo` metadata);
@@ -433,7 +433,8 @@ async fn v1_1_version_negotiation_and_grpc_send_live_message_stub() {
             .unwrap();
     }
 
-    // Direct tonic call to `lf.a2a.v1.A2AService/SendLiveMessage` returns `UNIMPLEMENTED`.
+    // Direct tonic call to `lf.a2a.v1.A2AService/SendLiveMessage` with an empty
+    // `StreamRequest` fails open with a caller-only `StreamError`.
     let channel = tonic::transport::Endpoint::from_shared(format!("http://{}", v11_cluster.grpc))
         .unwrap()
         .connect()
@@ -446,15 +447,26 @@ async fn v1_1_version_negotiation_and_grpc_send_live_message_stub() {
     let mut req = tonic::Request::new(req_stream);
     req.metadata_mut()
         .insert("a2a-version", "1.1".parse().unwrap());
-    let status = grpc
+    let mut resp_stream = grpc
         .streaming(
             req,
             hyper::http::uri::PathAndQuery::from_static("/lf.a2a.v1.A2AService/SendLiveMessage"),
             codec,
         )
         .await
-        .expect_err("SendLiveMessage must return UNIMPLEMENTED stub");
-    assert_eq!(status.code(), tonic::Code::Unimplemented);
+        .expect("SendLiveMessage should open and fail open on empty payload")
+        .into_inner();
+    let first = resp_stream
+        .message()
+        .await
+        .expect("stream frame")
+        .expect("StreamError item");
+    match first.payload {
+        Some(apb::stream_response::Payload::Error(se)) => {
+            assert_eq!(se.code, "UNSUPPORTED_REQUEST");
+        }
+        other => panic!("expected caller-only StreamError, got {other:?}"),
+    }
 }
 
 // ── 2. `if_generation_match` & cross-binding error fidelity ───────────────────

@@ -14,6 +14,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[allow(deprecated)]
 use a2a_protocol_extensions::steering::Delivery;
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::{ContextId, Task, TaskId};
@@ -144,6 +145,7 @@ pub trait AuditSink: fmt::Debug + Send + Sync + 'static {
     ) -> AuditFuture<'a>;
 
     /// Records an accepted mid-turn steering message.
+    #[allow(deprecated)]
     fn record_steered<'a>(
         self: Arc<Self>,
         metrics: &'a dyn Metrics,

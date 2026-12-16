@@ -25,6 +25,15 @@ pub(super) async fn deliver(
     rows: &[NewDelivery],
 ) {
     let timeout_label = super::timeout_outcome(&*lanes.sender, &lanes.limits);
+    #[cfg(feature = "compat-v0")]
+    let v03_snapshot = if configs.iter().any(super::config_is_v0) {
+        match lanes.tasks.as_ref() {
+            Some(tasks) => tasks.get(task_id).await.ok().flatten(),
+            None => None,
+        }
+    } else {
+        None
+    };
     // Rows are made event by event, one for each config with an id
     // (`rows_with_ids`).
     let per_event = configs.iter().filter(|c| c.id.is_some()).count().max(1);
@@ -37,17 +46,26 @@ pub(super) async fn deliver(
             else {
                 continue;
             };
-            in_flight.push(crate::push::with_delivery_id(
-                row.delivery_id.clone(),
-                super::deliver_once(
-                    task_id,
-                    &*lanes.sender,
-                    config,
-                    &row.event,
-                    lanes.limits.push_delivery_timeout,
-                    timeout_label,
-                ),
-            ));
+            #[cfg(feature = "compat-v0")]
+            let snap = v03_snapshot.clone();
+            in_flight.push(async move {
+                let fut = crate::push::with_delivery_id(
+                    row.delivery_id.clone(),
+                    super::deliver_once(
+                        task_id,
+                        &*lanes.sender,
+                        config,
+                        &row.event,
+                        lanes.limits.push_delivery_timeout,
+                        timeout_label,
+                    ),
+                );
+                #[cfg(feature = "compat-v0")]
+                if let Some(task) = snap {
+                    return crate::push::with_v03_task_snapshot(task, fut).await;
+                }
+                fut.await
+            });
         }
         while let Some(outcome) = in_flight.next().await {
             lanes.metrics.on_push_delivery(outcome);

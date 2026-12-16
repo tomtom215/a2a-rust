@@ -5,6 +5,7 @@
 //! set of turn claims, as two replicas have, with the claims in memory. The
 //! same cases run against SQLite and PostgreSQL in `tests/turn_claims`.
 
+#![allow(deprecated)]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -228,8 +229,11 @@ async fn with_the_claim_lapsed_the_message_is_refused_not_lost() {
         .unwrap();
 
     let mut params = steering_to("orphan", "is anyone there");
-    a2a_protocol_extensions::idempotency::set_key(&mut params.message, "0123456789abcdef0123")
-        .unwrap();
+    a2a_protocol_extensions::idempotency::set_key(
+        params.message.as_mut().unwrap(),
+        "0123456789abcdef0123",
+    )
+    .unwrap();
     let refused = send(&b.handler, params.clone()).await;
     match &refused {
         Err(error @ ServerError::Overloaded(text)) => {

@@ -620,6 +620,25 @@ impl TryFrom<pb::TaskArtifactUpdateEvent> for TaskArtifactUpdateEvent {
     }
 }
 
+/// Converts a client-submitted `SendMessageRequest.artifact_updates` entry
+/// where `task_id` and `context_id` may be empty on task-creating requests.
+pub(super) fn artifact_update_from_send_request(
+    value: pb::TaskArtifactUpdateEvent,
+) -> Result<TaskArtifactUpdateEvent, ConvertError> {
+    Ok(TaskArtifactUpdateEvent {
+        task_id: TaskId(value.task_id),
+        context_id: ContextId(value.context_id),
+        artifact: value
+            .artifact
+            .ok_or_else(|| ConvertError::missing("artifactUpdate.artifact"))?
+            .try_into()?,
+        append: none_if_false(value.append),
+        last_chunk: none_if_false(value.last_chunk),
+        metadata: metadata_from_proto(value.metadata, "artifactUpdate.metadata")?,
+        generation: none_if_zero_i64(value.generation),
+    })
+}
+
 impl TryFrom<TaskArtifactUpdateEvent> for pb::TaskArtifactUpdateEvent {
     type Error = ConvertError;
 

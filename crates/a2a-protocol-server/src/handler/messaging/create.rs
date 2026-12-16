@@ -48,43 +48,53 @@ pub(super) fn build_initial_task(
     task_id: &TaskId,
     context_id: &str,
     stored_task: Option<&Task>,
-    message: &Message,
+    message: Option<&Message>,
 ) -> Task {
     // The task found for this context is this task's past only when the ids
     // match; `resolve_task_id` returns the stored id for a continuation and a
     // fresh uuid otherwise, so this equality is exactly that decision.
     let continuation = stored_task.filter(|_| continues(task_id, stored_task));
-    // Only the message this turn adds. The stored conversation is NOT copied
-    // in: `persist_initial_task` hands this one message to
-    // `TaskStore::save_appending_history`, which appends it to whatever the
-    // store already holds. Copying it here was the second of the three
-    // O(history) stages a send used to pay, and on a first turn — where the
-    // store has nothing to append to and falls back to an insert — this one
-    // message is already the whole correct history.
-    let history = vec![message.clone()];
+    // Only the message this turn adds (empty for artifact-only continuations).
+    let history = message.map_or_else(Vec::new, |m| vec![m.clone()]);
     let (next_gen, created_at, now, timeline) = if let Some(prior) = continuation {
-        let next_gen = prior.generation_value().saturating_add(1);
-        let now = a2a_protocol_types::monotonic_utc_now_iso8601(
-            prior
+        if let Some(msg) = message {
+            let next_gen = prior.generation_value().saturating_add(1);
+            let now = a2a_protocol_types::monotonic_utc_now_iso8601(
+                prior
+                    .updated_at
+                    .as_deref()
+                    .or(prior.status.timestamp.as_deref()),
+            );
+            let mut tl = prior.timeline.clone().unwrap_or_default();
+            tl.push(a2a_protocol_types::task::TimelineEntry::message(
+                msg.clone(),
+                next_gen,
+                now.clone(),
+            ));
+            (next_gen, prior.created_at.clone(), now, Some(tl))
+        } else {
+            let now = prior
                 .updated_at
-                .as_deref()
-                .or(prior.status.timestamp.as_deref()),
-        );
-        let mut tl = prior.timeline.clone().unwrap_or_default();
-        tl.push(a2a_protocol_types::task::TimelineEntry::message(
-            message.clone(),
-            next_gen,
-            now.clone(),
-        ));
-        (next_gen, prior.created_at.clone(), now, Some(tl))
+                .clone()
+                .or_else(|| prior.status.timestamp.clone())
+                .unwrap_or_else(a2a_protocol_types::utc_now_iso8601);
+            (
+                prior.generation_value(),
+                prior.created_at.clone(),
+                now,
+                prior.timeline.clone(),
+            )
+        }
     } else {
         let now = a2a_protocol_types::utc_now_iso8601();
-        let tl = vec![a2a_protocol_types::task::TimelineEntry::message(
-            message.clone(),
-            1,
-            now.clone(),
-        )];
-        (1, Some(now.clone()), now, Some(tl))
+        let tl = message.map(|msg| {
+            vec![a2a_protocol_types::task::TimelineEntry::message(
+                msg.clone(),
+                1,
+                now.clone(),
+            )]
+        });
+        (i64::from(message.is_some()), Some(now.clone()), now, tl)
     };
     {
         let mut status = TaskStatus::new(TaskState::Submitted);
@@ -113,14 +123,18 @@ pub(super) fn continues(task_id: &TaskId, stored_task: Option<&Task>) -> bool {
 /// The executor's view of the request. Built before the task is saved so
 /// its cancellation token can be registered atomically with the save.
 pub(super) fn build_request_context(
-    message: Message,
+    message: Option<Message>,
     task_id: TaskId,
     context_id: String,
     stored_task: Option<Task>,
     metadata: Option<serde_json::Value>,
     call_context: crate::call_context::CallContext,
 ) -> RequestContext {
-    let mut ctx = RequestContext::new(message, task_id, context_id).with_call_context(call_context);
+    let mut ctx = match message {
+        Some(msg) => RequestContext::new(msg, task_id, context_id),
+        None => RequestContext::artifact_only(Vec::new(), task_id, context_id),
+    }
+    .with_call_context(call_context);
     if let Some(stored) = stored_task {
         ctx = ctx.with_stored_task(stored);
     }
@@ -242,6 +256,7 @@ impl RequestHandler {
         configuration: Option<&SendMessageConfiguration>,
         task_id: &TaskId,
         created: bool,
+        protocol_version: a2a_protocol_types::ProtocolVersion,
     ) -> ServerResult<Option<TaskPushNotificationConfig>> {
         let Some(inline) = configuration.and_then(|c| c.task_push_notification_config.clone())
         else {
@@ -255,6 +270,11 @@ impl RequestHandler {
             .validate_and_store_push_config({
                 let mut built = inline;
                 built.task_id = Some(task_id.0.clone());
+                #[cfg(feature = "compat-v0")]
+                if built.protocol_version.is_none() && protocol_version.is_v0() {
+                    built.protocol_version = Some("0.3".to_owned());
+                }
+                let _ = protocol_version;
                 built
             })
             .await;
@@ -314,9 +334,10 @@ impl RequestHandler {
         whole: bool,
         cas: Option<crate::store::applied::ContinuationCas>,
         expected_generation: Option<i64>,
+        protocol_version: a2a_protocol_types::ProtocolVersion,
     ) -> ServerResult<()> {
         let registered = if continues {
-            self.register_inline_push_config(configuration, &task.id, false)
+            self.register_inline_push_config(configuration, &task.id, false, protocol_version)
                 .await?
         } else {
             None

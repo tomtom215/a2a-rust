@@ -35,6 +35,8 @@
 //!
 //! [`ClientBuilder::from_card`]: super::ClientBuilder::from_card
 
+#![allow(deprecated)]
+
 use std::cmp::Reverse;
 
 use a2a_protocol_types::{AgentCard, AgentInterface, ProtocolVersion, WEBSOCKET_BINDING_URI};

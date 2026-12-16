@@ -132,6 +132,7 @@ impl ClientConfig {
         method: crate::transport::SubscribeMethod,
     ) -> Self {
         self.subscribe_method = method;
+        self.subscribe_method_explicit = true;
         self
     }
 

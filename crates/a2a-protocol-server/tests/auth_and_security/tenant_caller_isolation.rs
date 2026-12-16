@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
+#![allow(deprecated)]
 #[path = "../support/tenant_caller_isolation.rs"]
 mod shared;
 #[allow(unused_imports)]

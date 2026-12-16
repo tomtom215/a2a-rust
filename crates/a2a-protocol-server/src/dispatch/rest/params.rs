@@ -295,9 +295,16 @@ impl PathBindable for a2a_protocol_types::params::TaskIdParams {
         path_id: Option<&str>,
     ) -> Result<Self, Unreadable> {
         #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct TaskIdBody {
             #[serde(default)]
             tenant: Option<String>,
+            #[serde(
+                default,
+                alias = "last_seen_generation",
+                deserialize_with = "a2a_protocol_types::serde_helpers::deserialize_opt_proto_i64"
+            )]
+            last_seen_generation: Option<i64>,
         }
 
         let Some(id) = path_id else {
@@ -312,9 +319,30 @@ impl PathBindable for a2a_protocol_types::params::TaskIdParams {
             Ok(parsed) => {
                 let mut params = Self::new(id.to_owned());
                 params.tenant = tenant.map(str::to_owned).or(parsed.tenant);
+                params.last_seen_generation = parsed.last_seen_generation;
                 Ok(params)
             }
             Err(_) if tenant.is_some() => body_params_via_value(body, tenant, &[("id", id)]),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+impl PathBindable for a2a_protocol_types::params::StreamRequest {
+    fn from_rest_body(
+        body: &[u8],
+        tenant: Option<&str>,
+        _path_id: Option<&str>,
+    ) -> Result<Self, Unreadable> {
+        let slice = body_or_empty_object(body);
+        match params_from_slice::<Self>(slice) {
+            Ok(mut req) => {
+                if let Some(t) = tenant {
+                    req.tenant = Some(t.to_owned());
+                }
+                Ok(req)
+            }
+            Err(_) if tenant.is_some() => body_params_via_value(body, tenant, &[]),
             Err(err) => Err(err),
         }
     }

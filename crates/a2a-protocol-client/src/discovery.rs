@@ -16,12 +16,17 @@
 //! `Expires`, `Age`) and revalidates a stale one with `If-None-Match` /
 //! `If-Modified-Since`. The free functions fetch once and cache nothing.
 
+mod ai_catalog;
 mod cache;
 #[cfg(feature = "tracing")]
 mod card_span;
 mod freshness;
 mod stale;
 
+pub use ai_catalog::{
+    AI_CATALOG_PATH, fetch_ai_catalog_from_url, fetch_ai_catalog_from_url_with_options,
+    resolve_agent_cards_from_catalog, resolve_ai_catalog, resolve_ai_catalog_with_options,
+};
 pub use cache::{CardCache, DEFAULT_MAX_ENTRIES};
 
 use std::collections::HashMap;
@@ -1048,8 +1053,21 @@ async fn fetch_inner(
     )?;
     let mut builder = hyper::Request::builder()
         .method(hyper::Method::GET)
-        .uri(crate::redact::without_userinfo(url))
-        .header(header::ACCEPT, "application/json");
+        .uri(crate::redact::without_userinfo(url));
+    if !options
+        .headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case(header::ACCEPT.as_str()))
+    {
+        builder = builder.header(
+            header::ACCEPT,
+            format!(
+                "{}, {};q=0.9",
+                a2a_protocol_types::A2A_AGENT_CARD_CONTENT_TYPE,
+                a2a_protocol_types::JSON_CONTENT_TYPE
+            ),
+        );
+    }
     // §3.6.1: "Clients MUST send the `A2A-Version` header with each
     // request", the card's fetch among them; until 2026-10-13 it went
     // without. A caller that sets the header sends its own value instead.

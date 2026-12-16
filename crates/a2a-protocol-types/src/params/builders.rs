@@ -31,18 +31,50 @@ impl MessageSendParams {
     /// use a2a_protocol_types::params::MessageSendParams;
     ///
     /// let params = MessageSendParams::new(Message::user_text("m1", "hello"));
-    /// assert_eq!(params.message.text(), Some("hello"));
+    /// assert_eq!(params.message().and_then(Message::text), Some("hello"));
     /// assert!(params.configuration.is_none());
     /// ```
     #[must_use]
     pub const fn new(message: Message) -> Self {
         Self {
             tenant: None,
-            message,
+            message: Some(message),
             configuration: None,
             metadata: None,
             artifact_updates: None,
         }
+    }
+
+    /// Creates parameters carrying client-written artifact updates without a
+    /// message, targeting an existing task.
+    #[must_use]
+    pub const fn artifact_updates(updates: Vec<TaskArtifactUpdateEvent>) -> Self {
+        Self {
+            tenant: None,
+            message: None,
+            configuration: None,
+            metadata: None,
+            artifact_updates: Some(updates),
+        }
+    }
+
+    /// Sets or replaces the message carried by this request.
+    #[must_use]
+    pub fn with_message(mut self, message: Message) -> Self {
+        self.message = Some(message);
+        self
+    }
+
+    /// Returns the message carried by this request, if present.
+    #[must_use]
+    pub const fn message(&self) -> Option<&Message> {
+        self.message.as_ref()
+    }
+
+    /// Returns the client-written artifact updates carried by this request.
+    #[must_use]
+    pub fn artifact_updates_slice(&self) -> &[TaskArtifactUpdateEvent] {
+        self.artifact_updates.as_deref().unwrap_or(&[])
     }
 
     /// Routes this request to a named tenant.
@@ -85,6 +117,15 @@ impl MessageSendParams {
     #[must_use]
     pub fn with_artifact_updates(mut self, updates: Vec<TaskArtifactUpdateEvent>) -> Self {
         self.artifact_updates = Some(updates);
+        self
+    }
+
+    /// Appends a single client-written artifact update to the send request.
+    #[must_use]
+    pub fn with_artifact_update(mut self, update: TaskArtifactUpdateEvent) -> Self {
+        self.artifact_updates
+            .get_or_insert_with(Vec::new)
+            .push(update);
         self
     }
 }
@@ -151,7 +192,7 @@ mod tests {
         assert!(params.tenant.is_none());
         assert!(params.configuration.is_none());
         assert!(params.metadata.is_none());
-        assert_eq!(params.message.text(), Some("hello"));
+        assert_eq!(params.message().and_then(Message::text), Some("hello"));
 
         let params = MessageSendParams::new(make_message()).with_tenant("acme");
         assert_eq!(params.tenant.as_deref(), Some("acme"));

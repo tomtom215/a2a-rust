@@ -48,7 +48,7 @@ impl Transport for Answers {
             let p: MessageSendParams = serde_json::from_value(params).unwrap();
             let n = {
                 let mut sent = self.sent.lock().unwrap();
-                sent.push(p.message);
+                sent.push(p.message.unwrap());
                 (sent.len() - 1).min(self.answers.len() - 1)
             };
             self.answers[n].clone().map_err(ClientError::Protocol)?;

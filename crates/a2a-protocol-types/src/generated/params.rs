@@ -59,7 +59,7 @@ pub struct SendMessageConfiguration {
 
 /// Represents a request for the `SendMessage` method.
 ///
-/// Context is given by `message.context_id`, as the proto defines it.
+/// Context is given by `message.context_id`, or by `artifact_updates` for artifact-only updates to an existing task.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
@@ -71,7 +71,8 @@ pub struct MessageSendParams {
     /// The message to send to the agent. Required when creating a task (when no
     /// `task_id` is provided); may be omitted only when sending `artifact_updates`
     /// to an existing task.
-    pub message: crate::message::Message,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<crate::message::Message>,
     /// Configuration for the send request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub configuration: Option<crate::params::SendMessageConfiguration>,
@@ -83,7 +84,12 @@ pub struct MessageSendParams {
     /// an existing task. Requires `AgentCard.capabilities.user_artifacts` to be
     /// `true`. The `generation` field on each update is owned by the server:
     /// clients MUST leave it unset and servers MUST ignore any value sent.
-    #[serde(alias = "artifact_updates", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        alias = "artifact_updates",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "crate::serde_helpers::deserialize_opt_send_artifact_updates"
+    )]
     pub artifact_updates: Option<Vec<crate::events::TaskArtifactUpdateEvent>>,
 }
 

@@ -75,6 +75,9 @@ pub(crate) use tenant_resolution::CallerIsolation;
 /// statement.
 pub const READINESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) use messaging::FileUrls;
+pub use messaging::{LiveHttpResult, LiveOpenResult};
+#[cfg(any(feature = "grpc", feature = "websocket"))]
+pub(crate) use messaging::{bind_duplex_uplink_tenant, stream_request_tenant};
 pub(crate) use shutdown::InFlight;
 #[cfg(all(test, feature = "tracing"))]
 pub(crate) use shutdown::tests::warning::{warning_lines_during, warnings_during};
@@ -144,6 +147,8 @@ pub struct RequestHandler {
     pub(crate) event_queue_manager: EventQueueManager,
     pub(crate) interceptors: ServerInterceptorChain,
     pub(crate) agent_card: Option<AgentCard>,
+    /// Optional explicit AI Catalog served at `/.well-known/ai-catalog.json`.
+    pub(crate) ai_catalog: Option<a2a_protocol_types::ai_catalog::AiCatalog>,
     /// What `GetExtendedAgentCard` serves in place of `agent_card`.
     pub(crate) extended_agent_card: Option<AgentCard>,
     /// Chooses the extended card for each caller (spec §13.3), if set.
@@ -466,6 +471,20 @@ impl RequestHandler {
                 "caller isolation found no request scope to record the caller in".to_owned(),
             ))
         }
+    }
+
+    /// Returns the effective [`AiCatalog`](a2a_protocol_types::ai_catalog::AiCatalog)
+    /// for `/.well-known/ai-catalog.json`: the explicitly configured catalog if
+    /// present, or a single-entry catalog derived from the configured
+    /// [`AgentCard`].
+    #[must_use]
+    pub fn ai_catalog(&self) -> Option<a2a_protocol_types::ai_catalog::AiCatalog> {
+        if let Some(ref catalog) = self.ai_catalog {
+            return Some(catalog.clone());
+        }
+        self.agent_card
+            .as_ref()
+            .map(crate::agent_card::default_catalog_for_card)
     }
 
     /// Wakes both local long-polling `GetTask` waiters and cross-replica

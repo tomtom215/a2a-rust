@@ -6,6 +6,8 @@
 //! Tests for `transport_factory`: what the builder refuses, and the
 //! transports it builds. Split out at the 500-line limit.
 
+#![allow(deprecated)]
+
 use super::super::*;
 use crate::A2aClient;
 use crate::config::{BINDING_GRPC, BINDING_HTTP_JSON, BINDING_REST};

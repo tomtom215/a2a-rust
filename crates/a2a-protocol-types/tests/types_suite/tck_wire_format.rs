@@ -990,7 +990,10 @@ fn tck_message_send_params_golden() {
     });
 
     let params: MessageSendParams = serde_json::from_value(golden).unwrap();
-    assert_eq!(params.message.id, MessageId::new("msg-send-1"));
+    assert_eq!(
+        params.message.as_ref().map(|m| &m.id),
+        Some(&MessageId::new("msg-send-1"))
+    );
     let config = params.configuration.unwrap();
     assert_eq!(
         config.accepted_output_modes,

@@ -998,6 +998,7 @@ impl ClientBuilder {
     #[must_use]
     pub const fn with_subscribe_method(mut self, method: crate::SubscribeMethod) -> Self {
         self.config.subscribe_method = method;
+        self.config.subscribe_method_explicit = true;
         self
     }
 

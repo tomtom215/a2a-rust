@@ -109,6 +109,7 @@ impl CombinedDispatcher {
     /// not apply: the connection is this server's.
     #[cfg(feature = "websocket")]
     #[must_use]
+    #[allow(deprecated)]
     pub fn with_websocket(mut self, websocket: super::WebSocketDispatcher) -> Self {
         if let Some(handler) = Dispatcher::request_handler(&self.rest) {
             handler.warn_if_undeclared(a2a_protocol_types::WEBSOCKET_BINDING_URI);

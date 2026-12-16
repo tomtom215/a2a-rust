@@ -1192,7 +1192,10 @@ async fn multi_origin_cors_rest_dispatcher_integration() {
             .get("access-control-allow-methods")
             .is_none()
     );
-    assert_eq!(resp_ok.headers().get("vary").unwrap(), "Origin");
+    let vary_ok = resp_ok.headers().get("vary").unwrap().to_str().unwrap();
+    let vary_ok_tokens: Vec<&str> = vary_ok.split(',').map(str::trim).collect();
+    assert!(vary_ok_tokens.contains(&"Origin"), "Vary: {vary_ok}");
+    assert!(vary_ok_tokens.contains(&"Accept"), "Vary: {vary_ok}");
 
     // Disallowed origin strips agent card's default "*" and sets Vary: Origin.
     let req_bad = hyper::Request::builder()
@@ -1210,7 +1213,10 @@ async fn multi_origin_cors_rest_dispatcher_integration() {
             .is_none(),
         "disallowed origin must not receive ACAO header even on agent card"
     );
-    assert_eq!(resp_bad.headers().get("vary").unwrap(), "Origin");
+    let vary_bad = resp_bad.headers().get("vary").unwrap().to_str().unwrap();
+    let vary_bad_tokens: Vec<&str> = vary_bad.split(',').map(str::trim).collect();
+    assert!(vary_bad_tokens.contains(&"Origin"), "Vary: {vary_bad}");
+    assert!(vary_bad_tokens.contains(&"Accept"), "Vary: {vary_bad}");
 
     // Extended agent card preserves existing `Vary: Authorization` alongside `Origin`.
     let req_ext = hyper::Request::builder()

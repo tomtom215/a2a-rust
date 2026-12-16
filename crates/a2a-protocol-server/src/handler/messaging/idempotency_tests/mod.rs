@@ -186,7 +186,8 @@ async fn a_send_without_a_key_is_unchanged() {
 async fn a_malformed_key_is_refused_before_anything_runs() {
     let (handler, executions) = counting_handler();
     let mut params = keyed_params("msg-1", None);
-    params.message.metadata = Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
+    params.message.as_mut().unwrap().metadata =
+        Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
 
     let err = handler
         .on_send_message(params, false, None)
@@ -202,7 +203,8 @@ async fn a_non_string_key_is_refused_rather_than_ignored() {
     // deduplicated.
     let (handler, executions) = counting_handler();
     let mut params = keyed_params("msg-1", None);
-    params.message.metadata = Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: 42 }));
+    params.message.as_mut().unwrap().metadata =
+        Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: 42 }));
 
     let err = handler
         .on_send_message(params, false, None)

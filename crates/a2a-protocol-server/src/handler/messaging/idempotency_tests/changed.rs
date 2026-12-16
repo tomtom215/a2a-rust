@@ -23,7 +23,7 @@ async fn the_same_message_id_with_another_body_is_refused_and_runs_nothing() {
     let first_id = task_of(&first).id.clone();
 
     let mut changed = keyed_params("msg-1", Some(KEY));
-    changed.message.parts = vec![Part::text("something else")];
+    changed.message.as_mut().unwrap().parts = vec![Part::text("something else")];
     let err = handler
         .on_send_message(changed, false, None)
         .await
@@ -65,7 +65,9 @@ async fn a_retry_with_less_budget_and_another_shape_is_a_retry() {
     let (handler, executions) = counting_handler();
     let send = |left: Duration, configuration: Option<SendMessageConfiguration>| {
         let mut params = keyed_params("msg-1", Some(KEY));
-        Budget::new().with_time(left).attach(&mut params.message);
+        Budget::new()
+            .with_time(left)
+            .attach(params.message.as_mut().unwrap());
         params.configuration = configuration;
         params
     };
