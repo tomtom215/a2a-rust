@@ -1,0 +1,12 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 26, 'nodeSpacing': 20}}}%%
+flowchart TB
+    S(["Run starts: prompt, preamble, tools"]) --> G{"Budget or<br/>cancelled?"}
+    G -->|yes| F1(["Run ends: Cancelled or Budget"])
+    G -->|no| T["Model turn (chat span)"]
+    T --> C{"Tool calls?"}
+    C -->|yes| EXEC(["Phase 2: execute tool calls"])
+    C -->|no| R{"JSON call?"}
+    R -->|yes| EXEC
+    R -->|no| A(["Answer and trace"])

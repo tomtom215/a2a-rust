@@ -35,7 +35,7 @@ let tool_loop = ToolLoop::new(model, tools)
 | `with_text_call_recovery(TextCallRecovery)` | `All` | Which tools a reply written as a call may run: `All` (as `with_recover_text_calls(true)`), `ReadOnly` (only a tool that declares `read_only()`), `Off` (never: a requested JSON example stays an example) |
 | `with_trace_content(TraceContent)` | `Full` | What the caller's `tool-trace` artifact holds: `Full` (`name(arguments) -> result`, truncated, **not redacted**) or `Receipt` (`name [call id]: ran`, `failed` or `not run again`: no arguments, no result; the model still sees both) |
 | `with_argument_check(ArgumentCheck)` | `Off` | Whether a call's arguments are checked against the tool's JSON Schema before the policy is asked and the tool runs: `Off` (an object is enough, as before), `Checked` (a violation is answered to the model as an error it can correct, and the tool does not run; a keyword the loop does not implement is ignored) or `Strict` (as `Checked`, and a tool whose schema uses a keyword the loop cannot check is refused by name). Checked: `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minLength`, `maxLength`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minProperties`, `maxProperties`, `anyOf`, `oneOf`, `allOf`, `not`. Not implemented: `$ref`, `pattern`, `patternProperties`, `multipleOf`, `if`/`then`/`else`, `contains`, `prefixItems`, `propertyNames`, `dependentRequired`, `unevaluated*`, a list-form `items`. A tool that needs one of those validates it itself |
-| `with_policy(ToolPolicy)` | none | Asked before **every** call runs (native, recovered from text, repeated after a retry) with the tool, the arguments and the request's tenant and authenticated caller, and able to refuse it; the reason is the call's result as the model sees it. With the `audit` feature, `AuditedPolicy::new(log)` (optionally `.wrapping(your_policy)`) writes a `tool.action` record (tool, call id, verdict, a digest of the arguments, caller, task) to the audit log *before* an allowed call runs and does not run a call it cannot record ([Audit trail](../../deployment/audit.md#required-mode)) |
+| `with_policy(ToolPolicy)` | none | Asked before **every** call runs (native, recovered from text, repeated after a retry) with the tool, the arguments and the request's tenant and authenticated caller, and able to refuse it; the reason is the call's result as the model sees it. With the `audit` feature, `AuditedPolicy::new(log)` (optionally `.wrapping(your_policy)`) writes a `tool.action` record (tool, call id, verdict, a digest of the arguments, caller, task) to the audit log *before* an allowed call runs and does not run a call it cannot record ([Audit trail](../../compliance/audit.md#required-mode)) |
 | `with_journal(Arc<dyn StepJournal>)` | none | Keeps each run's progress (sealed with `with_journal_cipher`), so a run begun again under the same key (the task and message it answers) **resumes** instead of starting over, and a call a policy says needs approval can wait for it ([Resuming a run, and approving a call](#resuming-a-run-and-approving-a-call)) |
 | `with_journal_cipher(Arc<dyn ContentCipher>)` | none | Seals each step-journal checkpoint body at rest (`encryption` feature), bound to the run's key and revision |
 | `with_pin(name, value)` | none | Adds a pin to every checkpoint (a policy version, a skill bundle digest): a run whose checkpoint carries other pins is refused on resume |
@@ -43,7 +43,7 @@ let tool_loop = ToolLoop::new(model, tools)
 | `with_idempotency_secret([u8; 32])` | random per loop | The secret call keys are derived under ([Idempotency keys](./tools.md#idempotency-keys)). Set it to the same value across replicas so retried or resumed journaled calls produce matching keys |
 | `ToolLoop::strict(model, tools)` | — | `new` with `TextCallRecovery::Off`, `TraceContent::Receipt` and `ArgumentCheck::Strict`: for a deployment that takes a tool call to be an action with consequences |
 | `with_agent_name(name)` | none | Recorded as `gen_ai.agent.name` on the run's metrics |
-| `with_meter(&Meter)` | the global meter provider | Where the loop's metrics go (`otel` feature); see [Spans and metrics](./telemetry.md) |
+| `with_meter(&Meter)` | the global meter provider | Where the loop's metrics go (`otel` feature); see [Spans and metrics](#spans-and-metrics) |
 
 The preamble matters more than it looks. Without one, small models tell the
 caller to call a tool rather than call it, and restate a tool's numbers from
@@ -188,7 +188,7 @@ decision, so a policy that must record or check an approved action does it there
 It needs an `ApprovalGate` on the handler (`with_approval_gate`): without one, a
 decision in a message is only a claim and `ctx.approval()` is always `None`. With tasks
 isolated by caller, give the approvers a review grant
-(`ApprovalGate::with_review_grants()`, [Human oversight](../../deployment/oversight.md)).
+(`ApprovalGate::with_review_grants()`, [Human oversight](../../compliance/oversight.md)).
 
 ## What the client sees
 
@@ -366,3 +366,92 @@ None of these is retried by the loop, except a `Model(RateLimited)` turn when
 `with_model_retry` is set. A tool's ordinary failure
 (`ToolError::Failed`) is not on the list: it goes back to the model, and the
 run goes on.
+
+
+## Spans and metrics
+
+Every model turn and every tool call the loop makes is a span, and each run,
+turn and call is measured. The names and attributes are the OpenTelemetry
+`GenAI` semantic conventions' (`open-telemetry/semantic-conventions-genai` at
+`9ffc7e0`, all `development` upstream, so they may change). This page lists
+what the loop records; how to export it is in
+[Observability](../../deployment/observability.md).
+
+Spans need the `tracing` feature and metrics the `otel` feature; both are on
+by default.
+
+### Spans
+
+Under `ToolLoopExecutor` the spans open inside the executor's
+`invoke_agent {agent}` span, which the handler records for every executor
+unless [`with_agent_span_conventions(false)`](../handler/configuration.md#metrics-and-traces)
+turns it into `a2a.execute`.
+A run that took three turns and called one tool after each of the first two
+has five children under that span, in order: `chat`, `execute_tool`, `chat`,
+`execute_tool`, `chat`.
+
+| Span | Kind | Attributes |
+|---|---|---|
+| `chat {model}`, one per model turn | `CLIENT` | `gen_ai.operation.name` = `chat`, `gen_ai.provider.name`, `gen_ai.request.model`; `server.address` and `server.port` when the model says where it is served; and what the provider reported: `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.model`, `gen_ai.response.id`, `gen_ai.response.finish_reasons` |
+| `execute_tool {name}`, one per call that ran | `INTERNAL` | `gen_ai.operation.name` = `execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.type` = `function`, `gen_ai.tool.description` |
+
+Both record `error.type` and an `Error` status when they fail, and
+`error.type` = `cancelled` when they are abandoned unfinished: the
+cancellation token fired, or the future running them was dropped, as an
+executor timeout does. A turn that ends without a reply records
+`gen_ai.response.finish_reasons` = `["error"]`. A call answered from an
+earlier identical one ([Idempotency keys](./tools.md#idempotency-keys)) opens
+no span, since nothing ran.
+
+**No content.** The prompt, the tool arguments and the tool results
+(`gen_ai.input.messages`, `gen_ai.tool.call.arguments`,
+`gen_ai.tool.call.result`) are opt-in in the conventions, and these spans
+record none of them. The handler's `with_span_content_capture` covers the
+executor's own span, not these.
+
+### Metrics
+
+| Instrument | Kind | Unit | Recorded |
+|---|---|---|---|
+| `gen_ai.client.inference.duration` | histogram | `s` | Each model turn |
+| `gen_ai.client.inference.usage.input_tokens` | counter | `{token}` | Each turn whose provider reported a non-zero count |
+| `gen_ai.client.inference.usage.output_tokens` | counter | `{token}` | Likewise |
+| `gen_ai.client.inference.operation.input_tokens` | histogram | `{token}` | Each turn whose provider reported a count |
+| `gen_ai.client.inference.operation.output_tokens` | histogram | `{token}` | Likewise |
+| `gen_ai.execute_tool.duration` | histogram | `s` | Each tool call that ran |
+| `gen_ai.invoke_agent.duration` | histogram | `s` | Each run of the loop |
+| `gen_ai.invoke_agent.inference_calls` | histogram | `{inference_call}` | Each run: how many turns it asked for |
+| `gen_ai.invoke_agent.tool_calls` | histogram | `{tool_call}` | Each run: how many calls it ran |
+
+A turn's instruments carry `gen_ai.operation.name` (`chat`),
+`gen_ai.provider.name`, `gen_ai.request.model`, and when known
+`gen_ai.response.model`, `server.address` and `server.port`; the usage
+counters add `gen_ai.token.modality` = `text`. A run's carry
+`gen_ai.request.model` and the name `with_agent_name` gives the loop.
+To bound metric cardinality, five attributes are capped per meter (each value
+at most 128 bytes; excess distinct values or oversized values collapse to
+`_OTHER`):
+
+- `gen_ai.response.model`: first 16 distinct values
+- `gen_ai.request.model`: first 16 distinct values
+- `gen_ai.agent.name`: first 64 distinct values
+- `server.address`: first 64 distinct values
+- `server.port`: omitted when `server.address` overflows or when distinct
+  `address:port` endpoints exceed 64
+
+Spans keep the verbatim values as given.
+
+`error.type` says why a turn, a call or a run failed:
+
+| On | Values |
+|---|---|
+| A model turn | The HTTP status, `timeout`, `transport`, `invalid_response`, `response_too_large`, `configuration`, or `_OTHER` for a `ToolModel` of your own (`ModelError::error_type`) |
+| A tool call | `unknown_tool`, `invalid_arguments`, `tool_error`, `tool_fatal` |
+| A run | The turn's value when the model failed, `tool_fatal`, `turn_limit`, `budget_exhausted`, `empty_answer`, `awaiting_approval`, `journal`, `pin_mismatch`, `indeterminate_call`, `ambiguous_calls`, `too_large` |
+| Any of them | `cancelled`, for work abandoned before it ended |
+
+The metrics go to the global meter provider as it is when each is recorded, so
+a `Telemetry` installed after the loop is built still receives them;
+`ToolLoop::with_meter` sends them to a meter of your choosing instead.
+`gen_ai.client.operation.duration` is not recorded: the conventions say it
+"SHOULD NOT be reported for inference operations".

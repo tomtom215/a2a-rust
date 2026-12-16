@@ -32,7 +32,7 @@ scripts/verify_tag_signature.sh vX.Y.Z   # the check release.yml will run
 git push origin vX.Y.Z
 ```
 
-The tag must be **signed** (`git tag -s`; required since 2026-10-08), by an SSH
+The tag must be **signed** (`git tag -s`), by an SSH
 or OpenPGP key listed in
 [`.github/release-signers/`](https://github.com/tomtom215/a2a-rust/blob/main/.github/release-signers/README.md)
 on `main`, and must point at a commit on `main`. The release workflow refuses
@@ -217,8 +217,7 @@ The [Qualification Matrix](./qualification-matrix.md) says what was run
 against real replicas and what was not, and the changelog's
 `Known Limitations` lists what this release does not do.
 
-A 0.15.1 was prepared on 2026-10-26 and never tagged or published; what it
-held ships here, and is summarised next:
+Changes originally prepared for 0.15.1 ship in 0.16.0 and are summarised next:
 
 OpenTelemetry export works in more deployments and says what it is doing. A
 diff of the public items against v0.15.0 finds only additions for that part.
@@ -248,8 +247,7 @@ has both).
 
 A minor release that follows the A2A v1.0.1 specification where the SDK did
 not, turns OpenTelemetry instrumentation on by default, and raises the MSRV to
-1.94. It carries 26 breaking changes (counted on 2026-10-25 as the top-level
-entries of the CHANGELOG's Breaking Changes section);
+1.94. It carries 26 breaking changes;
 [Upgrading from 0.14 to 0.15](./upgrading/0.14-to-0.15.md) has the migrations an
 existing deployment is most likely to trip over, and
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
@@ -341,9 +339,8 @@ same calendar month as 0.13.0 under a declared cadence exception
   the card does not declare are refused (opt out with
   `allow_undeclared_input_modes()`), JSON that is not a JSON-RPC request is
   `-32600`, and every task status carries a timestamp. Against ACTS every MUST
-  passes on JSON-RPC, gRPC and HTTP+JSON; its one failure is a SHOULD this SDK
-  deliberately does not follow (see
-  [Conformance History](./conformance-history.md#deliberate-deviations)).
+  passes on JSON-RPC, gRPC and HTTP+JSON (see
+  [Conformance Statement](./conformance-statement.md)).
 - **WebSocket is as robust as the HTTP bindings**: the client reconnects after
   a dropped socket, a slow reader no longer stalls other calls on the
   connection, and the server closes a peer that stops reading.
@@ -359,8 +356,7 @@ same calendar month as 0.13.0 under a declared cadence exception
   `ClientBuilder::from_card` refuses a card with no A2A 1.x interface; graceful
   shutdown ends in-flight tasks before it drains; and the shipped `TaskStore`s
   refuse to move a terminal task to another state. See
-  [Upgrading from 0.13 to 0.14](./upgrading/0.13-to-0.14.md), which has a migration
-  for each, and for the ten behaviour changes.
+  [Upgrading from 0.13 to 0.14](./upgrading/pre-0.14.md#013--014), which summarizes each migration.
 
 ## v0.13.0 (2026-09-20)
 
@@ -411,8 +407,7 @@ requires. Full detail in
   otherwise have to edit; a keyed `message/send` is retried only against a
   peer that advertises the extension; and `message.id` is validated at
   ingress. See
-  [Upgrading from 0.12 to 0.13](./upgrading/0.12-to-0.13.md), which has a migration
-  for each.
+  [Upgrading from 0.12 to 0.13](./upgrading/pre-0.14.md#012--013).
 
 ## v0.12.1 (2026-09-17)
 
@@ -448,7 +443,7 @@ documentation fixes. No API changes. Full detail in
 
 A breaking minor release that converted fifteen configuration structs to
 `#[non_exhaustive]`; the migration for every item is in
-[Upgrading from 0.11 to 0.12](./upgrading/0.11-to-0.12.md). Highlights — see
+[Upgrading from 0.11 to 0.12](./upgrading/pre-0.14.md#011--012). Highlights — see
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
 for the full list:
 

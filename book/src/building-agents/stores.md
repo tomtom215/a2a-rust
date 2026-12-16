@@ -6,31 +6,31 @@ a2a-rust uses pluggable storage backends for tasks and push notification configs
 
 | Store | Use it for |
 |---|---|
-| [`InMemoryTaskStore`](./stores/in-memory.md), the default | Development, tests, and one process whose tasks need not survive a restart. Terminal tasks expire after an hour. |
-| [`SqliteTaskStore`](./stores/sqlite.md), feature `sqlite` | One process, or processes on one host sharing the file, whose tasks must survive restarts. Tasks stay until you delete them. |
-| [`PostgresTaskStore`](./stores/postgres.md), feature `postgres` | Replicas on several hosts sharing one store. Tasks stay until you delete them. |
-| [`TenantAware…` variants](./stores/tenants.md) | Multi-tenant servers, and any server behind an authenticating interceptor: one partition per tenant, and per caller. |
+| [`InMemoryTaskStore`](./stores/backends.md#in-memory-task-store), the default | Development, tests, and one process whose tasks need not survive a restart. Terminal tasks expire after an hour. |
+| [`SqliteTaskStore`](./stores/backends.md#sqlite-task-store), feature `sqlite` | One process, or processes on one host sharing the file, whose tasks must survive restarts. Tasks stay until you delete them. |
+| [`PostgresTaskStore`](./stores/backends.md#postgresql-task-store), feature `postgres` | Replicas on several hosts sharing one store. Tasks stay until you delete them. |
+| [`TenantAware…` variants](./stores/multi-tenant.md#tenant-aware-stores) | Multi-tenant servers, and any server behind an authenticating interceptor: one partition per tenant, and per caller. |
 | [Your own](./stores/custom.md) | A database the SDK does not ship a store for. |
 
 Push-notification configs have their own store with the same choices; see
-[Push-config stores](./stores/push-config-stores.md).
+[Push-config stores](./stores/custom.md#push-config-stores).
 
 ## In this chapter
 
-- [In-memory task store](./stores/in-memory.md): limits, eviction and
+- [In-memory task store](./stores/backends.md#in-memory-task-store): limits, eviction and
   `TaskStoreConfig`.
-- [SQLite task store](./stores/sqlite.md) and
-  [PostgreSQL task store](./stores/postgres.md): setup, migrations, the
+- [SQLite task store](./stores/backends.md#sqlite-task-store) and
+  [PostgreSQL task store](./stores/backends.md#postgresql-task-store): setup, migrations, the
   connection pool, and what happens when the database is briefly unavailable.
-- [Tenant-aware stores](./stores/tenants.md): partitions per tenant and per
+- [Tenant-aware stores](./stores/multi-tenant.md#tenant-aware-stores): partitions per tenant and per
   caller, and why an authenticating interceptor needs them.
-- [Push-config stores](./stores/push-config-stores.md): the
+- [Push-config stores](./stores/custom.md#push-config-stores): the
   `PushConfigStore` trait and the in-memory store.
 - [Implementing a store](./stores/custom.md): the `TaskStore` trait, errors,
   pagination and concurrency.
-- [Retention, erasure and audit](./stores/retention.md): purging old tasks and
+- [Retention, erasure and audit](./stores/multi-tenant.md#retention-erasure-and-audit): purging old tasks and
   erasing a caller's data.
-- [Stores shared by replicas](./stores/replicas.md): terminal states, log
+- [Stores shared by replicas](./stores/multi-tenant.md#stores-shared-by-replicas): terminal states, log
   positions and turn claims.
 
 ## Next steps

@@ -4,7 +4,7 @@ The WebSocket binding carries the JSON-RPC binding's messages over one
 WebSocket connection. It is a custom protocol binding in the sense of A2A §12:
 the server is `WebSocketDispatcher` (feature `websocket`), the client is
 `WebSocketTransport`. This page is its specification; the
-[dispatcher guide](../building-agents/dispatchers.md#websocketdispatcher)
+[dispatcher guide](../building-agents/dispatchers/websocket.md)
 covers setup.
 
 ```text

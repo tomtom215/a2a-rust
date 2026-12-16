@@ -16,8 +16,7 @@ Add dependencies to `Cargo.toml`:
 ```toml
 [dependencies]
 a2a-protocol-sdk = "0.17"
-tokio = { version = "1", features = ["full"] }
-uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
 ## Step 1: Define Your Executor
@@ -158,7 +157,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
 
     let params = MessageSendParams::new(Message::user_text(
-        uuid::Uuid::new_v4().to_string(),
+        new_message_id(),
         "42 + 58",
     ));
 

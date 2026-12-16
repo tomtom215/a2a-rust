@@ -114,10 +114,8 @@ its attempts back.
 
 Without `with_grpc_tls_config` the client trusts Mozilla's roots plus the
 certificates `SSL_CERT_FILE` and `SSL_CERT_DIR` name (with the default
-`tls-rustls` feature), the roots the HTTP bindings, the card fetch and the JWK
-Set fetch trust. Until 2026-11-01 gRPC trusted Mozilla's alone, so a container
-whose private CA came from `SSL_CERT_FILE` could reach an agent over JSON-RPC
-and not over gRPC.
+`tls-rustls` feature), matching the roots used by HTTP bindings, card fetches,
+and JWK Set fetches.
 
 A configuration you give is exact, as it is for the HTTP bindings: tonic's
 `ClientTlsConfig` trusts what it is given. `ca_certificate` adds to a
@@ -158,9 +156,7 @@ SDK's protocol major is refused, naming what it does offer, and the
 
 A blocking `SendMessage` waits for the agent's whole turn and is bounded by
 `with_send_timeout` (10 minutes by default), not by the request timeout every
-other call has. Until 2026-11-01 it was cut at the request timeout, 30 s,
-whatever send timeout was set, with `Protocol(Internal) "cancelled by the
-peer"`, and the task went on running. The deadline sent to the server in
+other call has. The deadline sent to the server in
 `grpc-timeout` is the setting plus half a second, so the client's own timer
 fires first and the error is a `Timeout` naming the setting to raise.
 

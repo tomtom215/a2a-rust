@@ -23,12 +23,10 @@ capabilities, an agent card and a push config.
 | [`a2a-protocol-server`](#server-a2a-protocol-server) | The handler and its builder, executors, dispatchers, admin control plane, stores, configuration |
 | [`a2a-protocol-sdk`](#sdk-a2a-protocol-sdk) | The umbrella crate: re-exports (`types`, `extensions`, `client`, `server`), telemetry, the prelude |
 
-Every name below is checked against the crates by
-`scripts/check_api_reference.py` in CI, so a type that gets renamed cannot leave
-a stale entry here. The same script checks the other direction at the crate
-roots: every item a crate re-exports from its `lib.rs` — the names you reach as
-`use a2a_protocol_types::X` — must have a row on this page. Deeper module items
-are rustdoc's job.
+This page curates the main crate-root exports for quick scanning; for every
+signature, trait bound, and feature-gated module (including `a2a-audit`,
+`a2a-swarm`, `a2a-tool-loop`, and `a2a-skills`), see
+[Generated API Docs](./api-docs.md).
 
 ## Wire Types (`a2a-protocol-types`)
 
@@ -181,7 +179,7 @@ are rustdoc's job.
 
 | Type | Description |
 |------|-------------|
-| `SerBuffer` | Thread-local reusable serialization buffer; `serialize` still returns an owned `Vec<u8>`. In the [published results](./benchmarks.md) (2026-10-14) it is about 1.4x faster than `to_vec` at 64 and 256 bytes, and within 6 % of it from 1 KiB up |
+| `SerBuffer` | Thread-local reusable serialization buffer; `serialize` still returns an owned `Vec<u8>`. In the [published results](./benchmarks.md) it is about 1.4x faster than `to_vec` at 64 and 256 bytes, and within 6 % of it from 1 KiB up |
 | `deser_from_str` | `serde_json::from_str` behind a helper. The wire types own their strings, so nothing is borrowed and allocations do not fall |
 | `deser_from_slice` | The same from `&[u8]`: checks UTF-8, then parses as `deser_from_str` does; falls back to `serde_json::from_slice` when the bytes are not UTF-8 |
 

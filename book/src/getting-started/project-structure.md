@@ -91,9 +91,9 @@ names, which adds the hand-written methods ([ADR 0016](https://github.com/tomtom
 ## Crate Dependencies
 
 <figure class="diagram">
-<a href="../images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk, a2a-protocol-slimrpc, and a2a-protocol-discovery over client, server, telemetry, extensions, net, and types, with each crate's default features."></a>
+<a href="../images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk and opt-in crates (a2a-audit, a2a-swarm, a2a-tool-loop, a2a-skills, and unpublished a2a-protocol-discovery) layered over client, server, telemetry, extensions, net, and types."></a>
 <a href="../images/diagrams/gs-crate-map.dark.svg"><img class="diagram-dark" src="../images/diagrams/gs-crate-map.dark.svg" alt=""></a>
-<figcaption>Workspace crate layering, default features, and the out-of-workspace SLIMRPC binding.</figcaption>
+<figcaption>Workspace crate layering across all eleven publishable crates and unpublished local discovery.</figcaption>
 </figure>
 
 The SDK takes the client and server with `default-features = false` and forwards its own features to them. The dependency graph is intentionally shallow and modular:

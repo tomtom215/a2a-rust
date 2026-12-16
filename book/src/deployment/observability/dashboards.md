@@ -9,7 +9,7 @@ Grafana dashboards, 22 Prometheus recording rules, 20 alerts with `promtool`
 unit tests, and the provisioning that loads them. This page describes each
 panel, the alerts in brief, and each recording rule; [Alerts and
 runbooks](./alerts.md) says what each alert means and what to check first.
-To run them, see [Walkthrough: the local stack](./walkthrough.md).
+To run them, see [Walkthrough: the local stack](./quick-start.md#walkthrough-the-local-stack).
 
 | File | What it is |
 |---|---|
@@ -26,7 +26,7 @@ To run them, see [Walkthrough: the local stack](./walkthrough.md).
 | `scripts/check_dashboards.py` | The live check: rules healthy and recording rules populated; every dashboard query returns data through Grafana's query API (or Prometheus's) |
 
 The rules and dashboards use the names Prometheus gives the metrics on every
-supported path ([Prometheus](./prometheus.md)): `job` is the agent's
+supported path ([Prometheus](./telemetry.md#prometheus)): `job` is the agent's
 `service.name` and `instance` its `service.instance.id`.
 
 ## The dashboards
@@ -83,7 +83,7 @@ under a fresh `instance` (a random `service.instance.id` per process), and
 `rate()` needs two samples of a series. With Prometheus's
 `created-timestamp-zero-ingestion` flag, which the compose stack sets, each
 point also writes a zero at the process's start time, so such a process does
-show on the rate panels ([Prometheus](./prometheus.md#the-prometheus-feature-flags)).
+show on the rate panels ([Prometheus](./telemetry.md#the-prometheus-feature-flags)).
 Without the flag the rate panels never show it. *Calls in the range by
 processes that started in it* counts their calls either way: each series that
 first appears inside the dashboard's range contributes its last value (a
@@ -157,11 +157,9 @@ receiver an integration ([where alerts go](./alerts.md#where-alerts-go)).
 
 `A2AAgentSilent` is keyed on the job, so a rollout or a restart, which
 replaces instances, does not fire it, and a job that stays down keeps it
-firing for a day. Until 2026-10-30 it was keyed on the instance over an
-hour: every instance a rollout retired paged, and a fleet that was really
-down stopped paging after an hour. A stable
+firing for a day. A stable
 `service.instance.id` per replica
-([Resource attributes](./resource.md#one-identity-per-replica)) keeps a
+([Resource attributes](./telemetry.md#one-identity-per-replica)) keeps a
 restart from being a new series.
 
 Changed in 0.16.0: the error ratios leave out the
@@ -216,20 +214,16 @@ amtool check-config ../alertmanager/alertmanager.yml
 python3 ../scripts/check_stack.py
 ```
 
-CI runs exactly these (`.github/workflows/observability.yml`, with `promtool`
-3.16.0 and `amtool` 0.35.1 from their release tarballs, pinned by SHA-256 in
-`scripts/install_tools.sh`), and `scripts/prove_workflow_gates_fail.py` proves
-in `ci.yml` that the test step fails on an empty tests directory, an unmet
-expectation, or a broken rule. The unit tests feed each alert the series it is
-designed for and assert it fires, paired with a control that must stay quiet
-(including `prometheus/tests/a2a-failure-classes.test.yml` for caller vs.
-server error classification). Every recording and alerting rule has also been
-verified against hand-crafted rule mutations (`scripts/hand_mutate.py`:
-thresholds, `for:` durations, caller-class patterns, label filters, and `or`
-arms), catching 22/22 recording-rule mutants, 17/17 `a2a-alerts.yml` mutants,
-and 14/14 `stack-alerts.yml` mutants. Against a live stack,
-`scripts/check_dashboards.py` verifies that every rule is healthy, every
-recording rule is populated, and every dashboard query returns data:
+CI runs these checks in `.github/workflows/ci.yml` (`deploy-obs` job, with
+`promtool` and `amtool` installed via SHA-256-verified
+`deploy/observability/scripts/install_tools.sh`). The `promtool` unit tests feed
+each alert the series it is designed for and assert it fires, paired with a
+control that must stay quiet (including
+`prometheus/tests/a2a-failure-classes.test.yml` for caller vs. server error
+classification). Against a live stack,
+`deploy/observability/scripts/check_dashboards.py` verifies that every rule is
+healthy, every recording rule is populated, and every dashboard query returns
+data:
 
 ```bash
 python3 deploy/observability/scripts/check_dashboards.py \

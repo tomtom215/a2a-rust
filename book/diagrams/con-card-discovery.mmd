@@ -1,9 +1,10 @@
 %% SPDX-License-Identifier: Apache-2.0
 %% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 30, 'nodeSpacing': 24}}}%%
 flowchart TB
-    F["Fetch the card<br/>/.well-known/agent-card.json"] --> V["validate +<br/>validate_security_schemes"]
+    F["Fetch card: /.well-known/agent-card.json"] --> V["validate()"]
     V -- invalid --> X["InvalidAgentResponse"]
-    V -- ok --> S["from_card: first interface<br/>the client supports"]
-    S --> B["build(): skip an interface<br/>it cannot construct"]
-    B --> K["Calls checked against<br/>the card's capabilities"]
-    K -. "authenticated" .-> E["GetExtendedAgentCard:<br/>its capabilities apply"]
+    V -- ok --> S["from_card: first supported interface"]
+    S --> B["build(): skip interfaces it cannot construct"]
+    B --> K["Calls checked against card capabilities"]
+    K -. "authenticated" .-> E["GetExtendedAgentCard: extended capabilities apply"]

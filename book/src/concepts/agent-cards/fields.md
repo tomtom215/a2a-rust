@@ -50,7 +50,6 @@ The two custom bindings in this project both follow that rule:
 | Binding | `protocolBinding` | Constant |
 |---|---|---|
 | WebSocket | `https://a2a-rust.com/bindings/websocket/v1` | `a2a_protocol_types::WEBSOCKET_BINDING_URI` |
-| SLIMRPC | `https://a2a-protocol.org/bindings/experimental-slimrpc/v1` | `a2a_protocol_slimrpc::SLIMRPC_PROTOCOL_BINDING` |
 
 The trailing `/v1` carries the binding's version, because §5.8 asks for a
 *new URI* on a breaking change rather than a redefinition of the old one.

@@ -144,10 +144,9 @@ curl -X POST http://127.0.0.1:8080 -H 'Content-Type: application/json' -H 'A2A-V
 cargo run -p a2a-tck -- --url http://127.0.0.1:8080 --binding jsonrpc
 ```
 
-The answer arrives as the task's `llm-response` artifact. `tck.yml`'s
-`tck-example-agents` job re-runs the TCK grade on every push and pull request,
-with no model configured: the TCK grades protocol conformance, and none of it
-reaches the model.
+The answer arrives as the task's `llm-response` artifact. CI re-runs the TCK
+grade on every push and pull request (`ci.yml`), with no model configured: the
+TCK grades protocol conformance, and none of it reaches the model.
 
 ## Key code
 

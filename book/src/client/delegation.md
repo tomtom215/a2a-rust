@@ -27,9 +27,15 @@ The whole life of a child that was given a [budget](#a-parents-budget-deadlines-
 and a [lease](#a-crashed-parent-leases), the two sections below:
 
 <figure class="diagram">
-<a href="../images/diagrams/cl-delegation.light.svg"><img class="diagram-light" src="../images/diagrams/cl-delegation.light.svg" alt="Flowchart: the parent's budget grant reserves the meters; start_budgeted sends the child the budget and a lease; the first event names the child's task id; while the child runs, renew_lease renews the lease every third of its time to live; if the child settles, the parent is charged the spend it reported; if not and the parent cancels, the stream is lost or the handle is dropped, CancelTask is sent and the reservation is kept; if the parent is gone, the lease lapses and the child's agent stops the child."></a>
-<a href="../images/diagrams/cl-delegation.dark.svg"><img class="diagram-dark" src="../images/diagrams/cl-delegation.dark.svg" alt=""></a>
-<figcaption>A delegation with a budget and a lease (<code>start_budgeted</code> with <code>Some(ttl)</code>). <code>start</code> alone has no grant and no renewals.</figcaption>
+<a href="../images/diagrams/cl-delegation-start.light.svg"><img class="diagram-light" src="../images/diagrams/cl-delegation-start.light.svg" alt="Delegation startup and lease renewal: the parent reserves meters with budget.grant(), calls Delegation::start_budgeted with the budget and lease, learns the child task id from the first event, and sends renew_lease every third of the lease TTL while the child runs."></a>
+<a href="../images/diagrams/cl-delegation-start.dark.svg"><img class="diagram-dark" src="../images/diagrams/cl-delegation-start.dark.svg" alt=""></a>
+<figcaption>Part 1: starting a budgeted delegation (<code>start_budgeted</code> with <code>Some(ttl)</code>) and keeping its lease alive. <code>start</code> alone has no grant and no renewals.</figcaption>
+</figure>
+
+<figure class="diagram">
+<a href="../images/diagrams/cl-delegation-settle.light.svg"><img class="diagram-light" src="../images/diagrams/cl-delegation-settle.light.svg" alt="Delegation settlement and failure paths: if the child settles, the parent is charged the reported spend; if the parent cancels, loses the stream, or drops the handle, CancelTask is sent and the reservation is kept; if the parent disappears, the lease lapses and the worker stops the child."></a>
+<a href="../images/diagrams/cl-delegation-settle.dark.svg"><img class="diagram-dark" src="../images/diagrams/cl-delegation-settle.dark.svg" alt=""></a>
+<figcaption>Part 2: settlement, explicit cancellation, and lease expiry when a parent vanishes.</figcaption>
 </figure>
 
 ```rust,no_run
@@ -159,12 +165,7 @@ StartFailed, Skipped}` in insertion order), and `drain_report`. Use
 members over cleanly on shutdown instead of cancelling them.
 
 For already-opened handles, build a group with
-`DelegationGroup::from_delegations(policy, members)`. On the SLIMRPC binding
-(`a2a-protocol-slimrpc`), `SlimRpcMulticast::delegate_group` (and
-`delegate_group_with_clients`) broadcasts a single `SendStreamingMessage` over
-a SLIM group channel and wraps every invited agent's demultiplexed stream in a
-`DelegationGroup` backed by per-member unicast clients for cancellation and
-renewals.
+`DelegationGroup::from_delegations(policy, members)`.
 
 ## A cut stream and a restarted parent
 

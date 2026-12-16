@@ -90,7 +90,7 @@ third of it. `without_turn_claims()` turns them off, for a store only one
 replica uses: each turn then saves its two statements (the claim and its
 release) and the renewal. A custom store several replicas share provides
 claims by overriding `TaskStore::turn_claims` and fencing its writes with
-`store::claim::current_fence` ([Stores shared by replicas](../../building-agents/stores/replicas.md#turn-claims-one-replica-at-a-time-per-task)), or is
+`store::claim::current_fence` ([Stores shared by replicas](../../building-agents/stores/multi-tenant.md#turn-claims-one-replica-at-a-time-per-task)), or is
 given them with `with_turn_claims`. `build` refuses `with_turn_claims` over a
 store that has claims of its own, the bundled ones included: their writes are
 fenced against their own table, so claims kept anywhere else would refuse
@@ -126,11 +126,7 @@ on the server), a send that starts a task and a read of it make 8
 statements, a send that continues one and a read 11; each is followed by
 the ping sqlx makes as the connection returns to the pool, off the request's
 path, and a connection idle for a second or more is pinged before it is
-used. Both made 45 round trips before 2026-10-28, when the same soak
-measured 334 ± 31 pairs/s direct, 238 ± 3 at 1.2 ms, 67 ± 1 at 2.6 ms and
-21 ± 1 at 11.1 ms, with claims. Every claim was released by the end of
-every run, and no run had a failed request or a task one replica could not
-read from the other.
+used. Every claim is released by the end of each turn.
 
 What the stores do when the database drops a connection mid-turn is on
 [Sharing the store](./shared-stores.md#when-a-connection-drops).
@@ -156,10 +152,8 @@ each reaching PostgreSQL through its own toxiproxy link, default timing:
 
 ### A replica that cannot renew stops its turns
 
-A replica cut off from the store cannot tell that it lost its claim: its
-renewals fail, nothing is reported, and the second bullet above is what that
-used to cost. Since 2026-11-01 a holder stops acting on a claim it can no
-longer prove it holds, and before anyone else can take it over. Each claim
+A replica cut off from the store stops acting on any claim it can no
+longer prove it holds, before another replica can take it over. Each claim
 records when the replica last had proof (the moment before it was taken, or
 before the renewal the store last answered). A watchdog, which does not wait
 for the renewal call (that can hang on a starved pool), stops every turn whose
@@ -187,15 +181,9 @@ generated column `hand_off_until` (`idx_tasks_hand_off` /
 
 Verified in process, with a claim store whose renewals can be made to fail
 (`tests/claim_lapse.rs`: a cut ends the turn transient, a 0.9 s blip stops
-nothing), and against PostgreSQL for the pool (`postgres_renews_while_the_task_pool_is_exhausted`).
-Repeated live through toxiproxy on 2026-11-14, two replicas on PostgreSQL 17 at
-the default timing (see the
-[Qualification Matrix](../../reference/qualification-matrix.md)): with the running
-replica's link cut for 20 s, its watchdog stopped the turn 13.1 s after the cut,
-the other replica's reaper ended the task `failed`, class `transient`, at 16.0 s,
-a continuation sent to it was refused as terminal, and the cut-off replica wrote
-nothing more, before or after its link came back. The 5 s cut and the database
-restart behaved as in the 2026-10-28 run above.
+nothing), and against PostgreSQL (`postgres_renews_while_the_task_pool_is_exhausted`),
+as well as under multi-replica network-partition fault injection (see the
+[Qualification Matrix](../../reference/qualification-matrix.md)).
 
 ### A finished task whose owner died before it finished the ending
 
@@ -307,13 +295,10 @@ executor runs on replica A:
    webhooks and appends it to the task's event log, which nothing else would,
    because B has no processor for the task.
 
-   This does not depend on A's executor writing anything. One that simply
-   returns when its token fires writes nothing, and until 2026-11-01 then
-   nothing was delivered or logged, and a blocking `SendMessage` was answered
-   `working`. Now, once A has stored the turn's events, a task that is
-   terminal in the store without a terminal event having come through A is
-   pushed once and logged at the next position, and the blocking call is
-   answered with the stored task.
+   This does not depend on A's executor writing anything. Once A has stored the
+   turn's events, a task that is terminal in the store without a terminal event
+   having come through A is pushed once and logged at the next position, and
+   the blocking call is answered with the stored task.
 
 The client B answered is therefore never contradicted: before this was
 enforced, all three stores let A overwrite `Canceled` with `Completed`, and

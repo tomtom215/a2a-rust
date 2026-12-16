@@ -73,7 +73,7 @@ provider installed (no `Telemetry`, none of your own), or with the `otel`
 feature off, it records nothing and reports no problem. A `.with_metrics(..)`
 of your own replaces that default; `.with_additional_metrics(..)` counts
 beside it. On a dashboard each of these looks the same as a broken exporter.
-[Debugging telemetry](./observability/debugging.md#is-the-sdk-recording-at-all)
+[Debugging telemetry](./observability/alerts.md#is-the-sdk-recording-at-all)
 says how to tell "not installed" from "installed and exporting nowhere".
 
 ## Telemetry is configured and nothing reaches the collector
@@ -85,7 +85,7 @@ off; logs → off`), or says `nothing is exported`. A signal that says `off`
 found no endpoint or was set to `none`. A signal that is on but reaches
 nothing logs a `WARN … OTLP export … failed`, with the transport's own error
 and, where the failure names the fix, a `Hint:` (an untrusted CA, a `401`, a
-wrong port or path). [Debugging telemetry](./observability/debugging.md)
+wrong port or path). [Debugging telemetry](./observability/alerts.md#debugging-telemetry)
 walks through each of these warnings and the startup refusals. Three things
 it does not cover:
 
@@ -101,7 +101,7 @@ it does not cover:
   with `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and
   `OTEL_TRACES_SAMPLER_ARG`. Measured on `examples/swarm`, 4,000 jobs in
   about two seconds: 5,205 spans dropped at the default 2,048, none with
-  `OTEL_BSP_MAX_QUEUE_SIZE=65536` (2026-10-28).
+  `OTEL_BSP_MAX_QUEUE_SIZE=65536`.
 * **Warnings from the SDK you did not ask for** are shown too; they were
   silent before. `RUST_LOG=error` quiets them.
 * **Client metrics show `server.address="_OTHER"`**: `rpc.client.call.duration`

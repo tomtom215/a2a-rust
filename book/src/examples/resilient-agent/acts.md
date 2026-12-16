@@ -147,7 +147,7 @@ up to `subscribe_reattach_max_interval`), or waking immediately when configured
 with opt-in 64-shard `LISTEN/NOTIFY` via `with_log_notifications`. `GetTask` on
 B then equals `GetTask` on A as a JSON value. This cross-replica replay is
 pinned by `intermediate_events_cross_replicas_through_the_log` in
-`crates/a2a-protocol-server/tests/multi_replica.rs` and documented in
+`crates/a2a-protocol-server/tests/postgres/multi_replica.rs` and documented in
 [Streaming Across Replicas](../../deployment/horizontal-scaling/streaming.md).
 (Custom stores without an event log still fall back to seeing only the terminal
 state.)

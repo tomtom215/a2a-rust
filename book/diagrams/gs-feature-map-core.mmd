@@ -1,0 +1,17 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+flowchart LR
+    subgraph telemetry["Telemetry"]
+        prom["otel-prometheus"] --> otlp["otlp"]
+        json["otlp-json"] --> otlp
+    end
+    subgraph def["SDK defaults"]
+        otel["otel"] --> tracing["tracing"]
+        tls["tls-rustls"]
+        webhook["webhook"]
+    end
+    subgraph transport["gRPC transport"]
+        grpctls["grpc-tls"] --> grpc["grpc"] --> proto["types: proto"]
+    end
+    otlp --> otel
+    grpctls --> tls

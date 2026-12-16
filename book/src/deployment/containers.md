@@ -27,8 +27,8 @@ around it (configuration, probes, drain, retention, telemetry, the bind and the
 card); there is no configurable gateway binary ([ADR
 0040](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0040-first-run-configuration-and-scope.md)).
 An agent of your own is built from your own code with the same files; see
-[Copying it into your project](#copying-it-into-your-project). The workflows that build the test images (`acts.yml`, `itk-nightly.yml`)
-load them into the runner for a test and never push them.
+[Copying it into your project](#copying-it-into-your-project). The nightly workflow that builds test images (`nightly.yml`)
+loads them into the runner for conformance testing and never pushes them.
 
 ## Building the image
 

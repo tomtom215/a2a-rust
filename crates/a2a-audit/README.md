@@ -6,7 +6,7 @@
 Tamper-evident per-tenant hash-chained audit trail, encrypted disk WAL spooling, privacy crypto-shredding, signed checkpoints, and GDPR Art. 15 / 17 / 20 data-subject controller for A2A agents.
 
 Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rust SDK for the Agent2Agent (A2A) protocol.
-[crates.io](https://crates.io/crates/a2a-audit) · [API Docs](https://docs.rs/a2a-audit) · [Guide](https://a2a-rust.com/deployment/audit.html)
+[crates.io](https://crates.io/crates/a2a-audit) · [API Docs](https://docs.rs/a2a-audit) · [Guide](https://a2a-rust.com/compliance/audit.html)
 
 ## Installation
 

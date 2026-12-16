@@ -55,20 +55,20 @@ patches still ask something of some deployments:
   `/tenants/{tenant}/...` routes and sets `:path` from the real URI, so
   `PathSegmentTenantResolver` works on Axum as well; only gRPC still carries no
   tenant in the URL.)
-- **There is no 0.15.1.** One was prepared on 2026-10-26 and never tagged or
-  published (neither crates.io nor the GitHub releases has one); what it held
-  ships in 0.16.0, and its two `Telemetry` behaviour changes are in
+- **There is no 0.15.1.** Its planned `Telemetry` behaviour changes shipped in
+  0.16.0; see
   [the 0.15 to 0.16 guide](./upgrading/0.15-to-0.16.md#telemetry-installs-a-subscriber-and-reads-the-proxy-variables).
 
 ## The policy
 
 [STABILITY.md](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md)
-(adopted 2026-09-09) is the commitment. What it says, condensed:
+is the commitment. What it says, condensed:
 
 - **SemVer 2.0.0, in the `0.y.z` sense.** A minor release may contain
-  breaking changes; a patch release may not. The seven publishable lockstep
+  breaking changes; a patch release may not. The eleven publishable lockstep
   crates (`a2a-protocol-types`, `-extensions`, `-net`, `-telemetry`, `-client`,
-  `-server`, `-sdk`) are versioned in lockstep and released together, so you
+  `-server`, `a2a-audit`, `a2a-swarm`, `a2a-tool-loop`, `a2a-skills`, and
+  `a2a-protocol-sdk`) are versioned in lockstep and released together, so you
   bump every one you name in `Cargo.toml` at once.
 - **What counts as breaking:** whatever `cargo-semver-checks` says, plus any
   change to the JSON, gRPC or WebSocket bytes produced for a given input, or
@@ -247,125 +247,74 @@ has:
 
 ## 0.14 → 0.15
 
-0.15.0 makes the SDK follow the A2A 1.0 specification where it did not, and
-moves to current releases of `sqlx`, OpenTelemetry and SLIM: 26 breaking items
-and about a hundred behaviour changes. A toolchain older than Rust 1.94 no
-longer builds it. [Upgrading from 0.14 to 0.15](./upgrading/0.14-to-0.15.md)
-groups the migrations by area:
+0.15.0 aligns wire behavior, authentication, card validation, streaming, and
+telemetry with A2A v1.0.1 and updates `sqlx` (0.9) and OpenTelemetry (0.33).
+A toolchain older than Rust 1.94 no longer builds it.
+[Upgrading from 0.14 to 0.15](./upgrading/0.14-to-0.15.md) covers:
 
-- [Toolchain and dependencies](./upgrading/0.14-to-0.15/toolchain.md): the MSRV goes to 1.94 for `sqlx` 0.9; OpenTelemetry moves to 0.33; SLIMRPC moves to `agntcy-slim-rpc` 3.4.
-- [Telemetry, dashboards and alerts](./upgrading/0.14-to-0.15/telemetry.md): `a2a.server.latency` is removed; `Telemetry` needs the `otlp` feature; `init_otlp_pipeline` takes `Option<&str>`; error labels, histogram buckets, the executor span name and rate-limit keys change.
-- [Agent cards and signing](./upgrading/0.14-to-0.15/agent-cards.md): `build()` requires a valid agent card and refuses one that carries a credential, has an OAuth URL that is not a URL, or is signed without the budget extension; `sign_agent_card` is deprecated, and a card signed by 0.14 may not verify.
-- [Authentication and caller isolation](./upgrading/0.14-to-0.15/authentication.md): an authenticator needs a scheme the public card declares, and a card that demands credentials needs an interceptor that checks them; tasks are isolated per caller; caller ids name how the caller authenticated; a JWT with no `sub` and a short HS256 secret are refused.
-- [Stores and tenants](./upgrading/0.14-to-0.15/stores-and-tenants.md): `save_appending_history` takes a `HistoryLimit`; `TenantLimits::max_stored_tasks` is removed; a request with a tenant needs stores that isolate tenants.
-- [Client](./upgrading/0.14-to-0.15/client.md): the client refuses responses `a2a.proto` does not allow; `from_card` follows the card's interface order and checks capabilities and required extensions; `CachingCardResolver` honours `max-age`; the REST client sends `application/a2a+json`; `ClientRequest` gains `query_params`.
-- [Wire format and bindings](./upgrading/0.14-to-0.15/wire-and-bindings.md): HTTP+JSON answers `application/a2a+json`; `TaskState` numbers follow the proto; the gRPC conversion refuses absent REQUIRED fields; only `A2A-Version: 1.0` is served; `pageSize` is 1 to 100; an error's `data` is a ProtoJSON `Any`; a JSON-RPC notification gets no reply.
-- [Push notifications](./upgrading/0.14-to-0.15/push.md): a push config the server cannot honour is refused at creation and at delivery; push needs a push sender; webhook timeouts are 10 s per request and 30 s per delivery.
-- [Streams and executors](./upgrading/0.14-to-0.15/streams-and-executors.md): what an executor writes is checked; a parked subscription stays open; a stream that falls behind catches up, and a long replay is read in pages; an appended chunk needs a part; a snapshot cannot move a task back to `Submitted`.
-- [Errors and Rust API](./upgrading/0.14-to-0.15/errors-and-rust-api.md): request-field errors are `ServerError::InvalidField`; rate-limit, WebSocket and SLIMRPC error codes change; `ConvertError` and `SseParseError` are `#[non_exhaustive]`; `serve::Server` is not `UnwindSafe`; the conformance kit's cancel check is renamed.
-- [Also in 0.15, not breaking](./upgrading/0.14-to-0.15/not-breaking.md):
-  behaviour changes a gateway, a test or a client is most likely to meet.
+- [Toolchain and dependencies](./upgrading/0.14-to-0.15.md#toolchain-and-dependencies)
+- [Telemetry, dashboards, and alerts](./upgrading/0.14-to-0.15.md#telemetry-dashboards-and-alerts)
+- [Agent cards and signing](./upgrading/0.14-to-0.15.md#agent-cards-and-signing)
+- [Authentication and caller isolation](./upgrading/0.14-to-0.15.md#authentication-and-caller-isolation)
+- [Stores and tenants](./upgrading/0.14-to-0.15.md#stores-and-tenants)
+- [Client](./upgrading/0.14-to-0.15.md#client)
+- [Wire format and bindings](./upgrading/0.14-to-0.15.md#wire-format-and-bindings)
+- [Push notifications](./upgrading/0.14-to-0.15.md#push-notifications)
+- [Streams, executors, and Rust API](./upgrading/0.14-to-0.15.md#streams-executors-and-rust-api)
 
 ## 0.13 → 0.14
 
-0.14.0 makes a failure read the same on every binding, and a refused
-credential answer the status a client acts on. None of it is a compile error:
-two items change what a build contains, the rest what an error `match`, a
-status check or a gateway rule sees.
-[Upgrading from 0.13 to 0.14](./upgrading/0.13-to-0.14.md) has:
-
-- [`tracing` is a default feature](./upgrading/0.13-to-0.14.md#tracing-is-a-default-feature)
-- [`default-features = false` on the SDK removes rustls](./upgrading/0.13-to-0.14.md#default-features--false-on-the-sdk-removes-rustls)
-- [A peer that goes away reads the same on every binding](./upgrading/0.13-to-0.14.md#a-peer-that-goes-away-reads-the-same-on-every-binding)
-- [gRPC `UNAUTHENTICATED` and `PERMISSION_DENIED` are `401` and `403`](./upgrading/0.13-to-0.14.md#grpc-unauthenticated-and-permission_denied-are-401-and-403)
-- [`ClientBuilder::from_card` refuses a card with no interface for protocol major 1](./upgrading/0.13-to-0.14.md#clientbuilderfrom_card-refuses-a-card-with-no-interface-for-protocol-major-1)
-- [Graceful shutdown ends in-flight tasks before it drains connections](./upgrading/0.13-to-0.14.md#graceful-shutdown-ends-in-flight-tasks-before-it-drains-connections)
-- [Shipped `TaskStore`s refuse to move a terminal task to another state](./upgrading/0.13-to-0.14.md#shipped-taskstores-refuse-to-move-a-terminal-task-to-another-state)
-- [Behaviour changes](./upgrading/0.13-to-0.14.md#behaviour-changes)
-- [SLIMRPC binding: a refused credential answers `UNAUTHENTICATED` / `PERMISSION_DENIED`](./upgrading/0.13-to-0.14.md#slimrpc-binding-a-refused-credential-answers-unauthenticated--permission_denied)
+0.14.0 enables `tracing` by default, removes `tls-rustls` from SDK
+`default-features = false`, aligns disconnect and gRPC auth status codes,
+enforces major version `1` card selection, drains tasks before connections on
+shutdown, and locks terminal task transitions. See
+[Earlier Releases: 0.13 → 0.14](./upgrading/pre-0.14.md#013--014).
 
 ## 0.12 → 0.13
 
-0.13.0 makes the event log the record and spends it on stream resumption.
-Nine breaking items; `RequestContext` becoming `#[non_exhaustive]` is the one
-most code meets. [Upgrading from 0.12 to 0.13](./upgrading/0.12-to-0.13.md)
-has:
-
-- [`RequestContext` is `#[non_exhaustive]`, and gains `call_context`](./upgrading/0.12-to-0.13.md#requestcontext-is-non_exhaustive-and-gains-call_context)
-- [`EventQueueReader::read` yields a `StreamEvent`, not a `StreamResponse`](./upgrading/0.12-to-0.13.md#eventqueuereaderread-yields-a-streamevent-not-a-streamresponse)
-- [`PurgeReport::journal_orphans_deleted` is now `orphan_rows_deleted`](./upgrading/0.12-to-0.13.md#purgereportjournal_orphans_deleted-is-now-orphan_rows_deleted)
-- [`IdempotencyClaim` and `KeyError` are `#[non_exhaustive]`](./upgrading/0.12-to-0.13.md#idempotencyclaim-and-keyerror-are-non_exhaustive)
-- [`FailureClass::ALL` is a slice](./upgrading/0.12-to-0.13.md#failureclassall-is-a-slice)
-- [`build()` refuses a signed agent card it would have to edit](./upgrading/0.12-to-0.13.md#build-refuses-a-signed-agent-card-it-would-have-to-edit)
-- [A keyed `message/send` is retried only against a peer that advertises it](./upgrading/0.12-to-0.13.md#a-keyed-messagesend-is-retried-only-against-a-peer-that-advertises-it)
-- [`message.id` is validated at ingress](./upgrading/0.12-to-0.13.md#messageid-is-validated-at-ingress)
-- [`RetentionPolicy` and `PurgeReport` are `#[non_exhaustive]`](./upgrading/0.12-to-0.13.md#retentionpolicy-and-purgereport-are-non_exhaustive)
-- [Also in 0.13, not breaking](./upgrading/0.12-to-0.13.md#also-in-013-not-breaking)
+0.13.0 introduces the append-only event log, marks `RequestContext` and
+retention/idempotency types `#[non_exhaustive]`, changes
+`EventQueueReader::read` to yield `StreamEvent`, renames
+`PurgeReport::orphan_rows_deleted`, and enforces signed-card immutability. See
+[Earlier Releases: 0.12 → 0.13](./upgrading/pre-0.14.md#012--013).
 
 ## 0.11 → 0.12
 
-0.12.0 is the batch of "this struct should have been `#[non_exhaustive]`"
-fixes. Five items; fifteen configuration structs becoming `#[non_exhaustive]`
-is the one most code meets. [Upgrading from 0.11 to 0.12](./upgrading/0.11-to-0.12.md)
-has:
-
-- [`HandlerLimits` gains two fields](./upgrading/0.11-to-0.12.md#handlerlimits-gains-two-fields)
-- [`WebSocketTransportConfig` (client) gains `max_pending_requests`](./upgrading/0.11-to-0.12.md#websockettransportconfig-client-gains-max_pending_requests)
-- [`ClientError` gains `TooManyPendingRequests { limit }`](./upgrading/0.11-to-0.12.md#clienterror-gains-toomanypendingrequests--limit-)
-- [Fifteen configuration structs are `#[non_exhaustive]`](./upgrading/0.11-to-0.12.md#fifteen-configuration-structs-are-non_exhaustive)
-- [`InMemoryQueueWriter` (server) is no longer `UnwindSafe` / `RefUnwindSafe`](./upgrading/0.11-to-0.12.md#inmemoryqueuewriter-server-is-no-longer-unwindsafe--refunwindsafe)
-- [Also in 0.12, not breaking](./upgrading/0.11-to-0.12.md#also-in-012-not-breaking)
+0.12.0 marks fifteen public configuration structs `#[non_exhaustive]` and adds
+per-artifact, push-config, and pending-WebSocket request limits. See
+[Earlier Releases: 0.11 → 0.12](./upgrading/pre-0.14.md#011--012).
 
 ## 0.10 → 0.11
 
-No Rust signature changed: three wire-format corrections and one addition
-worth acting on, all of which can fail a test, a gateway rule or a peer.
-[Upgrading from 0.10 to 0.11](./upgrading/0.10-to-0.11.md) has:
-
-- [Six §5.4 error mappings corrected](./upgrading/0.10-to-0.11.md#six-54-error-mappings-corrected)
-- [Push notifications are delivered as `application/a2a+json`](./upgrading/0.10-to-0.11.md#push-notifications-are-delivered-as-applicationa2ajson)
-- [Advertise the WebSocket binding by URI (recommended, not required)](./upgrading/0.10-to-0.11.md#advertise-the-websocket-binding-by-uri-recommended-not-required)
+0.11.0 aligns six §5.4 error mappings, sets push webhook `Content-Type` to
+`application/a2a+json`, and recommends advertising `WEBSOCKET_BINDING_URI`. See
+[Earlier Releases: 0.10 → 0.11](./upgrading/pre-0.14.md#010--011).
 
 ## 0.9 → 0.10
 
-No breaking change; one deprecation, which the compiler reports at every use.
-[Upgrading from 0.9 to 0.10](./upgrading/0.9-to-0.10.md) has:
-
-- [`TenantLimits::max_stored_tasks` is deprecated](./upgrading/0.9-to-0.10.md#tenantlimitsmax_stored_tasks-is-deprecated)
+0.10.0 deprecates `TenantLimits::max_stored_tasks`. See
+[Earlier Releases: 0.9 → 0.10](./upgrading/pre-0.14.md#09--010).
 
 ## 0.8 → 0.9
 
-Two breaking items. [Upgrading from 0.8 to 0.9](./upgrading/0.8-to-0.9.md)
-has:
-
-- [`executor_timeout` defaults to one hour](./upgrading/0.8-to-0.9.md#executor_timeout-defaults-to-one-hour)
-- [`shutdown()` and `shutdown_with_timeout()` return `ShutdownReport`](./upgrading/0.8-to-0.9.md#shutdown-and-shutdown_with_timeout-return-shutdownreport)
+0.9.0 defaults `executor_timeout` to 1 hour and returns `ShutdownReport` from
+`shutdown()`. See
+[Earlier Releases: 0.8 → 0.9](./upgrading/pre-0.14.md#08--09).
 
 ## 0.7 → 0.8
 
-Three deprecations announced in 0.7 are removed and two agent-card fields
-change shape on the wire. If you serve gRPC to 0.6 clients, the upgrade order
-matters: get it wrong and it is an outage.
-[Upgrading from 0.7 to 0.8](./upgrading/0.7-to-0.8.md) has:
-
-- [The `grpc-legacy-json` feature and the JSON-tunnel gRPC service are removed](./upgrading/0.7-to-0.8.md#the-grpc-legacy-json-feature-and-the-json-tunnel-grpc-service-are-removed)
-- [`with_event_queue_write_timeout` and `with_write_timeout` are removed](./upgrading/0.7-to-0.8.md#with_event_queue_write_timeout-and-with_write_timeout-are-removed)
-- [The bare `a2a-notification-token` header leaves the default CORS allow-list](./upgrading/0.7-to-0.8.md#the-bare-a2a-notification-token-header-leaves-the-default-cors-allow-list)
-- [`AgentCard.url` is no longer emitted](./upgrading/0.7-to-0.8.md#agentcardurl-is-no-longer-emitted)
-- [`AgentCard.securitySchemes` is emitted in the v1.0 wire shape](./upgrading/0.7-to-0.8.md#agentcardsecurityschemes-is-emitted-in-the-v10-wire-shape)
+0.8.0 removes `grpc-legacy-json`, removes deprecated write-timeout setters and
+the bare `a2a-notification-token` CORS header, and adopts the v1.0 Agent Card
+`supportedInterfaces` / `securitySchemes` wire shape. See
+[Earlier Releases: 0.7 → 0.8](./upgrading/pre-0.14.md#07--08).
 
 ## 0.6 → 0.7
 
-The boundary that costs a consumer of `a2a-protocol-types` alone the most.
-[Upgrading from 0.6 to 0.7](./upgrading/0.6-to-0.7.md) has:
-
-- [`JsonRpcRequest.id` is the three-state `JsonRpcRequestId`](./upgrading/0.6-to-0.7.md#jsonrpcrequestid-is-the-three-state-jsonrpcrequestid)
-- [`AuthenticationInfo.credentials` and `TaskPushNotificationConfig::task_id` are `Option<String>`](./upgrading/0.6-to-0.7.md#authenticationinfocredentials-and-taskpushnotificationconfigtask_id-are-optionstring)
-- [Also in 0.7, changing what parses rather than what compiles](./upgrading/0.6-to-0.7.md#also-in-07-changing-what-parses-rather-than-what-compiles)
-- [Also in 0.7, on the server and client](./upgrading/0.6-to-0.7.md#also-in-07-on-the-server-and-client)
+0.7.0 introduces three-state `JsonRpcRequestId`, makes `credentials` and
+`TaskPushNotificationConfig::task_id` optional, and tightens deserialization.
+See [Earlier Releases: 0.6 → 0.7](./upgrading/pre-0.14.md#06--07).
 
 ## Older boundaries
 
 Before 0.7 the changelog's own `Breaking Changes` sections are the migration
-guidance. [Boundaries before 0.7](./upgrading/older.md) says what each of
-0.3 → 0.4, 0.4 → 0.5 and 0.5 → 0.6 changes and where the changelog has it.
+guidance. See [Earlier Releases: Before 0.7](./upgrading/pre-0.14.md#before-07).

@@ -35,8 +35,7 @@ additional wire-compatibility surfaces in CI:
 - **Extension schemas and golden vectors** — Every `a2a-protocol-extensions`
   extension under `crates/a2a-protocol-extensions/extensions/` carries a Draft
   2020-12 JSON Schema alongside valid, invalid, and tolerated wire vectors,
-  verified both in Rust (`a2a-protocol-extensions` vector tests) and via
-  `python3 scripts/check_extension_vectors.py`.
+  verified in `crates/a2a-protocol-extensions/tests/extensions_suite/extension_vectors.rs`.
 - **Protocol-version and forward-compatible streaming tests** —
   `crates/a2a-protocol-client/tests/http_and_streams/stream_forward_compat.rs` exercises
   `ProtocolVersion` negotiation and verifies that `EventStream` skips unknown

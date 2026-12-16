@@ -84,11 +84,17 @@ jobs:
             test -f "book/book/api/$crate/index.html" || { echo "rustdoc missing for $crate"; exit 1; }
           done
           cp -r --no-preserve=mode book/static/. book/book/
+          rm -rf book/book/brand/sources book/book/brand/README.md book/book/vendor/README.md
+          python3 scripts/build_docs_site.py --self-test
+          python3 scripts/seo_postprocess.py --self-test
           python3 scripts/gen_llms_txt.py --self-test
           python3 scripts/gen_llms_txt.py --check
           python3 scripts/gen_llms_txt.py --full book/book/llms-full.txt
           for f in robots.txt sitemap.xml llms.txt llms-full.txt vendor/chart.umd.min.js reference/benchmark-dashboard.html; do
             test -f "book/book/$f" || { echo "missing static asset: $f"; exit 1; }
+          done
+          for excluded in brand/sources brand/README.md vendor/README.md; do
+            test ! -e "book/book/$excluded" || { echo "excluded static file present in webroot: $excluded"; exit 1; }
           done
           python3 scripts/build_docs_site.py build --dev book/book --out site
           python3 scripts/build_docs_site.py check site

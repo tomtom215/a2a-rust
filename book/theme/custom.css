@@ -1,9 +1,7 @@
 /* a2a-rust documentation theme — brand identity (Space Grotesk + JetBrains Mono, amber) */
 
 /* ── Brand web fonts (vendored locally; the site avoids third-party CDNs) ──── */
-/* This file is served from theme/, and docs.yml copies book/static/fonts/ to
-   the site's fonts/, hence ../fonts/. Until 2026-10-12 these said fonts/,
-   which resolved to theme/fonts/ and 404ed, so the brand fonts never loaded. */
+/* Served from theme/, while docs.yml copies book/static/fonts/ to fonts/. */
 @font-face {
     font-family: 'Space Grotesk';
     src: url('../fonts/SpaceGrotesk.woff2') format('woff2');
@@ -178,6 +176,8 @@ figure.diagram {
 }
 figure.diagram img {
     max-width: 100%;
+    max-height: 75vh;
+    width: auto;
     height: auto;
 }
 figure.diagram figcaption {

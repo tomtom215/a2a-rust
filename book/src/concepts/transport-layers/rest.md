@@ -7,7 +7,7 @@ The HTTP+JSON binding (`protocolBinding: "HTTP+JSON"`, often called REST)
 maps each A2A operation to an HTTP method and a resource path. This page covers
 the route table, where a tenant can appear, content negotiation and the
 dispatcher's built-in request checks. To serve it, see
-[Dispatchers](../../building-agents/dispatchers/rest.md).
+[Dispatchers](../../building-agents/dispatchers/http.md#rest-dispatcher).
 
 ## Routes
 

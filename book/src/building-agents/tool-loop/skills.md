@@ -309,4 +309,4 @@ Each skill is an `AgentSkill` whose `id` and `name` are the skill's name, whose
 
 - **[The Tool Loop](../tool-loop.md)**: the loop skills go into
 - **[Tools and idempotency](./tools.md)**: the controls that bound what a skill's text can make the model do
-- **[Spans and metrics](./telemetry.md)**: where a skill call shows up
+- **[Spans and metrics](./running.md#spans-and-metrics)**: where a skill call shows up

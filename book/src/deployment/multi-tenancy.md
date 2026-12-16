@@ -326,7 +326,7 @@ subscribe to Alice's, and register a webhook on them):
 * `isolate_tasks_by_caller()` says it explicitly and requires every caller to
   be identified: a request with no identity is refused, and `build()` refuses
   a chain with no authenticating interceptor.
-* An [approval gate](./oversight.md) that wants an approver other than the
+* An [approval gate](../compliance/oversight.md) that wants an approver other than the
   requester cannot work while tasks are isolated, since the approver could
   never reach the requester's task; `build()` refuses the pair and names the
   two ways out (share tasks, or allow self-approval).
@@ -429,7 +429,7 @@ What it leaves to you: whether the resolver is in fact authorized, retention
 and erasure of what the stores hold, a tool-using agent's own strictness
 (`ToolLoop::strict`, `ArgumentCheck`, `AuditedPolicy`), and, for an approver
 who is not the requester, `ApprovalGate::with_review_grants()`
-([Human oversight](./oversight.md)).
+([Human oversight](../compliance/oversight.md)).
 
 ## What is not isolated
 

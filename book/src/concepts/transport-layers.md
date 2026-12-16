@@ -27,10 +27,9 @@ their own. Setting a binding up is covered elsewhere: the server side in
 | HTTP+JSON (REST) | SSE on `POST` or `GET` | HTTP headers, per request | `Last-Event-ID` |
 | gRPC | gRPC server streaming over HTTP/2 | gRPC metadata, per call | No event ids on the stream; resubscribe |
 | WebSocket | Text frames, then `stream_complete` | Upgrade headers (auth, tenant, `A2A-Version`) + per-frame `params._meta` (`traceparent`/`tracestate`) | None; resubscribe |
-| SLIMRPC | SLIMRPC response stream | Session metadata, per call | No event ids on the stream; resubscribe |
 
-The metadata column is the one that changes behaviour. JSON-RPC, REST, gRPC,
-and SLIMRPC carry headers on every call, so tokens can rotate between calls
+The metadata column is the one that changes behaviour. JSON-RPC, REST, and gRPC
+carry headers on every call, so tokens can rotate between calls
 and each call's `traceparent` makes its server span a child of the caller's.
 A WebSocket frame has no HTTP header channel: the HTTP upgrade request's headers
 (used for authentication and tenant resolution, plus `A2A-Version`) are fixed at

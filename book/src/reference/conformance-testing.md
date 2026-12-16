@@ -8,8 +8,8 @@ this repository runs: the A2A project's official `a2aproject/a2a-tck`, the
 official Go `a2aproject/a2a-inspector`, and ACTS from `a2aproject/a2a-itk`,
 alongside the in-repo 4-binding equivalence & raw WebSocket wire suite. Each
 wire suite grades the server from the outside, so it works on any A2A v1.0
-server, not only one built with this SDK. The results this repository has
-recorded are in [Conformance History](./conformance-history.md).
+server, not only one built with this SDK. Measured results and scope limits are
+summarized in [Conformance Statement](./conformance-statement.md).
 
 ## Which tool do I need
 
@@ -20,7 +20,7 @@ recorded are in [Conformance History](./conformance-history.md).
 | Official `a2aproject/a2a-tck` | A running server, against the specification's MUST requirements, over JSON-RPC, HTTP+JSON and gRPC | A Python suite | Measure what the A2A project's own suite says |
 | Official Go `a2aproject/a2a-inspector` | Live Agent Card schema/semantics and live exchanges over JSON-RPC, HTTP+JSON and gRPC | Prebuilt Go binary (`tck/scripts/check_a2a_inspector.py`) | Verify card validation and live wire responses against the official inspector |
 | ACTS (`a2aproject/a2a-itk`) | A server that implements the ACTS test behaviours, at the MUST, SHOULD and MAY levels | Docker, through `itk/run_itk.sh` | Grade against the A2A project's second suite, as CI does |
-| Official SDK interop (`tck.yml`, `scripts/go_sdk_interop.sh`, `itk-nightly.yml`) | This SDK against the official Python, Go, JavaScript, and Java SDKs | CI workflows / Docker | Check interoperability with the reference SDKs |
+| Official SDK interop (`ci.yml`, `scripts/go_sdk_interop.sh`, `nightly.yml`) | This SDK against the official Python, Go, JavaScript, and Java SDKs | CI workflows / Docker | Check interoperability with the reference SDKs |
 
 ## 4-Binding equivalence and WebSocket wire conformance
 
@@ -67,7 +67,7 @@ cd /tmp/a2a-tck && uv venv && uv pip install -e .
 ```
 
 Each run overwrites `reports/compatibility.json`; copy it out before the next
-profile's run. `official-tck.yml` runs three profiles, each against its own
+profile's run. `.github/workflows/ci.yml` (`conformance` job) runs three profiles, each against its own
 `tck/sut`: the full one, `minimal`, and `extension` scoped with
 `-k "TestCapabilityExtensionRequired"` (the suite does not send
 `A2A-Extensions` on ordinary requests). It then gates each report with
@@ -108,7 +108,7 @@ This repository's ITK agent implements them: the prefixes are listed in
 `acts/sut-behaviors.yaml`, which the runner reads, and implemented in
 `itk/src/acts.rs`.
 
-Run it the way `acts.yml` does, with Docker or Podman. `itk/run_itk.sh`
+Run it the way `.github/workflows/nightly.yml` does, with Docker or Podman. `itk/run_itk.sh`
 clones `a2a-itk` at the revision you name if `itk/a2a-itk` does not exist:
 
 ```bash
@@ -118,13 +118,13 @@ A2A_ITK_REVISION=604239c697f03f9b1c012c918caf3bb543c8e4ed \
   bash run_itk.sh
 ```
 
-The run writes `itk/acts-report-*.json`, one per binding. `acts.yml` runs on
-pushes to `main`, manual dispatch, and releases (via `release.yml`), attesting
-the summary onto each released `.crate`.
+The run writes `itk/acts-report-*.json`, one per binding. The ACTS job runs in
+`nightly.yml` (nightly and manual dispatch) and on releases (`release.yml`),
+attesting the summary onto each released `.crate`.
 
 ## Official Go `a2a-inspector`
 
-`official-tck.yml` also validates the live `a2a-tck-sut` across JSON-RPC,
+The `conformance` job in `.github/workflows/ci.yml` also validates the live `a2a-tck-sut` across JSON-RPC,
 HTTP+JSON, and gRPC using the official Go `a2aproject/a2a-inspector` release
 binary (`v1.0.0-alpha.2`, SHA-256 verified) driven by
 `tck/scripts/check_a2a_inspector.py`:
@@ -142,7 +142,7 @@ Cross-SDK interoperability runs directly against official reference SDKs:
 - **Go (`a2a-go/v2`):** `scripts/go_sdk_interop.sh` exercises both directions
   (Go client → Rust server and Rust client → `itk/interop/go-sdk-client/cmd/server`)
   across JSON-RPC, HTTP+JSON, and gRPC.
-- **Python (`a2a-sdk`):** `tck.yml` runs the official Python SDK client against
+- **Python (`a2a-sdk`):** `.github/workflows/nightly.yml` runs the official Python SDK client against
   `examples/echo-agent`, card-signature canonicalization interop, gRPC golden
   wire fixtures, and delegation against `itk/interop/python_refusing_peer.py`.
 - **Full multi-SDK traversal (`a2aproject/a2a-itk`):** `itk/run_itk.sh` mounts
@@ -156,10 +156,6 @@ has the local setup steps and runner details.
 
 | Workflow | Runs | Gate |
 |---|---|---|
-| `official-tck.yml` | Official `a2a-tck` (three profiles) and Go `a2a-inspector` (JSON-RPC, HTTP+JSON, gRPC) against `tck/sut` | Yes, through `check_conformance.py` and `check_a2a_inspector.py` |
-| `tck.yml` | Official Python SDK interop (client vs server, card signing, gRPC wire fixtures, refusing-peer delegation) | Yes |
-| `acts.yml` | Official ACTS over JSON-RPC, gRPC and HTTP+JSON (`a2a-itk@604239c6`) | Yes, and on each release |
-| `itk-nightly.yml` | The upstream ITK's interop scenarios against every peer SDK | No: metrics only |
-
-[Suppression register](./conformance-history/suppressions.md) lists every
-mechanism that narrows what these jobs measure, and when each can go.
+| `ci.yml` (`conformance`) | Official `a2a-tck` (three profiles) and Go `a2a-inspector` (JSON-RPC, HTTP+JSON, gRPC) against `tck/sut`, plus 4-binding equivalence | Yes, via `check_conformance.py` and `check_a2a_inspector.py` |
+| `nightly.yml` | Official ACTS (`a2a-itk@604239c6`), Go & Python SDK interop, multi-SDK ITK traversal, fuzzing, and Criterion benchmarks | Scheduled & manual |
+| `release.yml` | Official ACTS conformance verification and attestation on release artifacts | Yes, gates release publishing |

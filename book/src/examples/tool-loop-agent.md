@@ -69,9 +69,8 @@ scripted `ToolModel` through the same server, client and tools.
 
 ## What you'll see
 
-The README records a live run on 2026-10-20: llama.cpp `llama-server` build
-b11751, `qwen3:1.7b` (Qwen3-1.7B Q4_K_M), four shared CPU cores, ten runs of
-each prompt with thinking off. Abridged:
+The example README records representative runs against `llama-server`
+(`Qwen3-1.7B` Q4_K_M, ten runs per prompt with thinking disabled). Abridged:
 
 | Prompt | Completed | Tool calls | Answer |
 |---|---|---|---|
@@ -193,9 +192,8 @@ agent whose turn can outlast the idle timeout should stream, or poll a
 
 - [Tool Loop](../building-agents/tool-loop.md) explains `ToolLoop`,
   `ToolLoopExecutor` and `OpenAiChatModel`.
-- [Dogfooding Against a Real Model](../deployment/dogfooding-real-model.md) and
-  the [Live Model](./live-model.md) example run this same loop on every binding,
-  with provenance, budgets, a halt and an approval quorum.
+- [Live Model](./live-model.md) runs this same loop on every binding,
+  with provenance, budgets, a halt, and an approval quorum.
 - [API Quick Reference](../reference/api-reference.md) lists `ToolLoop`,
   `ToolLoopExecutor` and `OpenAiChatModel`.
 - The example's

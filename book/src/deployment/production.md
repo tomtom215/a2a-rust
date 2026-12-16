@@ -165,7 +165,7 @@ async fn run(signing_key_pkcs8: &[u8]) -> Result<(), Box<dyn std::error::Error>>
         // stores provide turn claims across replicas.
         .with_turn_claims(InMemoryTurnClaims::new())
         .with_content_signer(ContentSigner::ed25519("agent-2026-10", signing_key_pkcs8)?)
-        .build()?; // refuses, naming what is missing
+        .build()?; // succeeds when all required production controls are present
     // TLS ends at the ingress in front of this pod.
     let config = ServeConfig::production().with_tls_terminated_in_front();
     Server::bind("0.0.0.0:3000")
@@ -298,5 +298,7 @@ Kubernetes, the metric catalogue, and the dashboards and alerts that ship.
 
 ## Next steps
 
-- **[GitHub Pages & CI/CD](./cicd.md)** — Continuous deployment
-- **[Configuration Reference](../reference/configuration.md)** — All configuration options
+- **[Security](./security.md)** — Guarantees by construction, opt-in protections, and known gaps
+- **[Observability](./observability.md)** — OpenTelemetry export, Prometheus alerts, and Grafana dashboards
+- **[Running More Than One Replica](./horizontal-scaling.md)** — Shared stores, turn claims, and horizontal scaling
+- **[Configuration Reference](../reference/configuration.md)** — All configuration options and defaults

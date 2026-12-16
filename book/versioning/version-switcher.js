@@ -92,12 +92,12 @@
   }
 
   function render(index) {
-    var bar = document.querySelector("#menu-bar .right-buttons");
+    var bar = document.querySelector("#menu-bar .right-buttons, #mdbook-menu-bar .right-buttons");
     if (bar) {
       bar.insertBefore(selector(index), bar.firstChild);
     }
     var latestEntry = index.versions[0];
-    var main = document.querySelector("#content main");
+    var main = document.querySelector("#content main, #mdbook-content main");
     if (main && latestEntry && version !== latestEntry.label) {
       main.insertBefore(notice(index), main.firstChild);
     }

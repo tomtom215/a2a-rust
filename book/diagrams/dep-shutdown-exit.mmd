@@ -1,0 +1,8 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 28, 'nodeSpacing': 24}}}%%
+flowchart TB
+    ret["serve_with_shutdown returns"] --> e["handler.shutdown(): release claims, on_shutdown (10 s)"]
+    e --> f["Flush OTLP telemetry as main returns"]
+    f --> x["Process exits"]
+    x -.->|"must finish before"| k["Kubernetes SIGKILL (terminationGracePeriodSeconds)"]

@@ -26,14 +26,16 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import re
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MSRV_PLACEHOLDER = "__A2A_MSRV__"
-NOINDEX = {"print.html", "404.html"}
+NOINDEX = {"print.html", "404.html", "toc.html"}
 SAME_AS = {"introduction.html": ""}
 DESC_MIN, DESC_IDEAL_MIN, DESC_MAX, TITLE_MAX = 40, 90, 158, 64
 SITE_NAME = "a2a-rust"
@@ -46,10 +48,10 @@ AUTHOR = ("Tom F.", "https://github.com/tomtom215")
 REPO_URL = "https://github.com/tomtom215/a2a-rust"
 OG_IMAGE_PATH = "/og-image.png"
 EXPERT_PREFIXES = (
-    "deployment/horizontal-scaling", "deployment/security", "deployment/audit",
-    "deployment/oversight", "deployment/provenance", "compliance/", "bindings/",
+    "deployment/horizontal-scaling", "deployment/security",
+    "compliance/", "bindings/",
     "reference/swarm-extensions", "reference/conformance",
-    "reference/mutation-history", "reference/qualification-matrix",
+    "reference/qualification-matrix",
 )
 BEGINNER_PREFIXES = ("getting-started/", "introduction.html", "index.html")
 
@@ -158,7 +160,7 @@ def extract_description(page: str, rel: str, meta: ChapterMeta | None) -> str | 
         items = [strip_tags(m.group(1)) for m in re.finditer(r"<li\b[^>]*>(.*?)</li>", no_quotes, re.S)]
         if items:
             chosen = f"{chosen.rstrip(':')}: " + "; ".join(items[:3])
-    if meta and meta.ancestors and rel.startswith(("deployment/dogfooding-bugs/", "reference/upgrading/")):
+    if meta and meta.ancestors and rel.startswith(("reference/upgrading/",)):
         if not chosen.lower().startswith(meta.title.lower()):
             chosen = f"{meta.title} ({meta.ancestors[-1][0]}): {chosen}"
     return trim_description(chosen)
@@ -254,15 +256,15 @@ def optimize_images(page: str, is_home: bool) -> str:
     if len(parts) < 2:
         return page
     main_part, sep, tail_part = parts[1].partition("</main>")
-    seen_hero = False
 
     def patch(m: re.Match[str]) -> str:
-        nonlocal seen_hero
         tag, add = m.group(0), []
         if "decoding=" not in tag:
             add.append('decoding="async"')
-        if is_home and not seen_hero and "og-card-editorial" in tag:
-            seen_hero = True
+        # Both light and dark homepage hero images (.diagram-light / .diagram-dark)
+        # carry `og-card-editorial`; mark both high-priority instead of lazy-loading
+        # whichever theme variant comes second.
+        if is_home and "og-card-editorial" in tag:
             if "fetchpriority=" not in tag:
                 add.append('fetchpriority="high"')
         elif "loading=" not in tag:
@@ -392,11 +394,338 @@ def check(page: str, rel: str, origin: str) -> list[str]:
     return faults
 
 
+SEARCH_INDEX_MAX_BYTES = 5_000_000
+_SEARCH_JS_PREFIX = "window.search = Object.assign(window.search, JSON.parse('"
+_SEARCH_JS_SUFFIX = "'));"
+
+# Standard elasticlunr.js English stopword set + Martin Porter (1980) stemmer
+# so the deduplicated breadcrumbs trie matches elasticlunr's client-side
+# pipeline (`trimmer`, `stopWordFilter`, `stemmer`) for both expand=true and
+# expand=false queries.
+_ELASTICLUNR_STOPWORDS = frozenset({
+    "", "a", "able", "about", "across", "after", "all", "almost", "also", "am",
+    "among", "an", "and", "any", "are", "as", "at", "be", "because", "been",
+    "but", "by", "can", "cannot", "could", "dear", "did", "do", "does",
+    "either", "else", "ever", "every", "for", "from", "get", "got", "had",
+    "has", "have", "he", "her", "hers", "him", "his", "how", "however", "i",
+    "if", "in", "into", "is", "it", "its", "just", "least", "let", "like",
+    "likely", "may", "me", "might", "most", "must", "my", "neither", "no",
+    "nor", "not", "of", "off", "often", "on", "only", "or", "other", "our",
+    "own", "rather", "said", "say", "says", "she", "should", "since", "so",
+    "some", "than", "that", "the", "their", "them", "then", "there", "these",
+    "they", "this", "tis", "to", "too", "twas", "us", "wants", "was", "we",
+    "were", "what", "when", "where", "which", "while", "who", "whom", "why",
+    "will", "with", "would", "yet", "you", "your",
+})
+
+_PORTER_STEP2 = {
+    "ational": "ate", "tional": "tion", "enci": "ence", "anci": "ance",
+    "izer": "ize", "bli": "ble", "alli": "al", "entli": "ent", "eli": "e",
+    "ousli": "ous", "ization": "ize", "ation": "ate", "ator": "ate",
+    "alism": "al", "iveness": "ive", "fulness": "ful", "ousness": "ous",
+    "aliti": "al", "iviti": "ive", "biliti": "ble", "logi": "log",
+}
+_PORTER_STEP3 = {
+    "icate": "ic", "ative": "", "alize": "al", "iciti": "ic",
+    "ical": "ic", "ful": "", "ness": "",
+}
+_C = "[^aeiou]"
+_V = "[aeiouy]"
+_CS = f"{_C}[^aeiouy]*"
+_VS = f"{_V}[aeiou]*"
+_MGR0 = re.compile(f"^({_CS})?{_VS}{_CS}")
+_MEQ1 = re.compile(f"^({_CS})?{_VS}{_CS}({_VS})?$")
+_MGR1 = re.compile(f"^({_CS})?{_VS}{_CS}{_VS}{_CS}")
+_S_V = re.compile(f"^({_CS})?{_V}")
+_RE_1A_1 = re.compile(r"^(.+?)(ss|i)es$")
+_RE_1A_2 = re.compile(r"^(.+?)([^s])s$")
+_RE_1B_1 = re.compile(r"^(.+?)eed$")
+_RE_1B_2 = re.compile(r"^(.+?)(ed|ing)$")
+_RE_1B_3 = re.compile(r"(at|bl|iz)$")
+_RE_1B_4 = re.compile(r"([^aeiouylsz])\1$")
+_RE_1B_5 = re.compile(f"^{_CS}{_V}[^aeiouwxy]$")
+_RE_1C = re.compile(r"^(.+?)y$")
+_RE_2 = re.compile(
+    r"^(.+?)(ational|tional|enci|anci|izer|bli|alli|entli|eli|ousli|"
+    r"ization|ation|ator|alism|iveness|fulness|ousness|aliti|iviti|biliti|logi)$"
+)
+_RE_3 = re.compile(r"^(.+?)(icate|ative|alize|iciti|ical|ful|ness)$")
+_RE_4_1 = re.compile(r"^(.+?)(al|ance|ence|er|ic|able|ible|ant|ement|ment|ent|ou|ism|ate|iti|ous|ive|ize)$")
+_RE_4_2 = re.compile(r"^(.+?)(s|t)(ion)$")
+_RE_5_1 = re.compile(r"^(.+?)e$")
+_RE_5_2 = re.compile(r"ll$")
+
+
+def _porter_stem(word: str) -> str:
+    """Martin Porter (1980) stemmer matching elasticlunr.js."""
+    if len(word) < 3:
+        return word
+    first_y = word[0] == "y"
+    if first_y:
+        word = "Y" + word[1:]
+    m = _RE_1A_1.match(word)
+    if m:
+        word = m.group(1) + m.group(2)
+    else:
+        m = _RE_1A_2.match(word)
+        if m:
+            word = m.group(1) + m.group(2)
+    m = _RE_1B_1.match(word)
+    if m:
+        if _MGR0.match(m.group(1)):
+            word = word[:-1]
+    else:
+        m = _RE_1B_2.match(word)
+        if m and _S_V.match(m.group(1)):
+            word = m.group(1)
+            if _RE_1B_3.search(word):
+                word += "e"
+            elif _RE_1B_4.search(word):
+                word = word[:-1]
+            elif _RE_1B_5.match(word):
+                word += "e"
+    m = _RE_1C.match(word)
+    if m and _S_V.match(m.group(1)):
+        word = m.group(1) + "i"
+    m = _RE_2.match(word)
+    if m and _MGR0.match(m.group(1)):
+        word = m.group(1) + _PORTER_STEP2[m.group(2)]
+    m = _RE_3.match(word)
+    if m and _MGR0.match(m.group(1)):
+        word = m.group(1) + _PORTER_STEP3[m.group(2)]
+    m = _RE_4_1.match(word)
+    if m:
+        if _MGR1.match(m.group(1)):
+            word = m.group(1)
+    else:
+        m = _RE_4_2.match(word)
+        if m and _MGR1.match(m.group(1) + m.group(2)):
+            word = m.group(1) + m.group(2)
+    m = _RE_5_1.match(word)
+    if m:
+        stem = m.group(1)
+        if _MGR1.match(stem) or (_MEQ1.match(stem) and not _RE_1B_5.match(stem)):
+            word = stem
+    if _RE_5_2.search(word) and _MGR1.match(word):
+        word = word[:-1]
+    if first_y:
+        word = "y" + word[1:]
+    return word
+
+
+def _elasticlunr_tokens(text: str) -> list[str]:
+    """Tokenize, trim, remove stopwords, and Porter-stem matching elasticlunr.js."""
+    out: list[str] = []
+    for raw in re.split(r"[\s\-]+", text.strip().lower()):
+        tok = re.sub(r"^\W+|\W+$", "", raw)
+        if not tok or tok in _ELASTICLUNR_STOPWORDS:
+            continue
+        out.append(_porter_stem(tok))
+    return out
+
+
+def _compact_tf(val: float) -> int | float:
+    return int(val) if val.is_integer() else round(val, 4)
+
+
+def _round_trie_tfs(node: object) -> None:
+    """Round long IEEE-754 tf floats in an elasticlunr inverted trie to 4 decimals."""
+    if not isinstance(node, dict):
+        return
+    postings = node.get("docs")
+    if isinstance(postings, dict):
+        for posting in postings.values():
+            if isinstance(posting, dict) and isinstance(posting.get("tf"), float):
+                posting["tf"] = _compact_tf(posting["tf"])
+    for key, child in node.items():
+        if key not in ("df", "docs") and isinstance(child, dict):
+            _round_trie_tfs(child)
+
+
+def _unescape_js_single_quoted(raw: str) -> str:
+    return re.sub(
+        r"\\(.)",
+        lambda m: "'" if m.group(1) == "'" else ("\\" if m.group(1) == "\\" else m.group(0)),
+        raw,
+    )
+
+
+def _escape_js_single_quoted(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _build_breadcrumbs_trie(
+    docs: dict[str, dict[str, str]],
+    doc_info: dict[str, dict[str, int]] | None = None,
+) -> dict[str, object]:
+    """Build an elasticlunr inverted trie strictly from each doc's breadcrumbs."""
+    root: dict[str, object] = {"df": 0, "docs": {}}
+    for doc_id, doc in docs.items():
+        tokens = _elasticlunr_tokens(doc.get("breadcrumbs") or "")
+        if isinstance(doc_info, dict) and isinstance(doc_info.get(doc_id), dict):
+            doc_info[doc_id]["breadcrumbs"] = len(tokens)
+        if not tokens:
+            continue
+        counts: dict[str, int] = {}
+        for tok in tokens:
+            counts[tok] = counts.get(tok, 0) + 1
+        for tok, count in counts.items():
+            node = root
+            for ch in tok:
+                nxt = node.get(ch)
+                if not isinstance(nxt, dict):
+                    nxt = {"df": 0, "docs": {}}
+                    node[ch] = nxt
+                node = nxt
+            postings = node["docs"]
+            assert isinstance(postings, dict)
+            if doc_id not in postings:
+                node["df"] = int(node["df"]) + 1  # type: ignore[arg-type]
+            postings[doc_id] = {"tf": _compact_tf(math.sqrt(count))}
+    return {"root": root}
+
+
+def _decode_search_payload(path: Path) -> tuple[dict[str, object], bool] | None:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".json":
+        return json.loads(text), False
+    if text.startswith(_SEARCH_JS_PREFIX) and text.endswith(_SEARCH_JS_SUFFIX):
+        inner = text[len(_SEARCH_JS_PREFIX) : -len(_SEARCH_JS_SUFFIX)]
+        return json.loads(_unescape_js_single_quoted(inner)), True
+    return None
+
+
+def compact_search_index(site: Path) -> None:
+    """Deduplicate mdBook's breadcrumbs trie and compact tf float precision."""
+    for path in sorted(list(site.glob("searchindex*.js")) + list(site.glob("searchindex*.json"))):
+        decoded = _decode_search_payload(path)
+        if decoded is None:
+            continue
+        data, is_js = decoded
+        idx = data.get("index")
+        if not isinstance(idx, dict):
+            continue
+        doc_store = idx.get("documentStore")
+        inv_index = idx.get("index")
+        if not isinstance(doc_store, dict) or not isinstance(inv_index, dict):
+            continue
+        docs = doc_store.get("docs")
+        if not isinstance(docs, dict) or "breadcrumbs" not in inv_index:
+            continue
+        doc_info = doc_store.get("docInfo")
+        inv_index["breadcrumbs"] = _build_breadcrumbs_trie(
+            docs, doc_info if isinstance(doc_info, dict) else None
+        )
+        for field_trie in inv_index.values():
+            if isinstance(field_trie, dict) and "root" in field_trie:
+                _round_trie_tfs(field_trie["root"])
+        compact = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+        if is_js:
+            path.write_text(
+                f"{_SEARCH_JS_PREFIX}{_escape_js_single_quoted(compact)}{_SEARCH_JS_SUFFIX}",
+                encoding="utf-8",
+            )
+        else:
+            path.write_text(compact, encoding="utf-8")
+
+
+def check_search_index(site: Path) -> list[str]:
+    faults: list[str] = []
+    files = sorted(list(site.glob("searchindex*.js")) + list(site.glob("searchindex*.json")))
+    for path in files:
+        size = path.stat().st_size
+        if size >= SEARCH_INDEX_MAX_BYTES:
+            faults.append(
+                f"{path.name} is {size:,} bytes ({size / 1_048_576:.2f} MiB), "
+                f"exceeds {SEARCH_INDEX_MAX_BYTES:,} byte budget"
+            )
+        try:
+            decoded = _decode_search_payload(path)
+        except json.JSONDecodeError as e:
+            faults.append(f"{path.name} invalid JSON payload: {e}")
+            continue
+        if decoded is None:
+            faults.append(f"{path.name} unexpected searchindex wrapper format")
+    return faults
+
+
+def self_test() -> int:
+    sample = {
+        "doc_urls": ["a.html"],
+        "index": {
+            "documentStore": {
+                "docs": {
+                    "0": {
+                        "breadcrumbs": "Building Agents » Dispatchers & Push Notifications (Client's \\ \"v1\"\nLine2\u2028End)",
+                        "body": "hello world",
+                    }
+                },
+                "docInfo": {"0": {"body": 2, "breadcrumbs": 99, "title": 1}},
+            },
+            "index": {
+                "breadcrumbs": {"root": {"df": 0, "docs": {}}},
+                "body": {"root": {"h": {"df": 1, "docs": {"0": {"tf": 1.4142135623730951}}}}},
+            },
+        },
+    }
+    compact = json.dumps(sample, separators=(",", ":"), ensure_ascii=False)
+    roundtrip = json.loads(_unescape_js_single_quoted(_escape_js_single_quoted(compact)))
+    assert roundtrip == sample, f"escape roundtrip failed: {roundtrip!r}"
+    # Verify Porter stemming + stopword filtering + sqrt(tf) on breadcrumbs
+    assert _elasticlunr_tokens("Dispatchers & Push Notifications") == ["dispatch", "push", "notif"]
+    assert _elasticlunr_tokens("Observability and Building Agents") == ["observ", "build", "agent"]
+    doc_info = {"0": {"body": 2, "breadcrumbs": 99, "title": 1}}
+    trie = _build_breadcrumbs_trie(sample["index"]["documentStore"]["docs"], doc_info)
+    # "dispatchers" -> stemmed to "dispatch"
+    node = trie["root"]
+    for ch in "dispatch":
+        node = node[ch]
+    assert node["df"] == 1 and node["docs"]["0"]["tf"] == 1
+    assert "h" not in trie["root"], "body token leaked into breadcrumbs trie"
+    assert doc_info["0"]["breadcrumbs"] == len(
+        _elasticlunr_tokens(sample["index"]["documentStore"]["docs"]["0"]["breadcrumbs"])
+    )
+    # End-to-end compact_search_index + check_search_index on a temp directory
+    with tempfile.TemporaryDirectory() as tmp:
+        si = Path(tmp) / "searchindex.js"
+        si.write_text(
+            f"{_SEARCH_JS_PREFIX}{_escape_js_single_quoted(compact)}{_SEARCH_JS_SUFFIX}",
+            encoding="utf-8",
+        )
+        compact_search_index(Path(tmp))
+        assert check_search_index(Path(tmp)) == []
+        decoded, is_js = _decode_search_payload(si)
+        assert is_js
+        assert decoded["index"]["index"]["body"]["root"]["h"]["docs"]["0"]["tf"] == 1.4142
+    hero_html = (
+        "<main><p>"
+        '<img class="diagram-light" src="brand/og-card-editorial-light.png" alt="x">'
+        '<img class="diagram-dark" src="brand/og-card-editorial-dark.png" alt="">'
+        '<img src="images/other.svg" alt="y">'
+        "</p></main>"
+    )
+    opt = optimize_images(hero_html, is_home=True)
+    assert opt.count('fetchpriority="high"') == 2, f"expected 2 high-priority hero imgs: {opt}"
+    assert opt.count('loading="lazy"') == 1, f"expected 1 lazy non-hero img: {opt}"
+    print("seo_postprocess: self-test passed")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    ap.add_argument("site", type=Path, help="mdbook build output, e.g. book/book")
+    ap.add_argument("site", type=Path, nargs="?", help="mdbook build output, e.g. book/book")
     ap.add_argument("--check", action="store_true", help="verify only; exit 1 on a fault")
+    ap.add_argument("--self-test", action="store_true", help="run built-in unit tests and exit")
     args = ap.parse_args()
+    if args.self_test:
+        return self_test()
+    if args.site is None:
+        ap.error("the following arguments are required: site")
     origin, version, crate_ver = site_origin(), msrv(), sdk_version()
     summary, dates = load_summary(), load_sitemap_dates(origin)
     pages = sorted(p for p in args.site.rglob("*.html") if 'id="a2a-og-url"' in p.read_text(encoding="utf-8", errors="replace"))
@@ -426,8 +755,13 @@ def main() -> int:
             except ValueError as e:
                 print(f"::error file={rel}::{e}")
                 faults += 1
-    if not args.check:
+    if args.check:
+        for f in check_search_index(args.site):
+            print(f"::error::{f}")
+            faults += 1
+    else:
         enrich_standalone_dashboard(args.site, origin)
+        compact_search_index(args.site)
     print(f"seo_postprocess: {'checked' if args.check else 'wrote'} {len(pages)} pages, {faults} fault(s)")
     return 1 if faults else 0
 

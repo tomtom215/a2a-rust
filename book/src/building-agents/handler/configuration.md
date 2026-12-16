@@ -139,10 +139,10 @@ See [Observability](../../deployment/observability.md) for what these record.
 
 | Methods | What they attach | Page |
 |---------|------------------|------|
-| `with_approval_gate` | Checks approval decisions before the executor sees them | [Human Oversight](../../deployment/oversight.md) |
-| `with_halt_store`, `with_halt_poll_interval` | A halt shared across replicas and kept across restarts | [Human Oversight](../../deployment/oversight.md) |
-| `with_audit`, `with_profile`, `declare_external_control` | A hash-chained audit log; a deployment profile and its requirements; external deployment control declarations for `profile_report` (required by `Profile::RegulatedData`) | [Audit Trail](../../deployment/audit.md), [Production Hardening](../../deployment/production.md) |
-| `with_content_signer`, `with_content_keys`, `require_signed_content` | Signing what the agent sends; verifying what it is sent | [Provenance and Signatures](../../deployment/provenance.md) |
+| `with_approval_gate` | Checks approval decisions before the executor sees them | [Human Oversight](../../compliance/oversight.md) |
+| `with_halt_store`, `with_halt_poll_interval` | A halt shared across replicas and kept across restarts | [Human Oversight](../../compliance/oversight.md) |
+| `with_audit`, `with_profile`, `declare_external_control` | A hash-chained audit log; a deployment profile and its requirements; external deployment control declarations for `profile_report` (required by `Profile::RegulatedData`) | [Audit Trail](../../compliance/audit.md), [Production Hardening](../../deployment/production.md) |
+| `with_content_signer`, `with_content_keys`, `require_signed_content` | Signing what the agent sends; verifying what it is sent | [Provenance and Signatures](../../compliance/provenance.md) |
 | `with_lease_store`, `with_max_lease_ttl` | Leases on delegated tasks | [Horizontal Scaling](../../deployment/horizontal-scaling.md) |
 | `with_steering` | Takes messages to a running task into its inbox ([`SteeringConfig`](../steering.md)) | [Steering a Running Task](../steering.md) |
 | `with_turn_claims`, `without_turn_claims`, `with_turn_claim_timing`, `with_replica_name` | One replica at a time runs a task | [Horizontal Scaling](../../deployment/horizontal-scaling.md) |
@@ -161,7 +161,7 @@ how long a blocking `SendMessage` waits for the event queue to close after the
 executor finished, and how long a continuation waits for a parked
 (`input-required` / `auth-required`) turn to finish. A turn still running
 after that refuses the continuation with `UnsupportedOperation`; see
-[Asking for authorization in the task](../executor/interrupted.md#asking-for-authorization-in-the-task).
+[Asking for authorization in the task](../executor/patterns.md#asking-for-authorization-in-the-task).
 Another key bound is `max_context_locks` (default 10,000), which caps
 concurrently active keys across the handler's tenant-scoped `ShardedKeyLocks`
 (for per-context sends and push-config writes): acquiring a new distinct key at

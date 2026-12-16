@@ -170,8 +170,8 @@ not hold, so a script can gate on it.
 The `audit verify` report carries `chain`, `records`, `range`, `anchoredAt`,
 `checkpointsVerified`, `signedThrough`, `unsignedTail` (records no checkpoint
 covers), `intact` and `failure` (`seq` and `reason`, or `null`).
-[Audit Trail](../deployment/audit.md) says how to export a chain and what each
-check proves; [Provenance and Signatures](../deployment/provenance.md) covers
+[Audit Trail](../compliance/audit.md) says how to export a chain and what each
+check proves; [Provenance and Signatures](../compliance/provenance.md) covers
 card signing.
 
 ## How the binding is chosen

@@ -42,15 +42,12 @@ let handler = RequestHandlerBuilder::new(MyExecutor)
 With that in place, a client whose second request lands on a different replica
 still finds its task. This is the property everything else here depends on.
 
-Every PostgreSQL store creates its schema at construction, and replicas that
-start together against an empty database used to race: `CREATE TABLE IF NOT
-EXISTS` is not safe to run concurrently, and one replica could fail its first
-start with a duplicate key in `pg_type` or `pg_class`. Since 2026-09-23 every
-constructor — the task stores, both push-config stores, the shared rate-limit
-counter and `with_migrations` — does its DDL under one transaction-scoped
-advisory lock, so they serialize. So do the audit, halt and lease stores,
-which have taken it since they were added. The key is the bytes of `"a2a_schm"` read as
-a big-endian `i64`; an application taking advisory locks of its own on the
+Every PostgreSQL store creates its schema at construction. To prevent
+concurrent-startup `CREATE TABLE IF NOT EXISTS` races on `pg_type` / `pg_class`,
+every store constructor — task stores, push-config stores, shared rate-limit
+counter, audit, halt, lease stores, and `with_migrations` — executes DDL under
+one transaction-scoped advisory lock. The key is the bytes of `"a2a_schm"` read
+as a big-endian `i64`; an application taking advisory locks of its own on the
 same database should avoid it.
 
 ## A schema of its own
@@ -125,7 +122,7 @@ Two additional shared stores have dedicated multi-replica scaling mechanisms:
   `merkle_checkpoint` snapshots and verifying the logical tenant chain via
   `AuditLog::verify_logical`. Pair with `AuditWalSpool` to buffer records into a
   bounded, checksummed NDJSON disk write-ahead log whenever the database is
-  temporarily unreachable ([Audit Trail](../audit.md)).
+  temporarily unreachable ([Audit Trail](../../compliance/audit.md)).
 - **Push outbox quota leases and dead-letter quarantine.** `PostgresPushOutbox`
   uses per-tenant advisory locks together with pre-allocated replica
   global-quota leases (`a2a_push_outbox_leases`) so concurrent replicas record
@@ -189,38 +186,24 @@ for a pool you size yourself.
 
 ## Behind PgBouncer
 
-**Behind PgBouncer.** On 2026-10-29 the claim, replica and store suites
-(`turn_claims`, `multi_replica`, `cross_replica_cancel`,
-`replica_processes`, `stale_write_position`, `continuation_save_vs_cancel`,
-`retried_statements`, `statement_count`, `postgres_store_tests`) ran with
-every connection through PgBouncer 1.26.1 in transaction mode, with
-`max_prepared_statements = 200` (sqlx prepares its statements, and a
-transaction-mode pooler needs that setting to carry them), in front of
-PostgreSQL 17.11, and so did a 30 s soak (`soak_multi_replica`, release
-build, claims and the upgrade guard on): 20,807 request pairs, 694 a second,
-0 failures, 0 cross-replica misses, 0 claims left. All passed but one test,
-and that one is a setting, not the claims: a value set with `ALTER DATABASE … SET` reaches only server
-connections opened after it, and PgBouncer hands clients connections it
-opened before. So after setting `a2a.legacy_claim_ttl` (or a
-`statement_timeout`) that way, have the pooler reconnect (`RECONNECT` on its
-admin console) or wait for `server_lifetime`; until then the old value
-holds. The claims, the upgrade guard's mark and the schema lock each last
-one transaction, which a transaction-mode pooler keeps on one server
-connection.
+The task, claim, and replica stores work behind PgBouncer in transaction mode
+provided `max_prepared_statements` is enabled (e.g. `200`, since `sqlx` uses
+prepared statements). Claims, upgrade-guard marks, and schema locks each span a
+single transaction, which transaction pooling keeps on one server connection.
+After changing database-level settings via `ALTER DATABASE … SET` (such as
+`a2a.legacy_claim_ttl` or `statement_timeout`), trigger `RECONNECT` on
+PgBouncer's admin console or wait for `server_lifetime` so pooled server
+connections pick up the new value.
 
-The halt store's `LISTEN` does not survive such a pooler, and it is not
-stopped by one either: run on a lent server connection, it stays on that
-connection when the pooler lends it again, and the next notification
-arrives in the middle of a statement, which sqlx fails with `unexpected
-message: NotificationResponse`. On 2026-10-30, through PgBouncer 1.26.1,
-the halt itself failed to be written that way. Behind a transaction-mode
-pooler, build the halt store with
-`PostgresHaltStore::from_pool_listening_at(pool, direct_url)`, its listener
-on a connection straight to PostgreSQL, or
-`PostgresHaltStore::from_pool_without_listener(pool)`, the handlers then
-learning of other replicas' halts and cancels at their next poll
-(`with_halt_poll_interval`). `from_pool` is for a pool that reaches
-PostgreSQL directly.
+The halt store's `LISTEN` does not survive transaction pooling: run on a lent
+server connection, notifications can arrive mid-statement and cause `sqlx`
+protocol errors (`unexpected message: NotificationResponse`). Behind a
+transaction-mode pooler, build the halt store with
+`PostgresHaltStore::from_pool_listening_at(pool, direct_url)` (so its listener
+uses a direct PostgreSQL connection) or
+`PostgresHaltStore::from_pool_without_listener(pool)` (so handlers poll via
+`with_halt_poll_interval`). Use `from_pool` only when the pool connects
+directly to PostgreSQL.
 
 The task stores' log notifications (`with_log_notifications`, off by default;
 [Streaming across replicas](./streaming.md)) have the same failure, for the
@@ -229,13 +212,7 @@ PostgreSQL itself, so the listener has a session of its own, or leave the
 option off and the streams poll. `LogListen::Pool` is for a pool that reaches
 PostgreSQL directly.
 
-On 2026-10-30 every PostgreSQL test in the server crate ran through
-PgBouncer 1.26.1 (transaction mode, `max_prepared_statements = 200`, a
-wildcard database entry so each test's scratch database passes through):
-147 of 151 passed. The four that did not: the two halt-store tests that
-build with `from_pool`, as above; and two that end the database's
-backends and wait for the store to retry a lost connection, which the
-pooler hides: it drops the dead server connection and lends the next
-statement a new one, so nothing is lost and there is nothing to retry. A
-statement in flight when its backend ends is answered by the pooler with
-`08P01`, which the store retries as any `08` error.
+When running behind PgBouncer in transaction mode, a statement in flight whose
+backend connection terminates receives SQLSTATE `08P01`, which the store
+retries like any `08` connection error; idle dead server connections are
+transparently replaced by the pooler.

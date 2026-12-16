@@ -1,0 +1,8 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 28, 'nodeSpacing': 24}}}%%
+flowchart TB
+    sig["Shutdown signal (SIGTERM or Ctrl-C)"] --> a["Stop accepting connections"]
+    a --> b["Let in-flight tasks finish (completion_grace: 5 s)"]
+    b --> c["Cancel remaining tasks (task_grace: 10 s)"]
+    c --> d["Drain connections (drain_timeout: 15 s)"]

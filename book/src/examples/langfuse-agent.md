@@ -79,7 +79,7 @@ user request                                  SPAN
 Every observation but the root carries the session: the A2A `contextId` the
 example sends. Why each span shows up as the type it does (the attributes
 Langfuse reads) is in the table at
-[Langfuse: what you see](../deployment/langfuse.md#what-you-see).
+[Langfuse: what you see](../deployment/observability/telemetry.md#what-you-see).
 
 ## Key code
 
@@ -152,7 +152,7 @@ adds `Telemetry`, `Langfuse`, and OTLP export.
 The example turns on `with_span_content_capture(true)`, so the messages show as
 input and output. That copies what users and agents say into Langfuse. It is off
 by default, and a real deployment should decide on it deliberately. (The
-[Audit Trail](../deployment/audit.md) takes the opposite default: it records
+[Audit Trail](../compliance/audit.md) takes the opposite default: it records
 digests, never text.)
 
 ### Tests
@@ -169,11 +169,11 @@ builds offline with metrics and logs off.
 - **Agents in separate processes or hosts.** Both run in one process; the
   `traceparent` header is what would carry the trace between hosts.
 - **Metrics and logs in Langfuse.** The preset sends traces; see
-  [Langfuse](../deployment/langfuse.md) for where the other signals go.
+  [Langfuse](../deployment/observability/telemetry.md#langfuse) for where the other signals go.
 
 ## Where next
 
-- [Langfuse](../deployment/langfuse.md) explains each piece of the preset.
+- [Langfuse](../deployment/observability/telemetry.md#langfuse) explains each piece of the preset.
 - [Observability](../deployment/observability.md) covers the OTLP pipeline, the
   metrics and the dashboards the same telemetry feeds.
 - The example's

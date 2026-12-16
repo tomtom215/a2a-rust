@@ -50,15 +50,11 @@ PART_OF_LINK_RE = re.compile(
 OPTIONAL_PREFIXES = (
     "reference/upgrading/",
     "reference/changelog",
-    "reference/mutation-history",
-    "reference/conformance-history",
-    "reference/regression-gate.md",
     "reference/dashboard.md",
-    "deployment/dogfooding",
 )
 
-# Project & Quality chapters that are contributor/archive context -> Optional.
-OPTIONAL_SECTIONS = {"Project & Quality"}
+# Optional sections (empty after pruning internal diaries from the user book).
+OPTIONAL_SECTIONS: set[str] = set()
 
 DESC_MAX = 150
 

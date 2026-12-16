@@ -27,8 +27,8 @@ Push notifications let agents deliver results asynchronously via webhooks. Inste
 | Turn push on in the server, or register webhooks from a client | [Setting up push notifications](./push-notifications/setup.md) |
 | Know which URLs the agent will deliver to, how it retries, and what each outcome means | [Delivery and retries](./push-notifications/delivery.md) |
 | Write the webhook that receives the events | [Receiving push notifications](./push-notifications/receiving.md) |
-| Deliver somewhere other than an HTTP webhook | [Custom push sender](./push-notifications/custom-sender.md) |
-| Keep push configs in a database, sealed | [Push config storage](./push-notifications/storage.md) |
+| Deliver somewhere other than an HTTP webhook | [Custom push sender](./push-notifications/setup.md#custom-push-sender) |
+| Keep push configs in a database, sealed | [Push config storage](./push-notifications/setup.md#push-config-storage) |
 
 ## Next steps
 

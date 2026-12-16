@@ -121,8 +121,8 @@ reply, so the protocol surface is measured either way.
 
 **Server mode** starts when `A2A_BIND_ADDR` is set, serves JSON-RPC there until
 Ctrl+C, and has the failure semantics below. It passes the in-repo TCK: 21/21
-graded checks, 1 not applicable, on the JSON-RPC binding, gated by `tck.yml`'s
-`tck-example-agents` job on every push and pull request with no model
+graded checks, 1 not applicable, on the JSON-RPC binding, verified in CI
+(`ci.yml`) on every push and pull request with no model
 configured. It permits push-notification webhooks on loopback and private
 addresses (`allow_private_urls`), so it is a local test server, not a
 deployment template; [Genai Agent](./genai-agent.md)'s server mode shows the

@@ -362,14 +362,32 @@ emit_table() {
     local mode="${2:-time}"
     local found=false
 
-    # Collect all estimates.json files under matching directories
+    # Collect all estimates.json files under matching directories, sorted in
+    # natural numeric order so payload sizes (64, 256, 1024, 4096, ...) and
+    # batch/concurrency counts (1, 10, 50, 100) appear monotonically.
     local results=()
-    for dir in "$CRITERION_DIR"/${prefix}*/; do
-        [ -d "$dir" ] || continue
-        while IFS= read -r est; do
-            results+=("$est")
-        done < <(find "$dir" -name "estimates.json" -path "*/new/*" 2>/dev/null | sort)
-    done
+    while IFS= read -r est; do
+        [ -n "$est" ] && results+=("$est")
+    done < <(python3 - "$CRITERION_DIR" "$prefix" <<'PY'
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+prefix = sys.argv[2]
+found = []
+for d in root.glob(f"{prefix}*"):
+    if d.is_dir():
+        for est in d.rglob("estimates.json"):
+            if est.parent.name == "new":
+                found.append(str(est))
+
+def nat_key(path: str):
+    rel = path[len(str(root)):]
+    return [int(tok) if tok.isdigit() else tok for tok in re.split(r"(\d+)", rel)]
+
+for est in sorted(found, key=nat_key):
+    print(est)
+PY
+)
 
     if [ ${#results[@]} -eq 0 ]; then
         return
@@ -440,16 +458,16 @@ if [[ "${TIMESTAMP%% *}" < "$OTEL_DEFAULT_SINCE" ]]; then
     cat >> "$OUTPUT_FILE" <<'OTEL_BEFORE'
 > **Feature set**: these figures were measured before OpenTelemetry
 > instrumentation became a default feature of the SDK crates (0.15.0).
-> `docs/readiness-bar.md` measured default `tracing` and `otel`, with nothing
-> installed, at 4.6–6.6% of the CPU time of a blocking send.
+> Default `tracing` and `otel`, with no exporter attached, add roughly 4.6–6.6%
+> to the CPU time of a blocking send.
 
 OTEL_BEFORE
 else
     cat >> "$OUTPUT_FILE" <<'OTEL_AFTER'
 > **Feature set**: these figures were measured with OpenTelemetry
 > instrumentation, a default feature of the SDK crates since 0.15.0.
-> `docs/readiness-bar.md` measured default `tracing` and `otel`, with nothing
-> installed, at 4.6–6.6% of the CPU time of a blocking send.
+> Default `tracing` and `otel`, with no exporter attached, add roughly 4.6–6.6%
+> to the CPU time of a blocking send.
 
 OTEL_AFTER
 fi
@@ -664,8 +682,8 @@ emit_table "advanced_"
 cat >> "$OUTPUT_FILE" <<'SECTION'
 ## Agent-Level Latency Under Fault
 
-> **Not run by the benchmarks workflow; no results are published here.**
-> `benchmarks.yml` does not run this bench, so the two groups below have no
+> **Not run by the nightly benchmark job; no results are published here.**
+> `.github/workflows/nightly.yml` does not run this bench, so the two groups below have no
 > tables. To measure it locally:
 > `cargo bench -p a2a-benchmarks --bench coordinator_chain_under_fault`.
 
@@ -940,8 +958,8 @@ directly and reports $(extract_median "$CRITERION_DIR/production_dispatch_routin
 a JSON-RPC server over a warm keep-alive connection and reports
 $(extract_median "$CRITERION_DIR/production_dispatch_routing/full_http_roundtrip/new/estimates.json"). The difference ($(derive_diff "$CRITERION_DIR/production_dispatch_routing/full_http_roundtrip/new/estimates.json" "$CRITERION_DIR/production_dispatch_routing/direct_handler_invoke/new/estimates.json")) is everything the direct call
 bypasses: the client's request and response handling, JSON-RPC
-(de)serialization, HTTP, and dispatch. \`docs/swarm-scale-findings.md\` measures
-the HTTP stack itself at roughly a tenth of a send.
+(de)serialization, HTTP, and dispatch (the HTTP transport layer itself accounts
+for roughly a tenth of a blocking send).
 
 ### Subscribe fan-out scaling
 

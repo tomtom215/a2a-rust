@@ -191,7 +191,7 @@ across a window boundary. Register the limiter after the authentication
 interceptor; registered first, it cannot key on the caller's identity and falls
 back to the client address. It cannot slow credential guessing; use
 `AuthFailureThrottle` for that
-([Authentication](../../building-agents/authentication/throttling.md)).
+([Authentication](../../building-agents/authentication/authorization.md#throttling-guessed-credentials)).
 
 For a limit shared across replicas, use `with_shared_counter` with
 `PostgresRateLimitCounter` or your own `RateLimitCounter` — see
