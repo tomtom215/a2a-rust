@@ -7,8 +7,9 @@ This page gets an agent's telemetry to where you can read it, for each place
 an agent runs. With the opt-in `otlp` feature enabled
 (`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`, or
 `a2a-protocol-telemetry = "0.17"` standalone), the code is the same everywhere
-— the `hello-agent` block in
-the [chapter's quick start](../observability.md#quick-start-pick-your-deployment):
+— the startup block in
+the [chapter's quick start](../observability.md#quick-start-pick-your-deployment)
+(used by `deploy-agent` and the harness-backed examples):
 `Telemetry::builder().with_export_where_configured().build()`, then
 `install_subscriber()`, then serve with `shutdown_signal()`. Only the
 environment changes.
@@ -19,7 +20,7 @@ Set nothing: nothing is exported, and the line on standard error says so. To
 see the telemetry anyway:
 
 ```bash
-OTEL_TRACES_EXPORTER=console OTEL_METRICS_EXPORTER=console OTEL_LOGS_EXPORTER=console cargo run -p hello-agent
+OTEL_TRACES_EXPORTER=console OTEL_METRICS_EXPORTER=console OTEL_LOGS_EXPORTER=console cargo run --manifest-path examples/deploy-agent/Cargo.toml
 ```
 
 prints it on standard output. [Debugging telemetry](./debugging.md#seeing-it-with-no-collector)

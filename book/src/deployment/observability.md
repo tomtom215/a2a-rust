@@ -49,7 +49,7 @@ If you see no metrics, the answer is almost always the
 The code is the same everywhere; the environment changes. Enable the opt-in
 `otlp` feature (`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`,
 or depend directly on `a2a-protocol-telemetry = "0.17"` in a client-only binary)
-and initialize `Telemetry` as `hello-agent` does:
+and initialize `Telemetry` at startup (as `deploy-agent` and `examples/harness` do):
 
 ```rust,no_run
 use a2a_protocol_sdk::prelude::*;

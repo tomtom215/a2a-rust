@@ -35,11 +35,13 @@ Every panel on the server and GenAI dashboards, and three of the five on the
 client dashboard, carries a description of what it shows; hover the ⓘ beside
 its title. Each has a `job` variable; the server and GenAI dashboards add
 `instance`, the client dashboard `server` (the agent called). The screenshots
-are the dashboards as they ship, over 15 minutes of traffic from this
-repository's test harness: three tool-loop agents against a local model (one
-whose model answers, one whose model is unreachable, one whose model calls
-time out), and the `a2a` CLI calling the TCK's agent on every binding with
-push notifications to a working webhook and an unreachable one.
+below show the three shipped dashboards under 15 minutes of load from the
+repository's test harness across **all four bindings** (JSON-RPC, HTTP+JSON,
+gRPC, and WebSocket) with **deliberate fault injection**: three tool-loop
+agents against a local model (one healthy, one with an unreachable model
+endpoint, one timing out on model calls) plus `a2a-rust-cli` calling the TCK
+SUT on every binding with push deliveries targeting both a healthy webhook and
+an unreachable webhook.
 
 ### A2A server
 
@@ -63,10 +65,9 @@ so a value between them is a straight-line estimate. Persistence errors are empt
 write failed; the HTTP connections panel needs an agent served by the SDK's
 `Server::serve_with_shutdown`.
 
-![The A2A server dashboard](../../images/dashboards/a2a-server.png)
+![A2A server dashboard across JSON-RPC, HTTP+JSON, gRPC, and WebSocket with push-webhook and model fault injection](../../images/dashboards/a2a-server.png)
 
-The screenshot predates the *Agent executor* row, which sits below *Task
-store*, and the two panels added to *Calls* in 0.16.0.
+*A2A server dashboard: call rate, error ratio, and unary latency by binding (`jsonrpc`, `http_json`, `grpc`, `websocket`) and method, event queues, push deliveries (including injected unreachable-webhook failures), and task-store operations. Note: this capture predates the Agent executor row below Task store and two Calls panels added in 0.16.0.*
 
 ### A2A client
 
@@ -95,7 +96,9 @@ much. Give a batch job a stable `service.instance.id` only with the flag on:
 otherwise each run restarts the counter under the same series and its rate
 reads near zero. Tempo has every call either way, as a trace.
 
-![The A2A client dashboard](../../images/dashboards/a2a-client.png)
+![A2A client dashboard showing call rates, failure ratios, and latency across all four bindings and injected faults](../../images/dashboards/a2a-client.png)
+
+*A2A client dashboard: outbound call rate, failure ratio, error classification, and p95 unary latency by target agent and binding (`jsonrpc`, `http_json`, `grpc`, `websocket`), separating agent/transport failures from caller mistakes.*
 
 ### A2A agents: GenAI
 
@@ -108,7 +111,9 @@ From the tool loop's `gen_ai.*` metrics:
 | Tool calls | Tool calls per second by tool and outcome; tool call duration (p50 / p95) by tool |
 | Agent runs | Agent runs per second by outcome; agent run duration (p50 / p95); model calls and tool calls per run (p50 / p95) |
 
-![The GenAI dashboard](../../images/dashboards/a2a-genai.png)
+![GenAI tool-loop dashboard showing model calls, token throughput, tool latency, and injected timeout/unreachable faults](../../images/dashboards/a2a-genai.png)
+
+*GenAI dashboard: model-call rate, failure ratio under injected unreachable/timeout faults, token throughput, tool-call latency, and agent-run outcomes from `a2a-tool-loop`.*
 
 **A process that exits after one call cannot feed these panels.** Each series
 a short-lived process exports has one or two samples, so `rate()` over it

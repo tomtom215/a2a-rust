@@ -32,7 +32,7 @@ The `A2A-Version: 1.0` header is required — the server refuses requests that
 omit it with `VERSION_NOT_SUPPORTED`, rather than guessing which spec revision
 you meant.
 
-That is the agent, condensed from `examples/hello-agent/src/main.rs`. The full example builds its card in a separate `card()` function and enables the opt-in `otlp` feature in `examples/hello-agent/Cargo.toml` so `Telemetry::builder()` is available in `prelude::*` (starting OpenTelemetry from `OTEL_*`, exporting nothing unless an OTLP endpoint is set, and flushing on `SIGTERM` or Ctrl-C). The condensed version below compiles with `a2a-protocol-sdk`'s default features alone. [Hello Agent](../examples/hello-agent.md) walks through the full example:
+That is the whole agent (`examples/hello-agent/src/main.rs`), compiling with `a2a-protocol-sdk`'s default features alone — no extra feature flags or telemetry boilerplate. [Hello Agent](../examples/hello-agent.md) walks through it line by line:
 
 ```rust,no_run
 use a2a_protocol_sdk::prelude::*;
@@ -84,7 +84,7 @@ Three things carry the weight:
 - **`ctx.message.text()`** returns the first text part, skipping any file or
   URL parts before it. No `PartContent` match needed for the common case.
 
-`a2a-protocol-sdk` and `tokio` are the only dependencies — everything in the condensed agent above except the `#[tokio::main]` runtime comes from `prelude::*` on default features (add `features = ["otlp"]` on `a2a-protocol-sdk`, as `examples/hello-agent/Cargo.toml` does, if you also want `Telemetry` in `prelude::*`).
+`a2a-protocol-sdk` and `tokio` are the only dependencies — everything in `hello-agent` except the `#[tokio::main]` runtime comes from `prelude::*` on default features (enable `features = ["otlp"]` when you want OTLP `Telemetry` export, as `deploy-agent` does).
 
 ## Running the Echo Agent
 

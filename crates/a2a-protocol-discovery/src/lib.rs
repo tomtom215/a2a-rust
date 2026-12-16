@@ -58,6 +58,10 @@
 #![allow(clippy::module_name_repetitions)]
 #![cfg_attr(test, allow(clippy::too_many_lines, clippy::unreachable))]
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 mod announce;
 mod browse;
 mod discovered;

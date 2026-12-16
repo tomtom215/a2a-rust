@@ -12,15 +12,12 @@ rust-version.workspace = true
 license.workspace      = true
 
 [dependencies]
-# The umbrella crate only. This example exists to prove the prelude is
-# sufficient on its own: if `hello-agent` ever needs a second dependency or a
-# fully-qualified path to say hello, the prelude has a gap.
-a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["otlp"] }
-tokio            = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
-
-[dev-dependencies]
-a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk", features = ["otlp"] }
-tokio            = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
+# The umbrella crate on its default features only. This example exists to prove
+# the prelude is sufficient on its own: if `hello-agent` ever needs a second SDK
+# dependency, an optional feature flag, or a fully-qualified path to say hello,
+# the prelude has a gap.
+a2a-protocol-sdk = { path = "../../crates/a2a-protocol-sdk" }
+tokio            = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 # Non-library workspace member; opts out of [workspace.lints] panic denials.
 [lints]
