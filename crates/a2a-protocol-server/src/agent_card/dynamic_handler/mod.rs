@@ -47,7 +47,7 @@ pub struct DynamicAgentCardHandler<P> {
 impl<P: AgentCardProducer> DynamicAgentCardHandler<P> {
     /// The producer's card, refused when it is not one this server may
     /// publish (spec §5.7: required arrays non-empty; see
-    /// [`AgentCard::validate`] and [`AgentCard::validate_security_schemes`]).
+    /// [`AgentCard::validate`]).
     /// A refusal is answered as a producer failure, `500`, since serving it
     /// would be the server's error, not the caller's. Until 2026-10-11 a
     /// produced card was served unchecked.

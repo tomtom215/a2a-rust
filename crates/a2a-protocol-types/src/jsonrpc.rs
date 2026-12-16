@@ -180,7 +180,7 @@ impl<'de> Deserialize<'de> for JsonRpcRequestId {
 /// When `id` is [`JsonRpcRequestId::Absent`], the request is a *notification*
 /// and no response is expected. An explicit `"id": null` is preserved as
 /// [`JsonRpcRequestId::Null`] (a call).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonRpcRequest {
     /// Protocol version — always `"2.0"`.
     pub jsonrpc: JsonRpcVersion,
@@ -257,7 +257,7 @@ impl JsonRpcRequest {
 ///
 /// Serialization keeps the untagged shape (the bare success/error object, no
 /// enum tag), matching the JSON-RPC wire format.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum JsonRpcResponse<T> {
     /// Successful response carrying a typed result.
@@ -407,7 +407,7 @@ where
 // ── JsonRpcSuccessResponse ────────────────────────────────────────────────────
 
 /// A successful JSON-RPC 2.0 response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonRpcSuccessResponse<T> {
     /// Protocol version — always `"2.0"`.
     pub jsonrpc: JsonRpcVersion,
@@ -434,7 +434,7 @@ impl<T> JsonRpcSuccessResponse<T> {
 // ── JsonRpcErrorResponse ──────────────────────────────────────────────────────
 
 /// An error JSON-RPC 2.0 response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonRpcErrorResponse {
     /// Protocol version — always `"2.0"`.
     pub jsonrpc: JsonRpcVersion,
@@ -462,7 +462,7 @@ impl JsonRpcErrorResponse {
 // ── JsonRpcError ──────────────────────────────────────────────────────────────
 
 /// The error object within a JSON-RPC 2.0 error response.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonRpcError {
     /// Numeric error code.
     pub code: i32,

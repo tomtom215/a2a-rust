@@ -128,17 +128,20 @@ impl EventEmitter<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an error if the event queue write fails.
+    /// Returns [`ErrorCode::InvalidParams`](a2a_protocol_types::error::ErrorCode::InvalidParams)
+    /// if `id` is empty/whitespace-only or `parts` is empty, or an error if
+    /// the event queue write fails.
     pub async fn artifact_chunk(
         &self,
         id: &str,
         parts: Vec<Part>,
         chunk: ArtifactChunk,
     ) -> A2aResult<()> {
+        let artifact = Artifact::try_new(id, parts)?;
         let mut event = TaskArtifactUpdateEvent::new(
             self.ctx.task_id.clone(),
             self.ctx.context_id.clone(),
-            Artifact::new(id, parts),
+            artifact,
         )
         .with_last_chunk(chunk.last);
         if chunk.append {

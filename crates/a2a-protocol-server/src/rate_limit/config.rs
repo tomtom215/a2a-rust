@@ -156,17 +156,6 @@ impl RateLimitConfig {
         self
     }
 
-    /// Sets the window duration in seconds. Must be non-zero.
-    #[deprecated(
-        since = "0.16.0",
-        note = "use `with_window(Duration)`; removed no earlier than 0.17.0"
-    )]
-    #[must_use]
-    pub const fn with_window_secs(mut self, secs: u64) -> Self {
-        self.window_secs = secs;
-        self
-    }
-
     /// Sets the number of trusted reverse-proxy hops. See
     /// [`trusted_proxy_hops`](Self::trusted_proxy_hops) for what trusting
     /// `x-forwarded-for` means.
@@ -283,17 +272,5 @@ mod tests {
         assert_eq!(window(Duration::from_millis(999)), 1);
         assert_eq!(window(Duration::ZERO), 0);
         assert_eq!(window(Duration::MAX), u64::MAX);
-    }
-
-    /// The integer setter deprecated in 0.16.0 still sets the window. Its own
-    /// test, its only caller in the workspace; removed with it, no earlier
-    /// than 0.17.0 (ADR 0053).
-    #[test]
-    #[allow(deprecated)]
-    fn with_window_secs_still_sets_the_window() {
-        assert_eq!(
-            RateLimitConfig::default().with_window_secs(45).window_secs,
-            45
-        );
     }
 }

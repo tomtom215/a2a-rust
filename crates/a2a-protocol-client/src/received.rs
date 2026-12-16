@@ -55,8 +55,7 @@ pub fn push_config(method: &str, config: &TaskPushNotificationConfig) -> ClientR
 }
 
 /// Refuses an agent card, fetched from `source`, that a server would refuse
-/// to publish ([`AgentCard::validate`] and
-/// [`AgentCard::validate_security_schemes`]).
+/// to publish ([`AgentCard::validate`]).
 pub fn card(source: &str, card: &AgentCard) -> ClientResult<()> {
     required::check_card(card).map_err(|e| {
         ClientError::InvalidAgentResponse(format!(

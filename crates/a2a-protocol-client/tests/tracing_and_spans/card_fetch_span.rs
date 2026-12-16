@@ -55,6 +55,8 @@ fn card(skills: bool) -> String {
         .with_description("d");
     if skills {
         card = card.with_skill(AgentSkill::new("s", "S", "d").with_tags(["t"]));
+    } else {
+        card.skills.clear();
     }
     serde_json::to_string(&card).unwrap()
 }

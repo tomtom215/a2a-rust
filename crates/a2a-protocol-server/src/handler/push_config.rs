@@ -580,7 +580,9 @@ fn refuse_an_unservable_config(
     // The proto marks `url` REQUIRED. The host check above runs only
     // when private URLs are refused, so with them allowed an empty or
     // scheme-less URL was stored, and listed back, until 2026-10-10.
-    config.validate().map_err(ServerError::InvalidParams)?;
+    config
+        .validate()
+        .map_err(|err| ServerError::InvalidParams(err.to_string()))?;
     // §4.3.3 / §13.2: deliveries MUST carry the credentials the config
     // specifies. The sender can write only `Bearer` and `Basic` (a2a-go
     // v2.5.0 the same); any other scheme used to be stored and then

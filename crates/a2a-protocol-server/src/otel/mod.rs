@@ -19,14 +19,13 @@
 //! | (this file) | `OtelMetrics` struct and `Metrics` trait impl |
 //! | `builder` | `OtelMetricsBuilder` — fluent configuration |
 //! | `telemetry` | `Telemetry` — OTLP export of traces, metrics and logs from the `OTEL_*` environment (feature `otlp`) |
-//! | `pipeline` | `init_otlp_pipeline` / `init_otlp_pipeline_with_endpoint` — the older metrics-only, gRPC-only setup, deprecated since 0.16.0 |
 //!
 //! # Feature flags
 //!
 //! `otel` (on by default) gives [`OtelMetrics`] and [`OtelMetricsBuilder`],
 //! which record through the OpenTelemetry API: to the provider the process
-//! installs, or to nothing. `otlp` adds what exports them: `Telemetry`, the
-//! `Langfuse` preset and `init_otlp_pipeline`.
+//! installs, or to nothing. `otlp` adds what exports them: `Telemetry` and the
+//! `Langfuse` preset.
 //!
 //! # Quick start
 //!
@@ -55,8 +54,6 @@ mod control;
 mod global;
 mod instrument;
 #[cfg(feature = "otlp")]
-mod pipeline;
-#[cfg(feature = "otlp")]
 mod telemetry;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,9 +68,6 @@ pub use builder::OtelMetricsBuilder;
 pub(crate) use global::GlobalOtelMetrics;
 #[doc(hidden)]
 pub use instrument::GlobalInstrument;
-#[cfg(feature = "otlp")]
-#[allow(deprecated)] // re-exported until their removal, no earlier than 0.17.0
-pub use pipeline::{init_otlp_pipeline, init_otlp_pipeline_with_endpoint};
 #[cfg(feature = "otel-prometheus")]
 pub use telemetry::PrometheusScrape;
 #[cfg(feature = "otlp")]

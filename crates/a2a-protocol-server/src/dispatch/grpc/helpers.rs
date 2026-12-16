@@ -6,7 +6,6 @@
 //! Helper functions shared across the gRPC dispatcher submodules.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 
 use tonic::Status;
 
@@ -251,18 +250,6 @@ pub(super) const fn code_name(code: tonic::Code) -> &'static str {
         Code::DataLoss => "DATA_LOSS",
         Code::Unauthenticated => "UNAUTHENTICATED",
     }
-}
-
-/// Resolves a `ToSocketAddrs` to a single `SocketAddr`.
-pub(super) async fn resolve_addr(
-    addr: impl tokio::net::ToSocketAddrs,
-) -> std::io::Result<SocketAddr> {
-    tokio::net::lookup_host(addr).await?.next().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::AddrNotAvailable,
-            "could not resolve address",
-        )
-    })
 }
 
 #[cfg(test)]

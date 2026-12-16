@@ -1486,9 +1486,8 @@ impl RequestHandlerBuilder {
     /// Returns [`ServerError::Config`](crate::error::ServerError::Config),
     /// naming what to change, if the configuration is one this handler cannot
     /// serve correctly:
-    /// - an agent card the spec does not allow (`AgentCard::validate` and
-    ///   `AgentCard::validate_security_schemes`), or a signed card it would
-    ///   have to edit to declare an extension;
+    /// - an agent card the spec does not allow (`AgentCard::validate`), or a
+    ///   signed card it would have to edit to declare an extension;
     /// - no agent card, unless [`without_agent_card`](Self::without_agent_card)
     ///   (spec §8.1);
     /// - an agent card whose `securityRequirements` ask for a credential when
@@ -2542,7 +2541,7 @@ mod tests {
     }
 
     /// A security scheme's REQUIRED string, present but empty, is refused
-    /// like the card's own (`AgentCard::validate_security_schemes`).
+    /// like the card's own (`AgentCard::validate`).
     #[test]
     fn build_refuses_a_card_with_an_empty_required_scheme_field() {
         use a2a_protocol_types::security::{HttpAuthSecurityScheme, SecurityScheme};

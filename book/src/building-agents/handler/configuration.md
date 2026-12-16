@@ -172,7 +172,7 @@ already-active key reuse its slot.
 
 `build()` refuses invalid configurations with `ServerError::Config` naming the change to make:
 - No agent card, unless you call `without_agent_card()` (spec §8.1)
-- A card, or an extended card, that fails `AgentCard::validate` or `validate_security_schemes`: a non-empty `name`, `description` and `version`; at least one interface, default input mode, default output mode and skill; each skill with an `id`, `name`, `description` and a tag; and every other string `a2a.proto` marks REQUIRED (spec §5.7)
+- A card, or an extended card, that fails `AgentCard::validate`: a non-empty `name`, `description` and `version`; at least one interface, default input mode, default output mode and skill; each skill with an `id`, `name`, `description` and a tag; valid declared `securitySchemes` and `securityRequirements`; and every other string `a2a.proto` marks REQUIRED (spec §5.7)
 - A card with a credential in a URL
 - A card that declares `capabilities.pushNotifications` with no `with_push_sender` (spec §3.3.4)
 - A card whose `securityRequirements` (or a skill's) ask for a credential when no interceptor authenticates, unless you call `authenticated_upstream()` (spec §3.3.2, §7.4)

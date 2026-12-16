@@ -67,7 +67,7 @@ always serve, at that path, the static card given to `with_agent_card`.
 `without_agent_card()` is the way to build a handler whose card is published
 elsewhere, and it also turns off the checks the card drives (the
 [capability flags and input modes](./fields.md#capabilities)). A produced card that fails
-`AgentCard::validate` or `validate_security_schemes` is answered `500`.
+`AgentCard::validate` is answered `500`.
 
 ## Hot-reload handler
 

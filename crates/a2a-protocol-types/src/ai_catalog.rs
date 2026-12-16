@@ -20,7 +20,7 @@ use crate::error::{A2aError, A2aResult};
 pub const AI_CATALOG_SPEC_VERSION: &str = "1.0";
 
 /// Well-known discovery document published at `/.well-known/ai-catalog.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AiCatalog {
@@ -54,7 +54,7 @@ pub struct AiCatalogHost {
 ///
 /// Each entry specifies either `url` (external reference) or `data` (inline
 /// embedded document), never both.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AiCatalogEntry {

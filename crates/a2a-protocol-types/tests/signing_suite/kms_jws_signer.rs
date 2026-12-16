@@ -15,9 +15,12 @@ use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::signing::{
     Jwk, Jwks, JwsSigner, KeyProvider, LocalJwsSigner, SignerFuture, SigningKey, StaticKeyProvider,
-    VerifyingKey, sign_agent_card_dual_async, sign_agent_card_dual_with_jku_async, sign_card_async,
-    sign_card_with_jku_async, sign_card_with_provider, sign_jws_compact_async,
-    verify_card_with_jwks_and_policy,
+    VerifyingKey, sign_card_async, sign_card_with_jku_async, sign_card_with_provider,
+    sign_jws_compact_async, verify_card_with_jwks_and_policy,
+};
+#[cfg(feature = "crypto-aws-lc-rs")]
+use a2a_protocol_types::signing::{
+    sign_agent_card_dual_async, sign_agent_card_dual_with_jku_async,
 };
 
 /// Polls an async future to completion without pulling in a runtime dev-dep,
@@ -222,6 +225,37 @@ fn remote_kms_classical_and_local_signers_verify_agent_cards() {
 
     let compact = block_on(sign_jws_compact_async(&ed_kms, b"hello-kms", Some("JWT"))).unwrap();
     assert_eq!(compact.split('.').count(), 3);
+}
+
+#[test]
+fn remote_kms_classical_live_key_rotation() {
+    let v1 = Arc::new(MockRemoteKmsSigner::new(
+        "kms-ed-v1",
+        SigningKey::generate_ed25519().unwrap(),
+    ));
+    let v2 = Arc::new(MockRemoteKmsSigner::new(
+        "kms-es384-v2",
+        SigningKey::generate_es384().unwrap(),
+    ));
+
+    let provider = RotatingKmsProvider::new(Arc::clone(&v1));
+    let mut card_v1 = sample_card();
+    card_v1.signatures = Some(vec![
+        block_on(sign_card_with_provider(&card_v1, &provider, None)).unwrap(),
+    ]);
+
+    provider.rotate(Arc::clone(&v2));
+    let mut card_v2 = sample_card();
+    card_v2.signatures = Some(vec![
+        block_on(sign_card_with_provider(&card_v2, &provider, None)).unwrap(),
+    ]);
+
+    let rotated_jwks = block_on(provider.public_jwks()).unwrap();
+    assert_eq!(rotated_jwks.keys.len(), 2);
+    verify_card_with_jwks_and_policy(&card_v1, &rotated_jwks, SignaturePolicy::HybridOrClassical)
+        .unwrap();
+    verify_card_with_jwks_and_policy(&card_v2, &rotated_jwks, SignaturePolicy::HybridOrClassical)
+        .unwrap();
 }
 
 #[cfg(feature = "crypto-aws-lc-rs")]

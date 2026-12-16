@@ -99,8 +99,8 @@ otel = [
     "a2a-tool-loop?/otel",
     "a2a-skills?/otel",
 ]
-## OTLP export: `server::otel::Telemetry`, the `Langfuse` preset and
-## `init_otlp_pipeline` (opt-in; pulls in tonic/OTLP exporters).
+## OTLP export: `server::otel::Telemetry` and the `Langfuse` preset
+## (opt-in; pulls in tonic/OTLP exporters).
 otlp = ["otel", "a2a-protocol-server/otlp"]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics`; off by
 ## default, as in the server crate, whose entry says why.

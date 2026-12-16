@@ -6,7 +6,7 @@
 // crates/a2a-protocol-types/codegen.toml and regenerate (ADR 0016).
 
 /// Result object for `ListTasks` method containing an array of tasks and pagination information.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskListResponse {
@@ -33,7 +33,7 @@ pub struct TaskListResponse {
 ///
 /// In JSON this is the proto's `oneof payload`, externally tagged:
 /// `{"task": {...}}` or `{"message": {...}}`.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)]
@@ -54,7 +54,7 @@ crate::oneof::oneof_deserialize!(
 
 /// Represents a successful response for the `ListTaskPushNotificationConfigs`
 /// method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ListPushConfigsResponse {

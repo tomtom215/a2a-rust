@@ -6,7 +6,7 @@
 // crates/a2a-protocol-types/codegen.toml and regenerate (ADR 0016).
 
 /// Configuration of a send message request.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct SendMessageConfiguration {
@@ -60,7 +60,7 @@ pub struct SendMessageConfiguration {
 /// Represents a request for the `SendMessage` method.
 ///
 /// Context is given by `message.context_id`, or by `artifact_updates` for artifact-only updates to an existing task.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct MessageSendParams {
@@ -105,7 +105,7 @@ pub struct MessageSendParams {
 ///
 /// The [`Debug`] implementation delegates to the redacting [`Debug`]
 /// implementations of its payload variants.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct StreamRequest {
@@ -119,7 +119,7 @@ pub struct StreamRequest {
 }
 
 /// The payload of a [`StreamRequest`], discriminated by JSON member name.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub enum StreamRequestPayload {
@@ -132,7 +132,7 @@ pub enum StreamRequestPayload {
 }
 
 /// Represents a request for the `GetTask` method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskQueryParams {
@@ -170,7 +170,7 @@ pub struct TaskQueryParams {
 ///
 /// All fields are optional filters; omitting them returns all tasks visible to
 /// the caller (subject to the server's default page size).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ListTasksParams {
@@ -225,7 +225,7 @@ pub struct ListTasksParams {
 }
 
 /// Represents a request for the `CancelTask` method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct CancelTaskParams {
@@ -241,7 +241,7 @@ pub struct CancelTaskParams {
 }
 
 /// Represents a request for the `GetTaskPushNotificationConfig` method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct GetPushConfigParams {
@@ -257,7 +257,7 @@ pub struct GetPushConfigParams {
 }
 
 /// Represents a request for the `DeleteTaskPushNotificationConfig` method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct DeletePushConfigParams {
@@ -273,7 +273,7 @@ pub struct DeletePushConfigParams {
 }
 
 /// Represents a request for the `SubscribeToTask` method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskIdParams {
@@ -297,7 +297,7 @@ pub struct TaskIdParams {
 }
 
 /// Represents a request for the `ListTaskPushNotificationConfigs` method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ListPushConfigsParams {
@@ -317,7 +317,7 @@ pub struct ListPushConfigsParams {
 }
 
 /// Represents a request for the `GetExtendedAgentCard` method.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct GetExtendedAgentCardParams {

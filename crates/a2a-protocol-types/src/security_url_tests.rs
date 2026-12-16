@@ -9,7 +9,7 @@
 //! URL "MUST be in the form of a URL", `oauth2_metadata_url` "TLS is
 //! required", and the implicit and password flows' URLs "The OAuth2 standard
 //! requires the use of TLS". Checked when a card is published, and when a
-//! client receives one (`validate_security_schemes`).
+//! client receives one (`AgentCard::validate`).
 
 use super::{SecurityScheme, is_https_url, is_url};
 
@@ -117,7 +117,7 @@ fn the_deprecated_flows_urls_must_be_https() {
     ] {
         let s = scheme(serde_json::json!({"oauth2SecurityScheme": {"flows": &flow}}));
         let err = s.validate().expect_err("plaintext OAuth URL accepted");
-        assert!(err.contains("must be https"), "{flow}: {err}");
+        assert!(err.reason().contains("must be https"), "{flow}: {err}");
     }
     for flow in [
         serde_json::json!({"implicit": {"authorizationUrl": "HTTPS://a.example/auth",

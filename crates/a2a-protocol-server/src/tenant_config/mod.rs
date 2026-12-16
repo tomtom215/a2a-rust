@@ -253,46 +253,6 @@ impl TenantLimitsBuilder {
         self
     }
 
-    /// Sets the maximum concurrent tasks.
-    #[deprecated(
-        since = "0.16.0",
-        note = "use `with_max_concurrent_tasks`; removed no earlier than 0.17.0"
-    )]
-    #[must_use]
-    pub const fn max_concurrent_tasks(self, n: usize) -> Self {
-        self.with_max_concurrent_tasks(n)
-    }
-
-    /// Sets the executor timeout.
-    #[deprecated(
-        since = "0.16.0",
-        note = "use `with_executor_timeout`; removed no earlier than 0.17.0"
-    )]
-    #[must_use]
-    pub const fn executor_timeout(self, d: Duration) -> Self {
-        self.with_executor_timeout(d)
-    }
-
-    /// Sets the event queue capacity per stream.
-    #[deprecated(
-        since = "0.16.0",
-        note = "use `with_event_queue_capacity`; removed no earlier than 0.17.0"
-    )]
-    #[must_use]
-    pub const fn event_queue_capacity(self, n: usize) -> Self {
-        self.with_event_queue_capacity(n)
-    }
-
-    /// Sets the rate limit in requests per second.
-    #[deprecated(
-        since = "0.16.0",
-        note = "use `with_rate_limit_rps`; removed no earlier than 0.17.0"
-    )]
-    #[must_use]
-    pub const fn rate_limit_rps(self, rps: u32) -> Self {
-        self.with_rate_limit_rps(rps)
-    }
-
     /// Builds the [`TenantLimits`].
     #[must_use]
     pub const fn build(self) -> TenantLimits {

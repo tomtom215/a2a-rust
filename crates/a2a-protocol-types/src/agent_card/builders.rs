@@ -21,15 +21,13 @@
 //!
 //! # Shape
 //!
-//! [`AgentCard::new`] takes exactly what the type cannot invent — a name, a
-//! version, and one interface, which are the three things
-//! [`AgentCard::validate`] requires — and every other field is set by a
-//! chained `with_*`, matching [`AgentCapabilities`]'s existing style. It is
-//! not publishable until a description and a skill with a tag are added
-//! ([`AgentCard::validate`] says which is missing), so a `Result` is only
-//! returned where the server's builder checks it. `new` declares streaming
-//! (audit G-07, 0.16.0): every binding this SDK serves streams, and a card
-//! that did not say so left the flagship example unable to.
+//! [`AgentCard::new`] takes the three things the type cannot invent — a name, a
+//! version, and one interface — and populates spec-valid defaults for
+//! `description`, `default_input_modes`, `default_output_modes`, and a default
+//! skill so [`AgentCard::validate`] succeeds immediately. Every field can be
+//! customized with a chained `with_*` method, matching [`AgentCapabilities`]'s
+//! style. `new` declares streaming (`capabilities.streaming == Some(true)`),
+//! since every binding this SDK serves streams.
 
 use super::{AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill};
 use crate::extensions::AgentCardSignature;
@@ -117,6 +115,47 @@ impl AgentInterface {
         Self::new(url, "HTTP+JSON")
     }
 
+    /// A WebSocket interface at `url`, advertising this crate's WebSocket
+    /// binding URI (`"https://a2a-rust.com/bindings/websocket/v1"`).
+    ///
+    /// For new v1.1 deployments, prefer standard bindings with
+    /// `SendLiveMessage`.
+    ///
+    /// ```
+    /// use a2a_protocol_types::agent_card::AgentInterface;
+    ///
+    /// let iface = AgentInterface::websocket("wss://agent.example.com/ws");
+    /// assert_eq!(
+    ///     iface.protocol_binding,
+    ///     "https://a2a-rust.com/bindings/websocket/v1",
+    /// );
+    /// assert_eq!(iface.protocol_version, a2a_protocol_types::A2A_VERSION);
+    /// ```
+    #[must_use]
+    pub fn websocket(url: impl Into<String>) -> Self {
+        #[allow(deprecated)]
+        let binding = crate::WEBSOCKET_BINDING_URI;
+        Self::new(url, binding)
+    }
+
+    /// Overrides the A2A protocol version declared by this interface
+    /// (for example `"1.0"` or `"1.1"`).
+    ///
+    /// Spec §3.6: patch version numbers **SHOULD NOT** be used in agent cards.
+    ///
+    /// ```
+    /// use a2a_protocol_types::agent_card::AgentInterface;
+    ///
+    /// let iface = AgentInterface::jsonrpc("https://a.example.com/rpc")
+    ///     .with_protocol_version("1.1");
+    /// assert_eq!(iface.protocol_version, "1.1");
+    /// ```
+    #[must_use]
+    pub fn with_protocol_version(mut self, version: impl Into<String>) -> Self {
+        self.protocol_version = version.into();
+        self
+    }
+
     /// Scopes this interface to a tenant.
     ///
     /// ```
@@ -135,13 +174,19 @@ impl AgentInterface {
 // ── AgentSkill ────────────────────────────────────────────────────────────────
 
 impl AgentSkill {
-    /// A new skill with no tags, examples, modes or security requirements.
+    /// A new skill seeded with its `id` as its default searchable tag, and no
+    /// examples, mode overrides, or security requirements.
+    ///
+    /// Spec §5.7 requires every skill to have at least one tag; seeding `tags`
+    /// with `[id]` (when `id` is non-empty) makes a freshly constructed skill
+    /// spec-valid immediately. Calling [`with_tags`](Self::with_tags) replaces
+    /// the tag list.
     ///
     /// ```
     /// use a2a_protocol_types::agent_card::AgentSkill;
     ///
     /// let skill = AgentSkill::new("echo", "Echo", "Repeats the caller's text");
-    /// assert!(skill.tags.is_empty());
+    /// assert_eq!(skill.tags, ["echo"]);
     /// assert!(skill.examples.is_none());
     /// ```
     #[must_use]
@@ -150,11 +195,17 @@ impl AgentSkill {
         name: impl Into<String>,
         description: impl Into<String>,
     ) -> Self {
+        let id = id.into();
+        let tags = if id.is_empty() {
+            Vec::new()
+        } else {
+            vec![id.clone()]
+        };
         Self {
-            id: id.into(),
+            id,
             name: name.into(),
             description: description.into(),
-            tags: Vec::new(),
+            tags,
             examples: None,
             input_modes: None,
             output_modes: None,
@@ -245,22 +296,46 @@ impl AgentSkill {
 
 // ── AgentCard ─────────────────────────────────────────────────────────────────
 
+/// Identifier of the default placeholder skill synthesized by [`AgentCard::new`].
+const DEFAULT_SKILL_ID: &str = "default";
+
+/// Description of the default placeholder skill synthesized by [`AgentCard::new`].
+fn default_skill_description(name: &str) -> String {
+    format!("Default skill for {name}")
+}
+
 impl AgentCard {
-    /// A card with a name, a version and one interface, accepting and
-    /// producing `text/plain` by default.
+    /// Returns `true` when `skill` is the untouched placeholder skill
+    /// synthesized by [`AgentCard::new`].
+    fn is_default_skill(&self, skill: &AgentSkill) -> bool {
+        skill.id == DEFAULT_SKILL_ID
+            && skill.name == self.name
+            && skill.description == default_skill_description(&self.name)
+            && skill.tags.len() == 1
+            && skill.tags[0] == DEFAULT_SKILL_ID
+            && skill.examples.is_none()
+            && skill.input_modes.is_none()
+            && skill.output_modes.is_none()
+            && skill.security_requirements.is_none()
+    }
+
+    /// A spec-valid card with a name, a version, and one interface, accepting
+    /// and producing `text/plain` by default and declaring streaming.
     ///
-    /// Not yet publishable: [`AgentCard::validate`] (which the server's
-    /// builder runs) refuses a card without a description, REQUIRED in
-    /// `a2a.proto`, or without a skill, each with at least one tag (spec
-    /// §5.7). Add them with [`with_description`](Self::with_description) and
-    /// [`with_skill`](Self::with_skill). Every optional field starts `None`,
-    /// and capabilities declare streaming and nothing else
-    /// (`capabilities.streaming == Some(true)`, since 0.16.0: until then they
-    /// started unset, so the card of a server that streams said it did not and
-    /// a client that honours the card refused to stream);
-    /// [`with_capabilities`](Self::with_capabilities) replaces them, and
-    /// [`AgentCapabilities::none`] is the card that declares nothing.
-    /// [`with_input_modes`](Self::with_input_modes) and
+    /// Populates `description` from `name` and seeds a single default skill
+    /// (`id = "default"`) whenever `name` is non-empty so [`AgentCard::validate`]
+    /// succeeds immediately without surprise validation errors. Calling
+    /// [`with_description`](Self::with_description) replaces the card
+    /// description, and the first call to [`with_skill`](Self::with_skill)
+    /// replaces that untouched placeholder skill rather than leaving it
+    /// alongside explicit skills (subsequent calls append;
+    /// [`with_skills`](Self::with_skills) replaces the entire list).
+    ///
+    /// Every optional field starts `None`, and capabilities declare streaming
+    /// (`capabilities.streaming == Some(true)`).
+    /// [`with_capabilities`](Self::with_capabilities) replaces capabilities,
+    /// [`AgentCapabilities::none`] declares none, and
+    /// [`with_input_modes`](Self::with_input_modes) /
     /// [`with_output_modes`](Self::with_output_modes) replace the default
     /// modes.
     ///
@@ -271,14 +346,17 @@ impl AgentCard {
     ///     "my-agent",
     ///     "1.0.0",
     ///     AgentInterface::jsonrpc("http://localhost:3000"),
-    /// )
-    /// .with_skill(AgentSkill::new("echo", "Echo", "Echoes text").with_tags(["echo"]));
-    /// assert!(card.validate().is_err(), "no description yet");
-    ///
-    /// let card = card.with_description("Echoes what it is sent");
+    /// );
     /// assert!(card.validate().is_ok());
     /// assert_eq!(card.default_input_modes, ["text/plain"]);
     /// assert_eq!(card.capabilities.streaming, Some(true));
+    ///
+    /// let card = card
+    ///     .with_description("Echoes what it is sent")
+    ///     .with_skill(AgentSkill::new("echo", "Echo", "Echoes text"));
+    /// assert!(card.validate().is_ok());
+    /// assert_eq!(card.skills.len(), 1);
+    /// assert_eq!(card.skills[0].id, "echo");
     /// ```
     #[must_use]
     pub fn new(
@@ -286,15 +364,26 @@ impl AgentCard {
         version: impl Into<String>,
         interface: AgentInterface,
     ) -> Self {
+        let name = name.into();
+        let description = name.clone();
+        let skills = if name.is_empty() {
+            Vec::new()
+        } else {
+            vec![AgentSkill::new(
+                DEFAULT_SKILL_ID,
+                name.clone(),
+                default_skill_description(&name),
+            )]
+        };
         Self {
-            name: name.into(),
+            name,
             url: None,
-            description: String::new(),
+            description,
             version: version.into(),
             supported_interfaces: vec![interface],
             default_input_modes: vec!["text/plain".to_owned()],
             default_output_modes: vec!["text/plain".to_owned()],
-            skills: Vec::new(),
+            skills,
             capabilities: AgentCapabilities::none().with_streaming(true),
             provider: None,
             icon_url: None,
@@ -379,6 +468,12 @@ impl AgentCard {
 
     /// Appends a skill.
     ///
+    /// When the card still contains only the untouched default skill
+    /// synthesized by [`AgentCard::new`], that placeholder is replaced so
+    /// explicit skills are not accompanied by a synthetic `"default"` entry.
+    /// Subsequent calls append. Use [`with_skills`](Self::with_skills) to
+    /// replace the full skill list unconditionally.
+    ///
     /// ```
     /// use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
     ///
@@ -388,7 +483,32 @@ impl AgentCard {
     /// ```
     #[must_use]
     pub fn with_skill(mut self, skill: AgentSkill) -> Self {
-        self.skills.push(skill);
+        if self.skills.len() == 1 && self.is_default_skill(&self.skills[0]) {
+            self.skills[0] = skill;
+        } else {
+            self.skills.push(skill);
+        }
+        self
+    }
+
+    /// Replaces the card's declared skills.
+    ///
+    /// ```
+    /// use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
+    ///
+    /// let card = AgentCard::new("a", "1.0.0", AgentInterface::jsonrpc("http://x"))
+    ///     .with_skills([
+    ///         AgentSkill::new("one", "One", "First"),
+    ///         AgentSkill::new("two", "Two", "Second"),
+    ///     ]);
+    /// assert_eq!(card.skills.len(), 2);
+    /// ```
+    #[must_use]
+    pub fn with_skills<I>(mut self, skills: I) -> Self
+    where
+        I: IntoIterator<Item = AgentSkill>,
+    {
+        self.skills = skills.into_iter().collect();
         self
     }
 

@@ -26,9 +26,8 @@ pub const DEFAULT_DRAIN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Thirty seconds is hyper's own default for this, kept rather than re-chosen.
 /// What changes here is that it now *applies*. Hyper honours the setting only
 /// when a [`Timer`](hyper::rt::Timer) is installed on the connection builder,
-/// and neither this server nor [`serve`](crate::serve::serve) installed one — so the
-/// default was inert. Both install one now; `serve` runs on this server. Hyper says so at warn level when it drops it, in a log
-/// line nobody was reading.
+/// which [`Server`](crate::serve::Server) installs by default. Hyper says so at
+/// warn level when it drops it, in a log line nobody was reading.
 pub const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a connection may sit with no bytes moving in either direction.
@@ -77,8 +76,7 @@ pub const DEFAULT_TASK_GRACE: Duration = Duration::from_secs(10);
 #[non_exhaustive]
 pub struct ServeConfig {
     /// Ceiling on connections being served at once. `None`, the default, is
-    /// unbounded, which is what [`serve`](crate::serve::serve) gets; a
-    /// ceiling is kept as an explicit choice rather than a default.
+    /// unbounded; a ceiling is kept as an explicit choice rather than a default.
     ///
     /// The permit is taken before `accept()`, so the ceiling is on *accepted*
     /// sockets. Load past it queues in the listen backlog and is refused by the

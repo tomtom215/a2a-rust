@@ -206,5 +206,5 @@ async fn a_batch_that_listed_the_config_once_reaches_a_gone_webhook_again() {
     }
     assert_eq!(requests.load(Ordering::SeqCst), 2);
     assert_eq!(metrics.outcomes(), ["gone", "gone"]);
-    assert!(store.list("t1").await.unwrap().is_empty());
+    assert_eq!(store.list("t1").await.unwrap(), []);
 }

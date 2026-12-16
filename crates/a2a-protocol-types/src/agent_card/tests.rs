@@ -220,7 +220,11 @@ fn validate_empty_name_returns_error() {
     let mut card = minimal_card();
     card.name = String::new();
     let err = card.validate().unwrap_err();
-    assert!(err.contains("name"), "error should mention name: {err}");
+    assert_eq!(err.field(), "name");
+    assert!(
+        err.reason().contains("name"),
+        "error should mention name: {err}"
+    );
 }
 
 /// Breaks one required array of a card.
@@ -276,7 +280,7 @@ fn validate_refuses_each_empty_required_string() {
         let mut card = minimal_card();
         break_it(&mut card);
         let err = card.validate().unwrap_err();
-        assert!(err.contains(needle), "{needle}: {err}");
+        assert!(err.reason().contains(needle), "{needle}: {err}");
     }
 }
 
@@ -293,7 +297,7 @@ fn validate_refuses_each_empty_required_array() {
         let mut card = minimal_card();
         break_it(&mut card);
         let err = card.validate().unwrap_err();
-        assert!(err.contains(needle), "{needle}: {err}");
+        assert!(err.reason().contains(needle), "{needle}: {err}");
     }
 }
 
@@ -302,8 +306,9 @@ fn validate_empty_supported_interfaces_returns_error() {
     let mut card = minimal_card();
     card.supported_interfaces = vec![];
     let err = card.validate().unwrap_err();
+    assert_eq!(err.field(), "supported_interfaces");
     assert!(
-        err.contains("supported interface"),
+        err.reason().contains("supported interface"),
         "error should mention supported interface: {err}"
     );
 }

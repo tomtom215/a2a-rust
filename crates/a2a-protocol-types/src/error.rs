@@ -6,9 +6,11 @@
 //! A2A protocol error types.
 //!
 //! This module defines [`A2aError`], the canonical error type for all A2A
-//! protocol operations, along with [`ErrorCode`] carrying every standard error
-//! code defined by A2A v1.0 and the underlying JSON-RPC 2.0 specification.
+//! protocol operations, [`ErrorCode`] carrying every standard error code
+//! defined by A2A v1.0 and the underlying JSON-RPC 2.0 specification, and
+//! [`ValidationError`] for structured invariant and field-validation failures.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::auth_rejection::AuthRejection;
@@ -300,7 +302,7 @@ pub const STREAM_LAGGED_MARKER: &str = "streamLagged";
 ///
 /// Carries an [`ErrorCode`], a human-readable `message`, and an optional
 /// `data` payload (arbitrary JSON) for additional diagnostics.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct A2aError {
     /// Machine-readable error code.
@@ -796,6 +798,70 @@ impl fmt::Display for A2aError {
 }
 
 impl std::error::Error for A2aError {}
+
+// ── ValidationError ───────────────────────────────────────────────────────────
+
+/// Structured validation error for A2A protocol types and identifiers.
+///
+/// Carries the offending `field` (or nested path, e.g.
+/// `"supported_interfaces[0].url"` or `"task_id"`) and a human-readable
+/// `reason` describing the violated invariant.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ValidationError {
+    field: Cow<'static, str>,
+    reason: Cow<'static, str>,
+}
+
+impl ValidationError {
+    /// Creates a new [`ValidationError`] for `field` with `reason`.
+    #[must_use]
+    pub fn new(field: impl Into<Cow<'static, str>>, reason: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            field: field.into(),
+            reason: reason.into(),
+        }
+    }
+
+    /// Creates a new [`ValidationError`] from static string slices without
+    /// heap allocation.
+    #[must_use]
+    pub const fn from_static(field: &'static str, reason: &'static str) -> Self {
+        Self {
+            field: Cow::Borrowed(field),
+            reason: Cow::Borrowed(reason),
+        }
+    }
+
+    /// Returns the name or path of the invalid field.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// Returns the human-readable reason why validation failed.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.field.is_empty() {
+            f.write_str(&self.reason)
+        } else {
+            write!(f, "{}: {}", self.field, self.reason)
+        }
+    }
+}
+
+impl std::error::Error for ValidationError {}
+
+impl From<ValidationError> for A2aError {
+    fn from(err: ValidationError) -> Self {
+        Self::invalid_params(err.to_string())
+    }
+}
 
 // ── A2aResult ─────────────────────────────────────────────────────────────────
 

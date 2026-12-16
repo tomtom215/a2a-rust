@@ -24,6 +24,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::ValidationError;
+
 // ── Type aliases ──────────────────────────────────────────────────────────────
 
 /// A map from security scheme name to its definition, as used in
@@ -122,15 +124,27 @@ impl SecurityScheme {
     /// over gRPC an absent proto3 string arrives empty. `location` needs no
     /// check: [`ApiKeyLocation`] has no empty value, and `""` neither parses
     /// nor converts.
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), ValidationError> {
         match self {
-            Self::ApiKey(s) if s.name.is_empty() => Err("an apiKeySecurityScheme needs a name"),
-            Self::Http(s) if s.scheme.is_empty() => Err("an httpAuthSecurityScheme needs a scheme"),
+            Self::ApiKey(s) if s.name.is_empty() => Err(ValidationError::from_static(
+                "name",
+                "an apiKeySecurityScheme needs a name",
+            )),
+            Self::Http(s) if s.scheme.is_empty() => Err(ValidationError::from_static(
+                "scheme",
+                "an httpAuthSecurityScheme needs a scheme",
+            )),
             Self::OpenIdConnect(s) if s.open_id_connect_url.is_empty() => {
-                Err("an openIdConnectSecurityScheme needs an openIdConnectUrl")
+                Err(ValidationError::from_static(
+                    "open_id_connect_url",
+                    "an openIdConnectSecurityScheme needs an openIdConnectUrl",
+                ))
             }
             Self::OpenIdConnect(s) if !is_url(&s.open_id_connect_url) => {
-                Err("an openIdConnectSecurityScheme's openIdConnectUrl is not a URL")
+                Err(ValidationError::from_static(
+                    "open_id_connect_url",
+                    "an openIdConnectSecurityScheme's openIdConnectUrl is not a URL",
+                ))
             }
             // a2a.proto: oauth2_metadata_url, "TLS is required".
             Self::OAuth2(s)
@@ -138,7 +152,10 @@ impl SecurityScheme {
                     .as_deref()
                     .is_some_and(|u| !u.is_empty() && !is_https_url(u)) =>
             {
-                Err("an oauth2SecurityScheme's oauth2MetadataUrl must be an https URL")
+                Err(ValidationError::from_static(
+                    "oauth2_metadata_url",
+                    "an oauth2SecurityScheme's oauth2MetadataUrl must be an https URL",
+                ))
             }
             Self::OAuth2(s) => s.flows.validate(),
             Self::ApiKey(_) | Self::Http(_) | Self::OpenIdConnect(_) | Self::MutualTls(_) => Ok(()),
@@ -296,50 +313,79 @@ impl OAuthFlows {
     /// 2026-10-23, as `oauth2MetadataUrl`'s is. The proto says nothing of
     /// TLS for the other three flows, so they are held to the shape alone.
     #[allow(deprecated)] // matching the deprecated flows is not using them
-    fn validate(&self) -> Result<(), &'static str> {
+    fn validate(&self) -> Result<(), ValidationError> {
         match self {
             Self::AuthorizationCode(f) if f.authorization_url.is_empty() => {
-                Err("an authorizationCode flow needs an authorizationUrl")
+                Err(ValidationError::from_static(
+                    "flows.authorization_code.authorization_url",
+                    "an authorizationCode flow needs an authorizationUrl",
+                ))
             }
             Self::AuthorizationCode(f) if f.token_url.is_empty() => {
-                Err("an authorizationCode flow needs a tokenUrl")
+                Err(ValidationError::from_static(
+                    "flows.authorization_code.token_url",
+                    "an authorizationCode flow needs a tokenUrl",
+                ))
             }
             Self::ClientCredentials(f) if f.token_url.is_empty() => {
-                Err("a clientCredentials flow needs a tokenUrl")
+                Err(ValidationError::from_static(
+                    "flows.client_credentials.token_url",
+                    "a clientCredentials flow needs a tokenUrl",
+                ))
             }
             Self::DeviceCode(f) if f.device_authorization_url.is_empty() => {
-                Err("a deviceCode flow needs a deviceAuthorizationUrl")
+                Err(ValidationError::from_static(
+                    "flows.device_code.device_authorization_url",
+                    "a deviceCode flow needs a deviceAuthorizationUrl",
+                ))
             }
-            Self::DeviceCode(f) if f.token_url.is_empty() => {
-                Err("a deviceCode flow needs a tokenUrl")
-            }
+            Self::DeviceCode(f) if f.token_url.is_empty() => Err(ValidationError::from_static(
+                "flows.device_code.token_url",
+                "a deviceCode flow needs a tokenUrl",
+            )),
             Self::AuthorizationCode(f) => urls(
+                "flows.authorization_code",
                 [&f.authorization_url, &f.token_url],
                 f.refresh_url.as_deref(),
             ),
-            Self::ClientCredentials(f) => urls([&f.token_url], f.refresh_url.as_deref()),
+            Self::ClientCredentials(f) => urls(
+                "flows.client_credentials",
+                [&f.token_url],
+                f.refresh_url.as_deref(),
+            ),
             Self::DeviceCode(f) => urls(
+                "flows.device_code",
                 [&f.device_authorization_url, &f.token_url],
                 f.refresh_url.as_deref(),
             ),
-            Self::Implicit(f) => {
-                urls([&f.authorization_url], f.refresh_url.as_deref()).and_then(|()| {
-                    tls([&f.authorization_url], f.refresh_url.as_deref())
-                        .then_some(())
-                        .ok_or(
-                            "an implicit flow's authorizationUrl and refreshUrl must be https URLs \
-                         (a2a.proto: the OAuth2 standard requires the use of TLS)",
-                        )
-                })
-            }
-            Self::Password(f) => urls([&f.token_url], f.refresh_url.as_deref()).and_then(|()| {
-                tls([&f.token_url], f.refresh_url.as_deref())
+            Self::Implicit(f) => urls(
+                "flows.implicit",
+                [&f.authorization_url],
+                f.refresh_url.as_deref(),
+            )
+            .and_then(|()| {
+                tls([&f.authorization_url], f.refresh_url.as_deref())
                     .then_some(())
-                    .ok_or(
-                        "a password flow's tokenUrl and refreshUrl must be https URLs \
-                     (a2a.proto: the OAuth2 standard requires the use of TLS)",
-                    )
+                    .ok_or_else(|| {
+                        ValidationError::from_static(
+                            "flows.implicit",
+                            "an implicit flow's authorizationUrl and refreshUrl must be https URLs \
+                             (a2a.proto: the OAuth2 standard requires the use of TLS)",
+                        )
+                    })
             }),
+            Self::Password(f) => urls("flows.password", [&f.token_url], f.refresh_url.as_deref())
+                .and_then(|()| {
+                    tls([&f.token_url], f.refresh_url.as_deref())
+                        .then_some(())
+                        .ok_or_else(|| {
+                            ValidationError::from_static(
+                                "flows.password",
+                                "a password flow's tokenUrl and refreshUrl must be https URLs \
+                                 (a2a.proto: the OAuth2 standard requires the use of TLS)",
+                            )
+                        })
+                }),
         }
     }
 }
@@ -352,12 +398,19 @@ fn tls<const N: usize>(required: [&String; N], refresh: Option<&str>) -> bool {
 
 /// Every non-empty URL among `required` and `refresh` is in the form of a
 /// URL.
-fn urls<const N: usize>(required: [&String; N], refresh: Option<&str>) -> Result<(), &'static str> {
+fn urls<const N: usize>(
+    field: &'static str,
+    required: [&String; N],
+    refresh: Option<&str>,
+) -> Result<(), ValidationError> {
     let all = required.into_iter().map(String::as_str).chain(refresh);
     if all.filter(|u| !u.is_empty()).all(is_url) {
         Ok(())
     } else {
-        Err("an OAuth flow URL is not in the form of a URL (scheme://authority...)")
+        Err(ValidationError::from_static(
+            field,
+            "an OAuth flow URL is not in the form of a URL (scheme://authority...)",
+        ))
     }
 }
 

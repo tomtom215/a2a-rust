@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::ValidationError;
 use crate::message::Part;
 
 // ── ArtifactId ────────────────────────────────────────────────────────────────
@@ -19,14 +20,34 @@ use crate::message::Part;
 /// Opaque unique identifier for an [`Artifact`].
 ///
 /// Wraps a `String` for compile-time type safety.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ArtifactId(pub String);
 
 impl ArtifactId {
     /// Creates a new [`ArtifactId`] from any string-like value.
+    ///
+    /// Note: This accepts empty strings. Prefer [`ArtifactId::try_new`] which
+    /// rejects empty/whitespace-only strings.
     #[must_use]
     pub fn new(s: impl Into<String>) -> Self {
         Self(s.into())
+    }
+
+    /// Creates a new [`ArtifactId`], rejecting empty or whitespace-only strings.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValidationError`] if the input is empty or contains only whitespace.
+    pub fn try_new(s: impl Into<String>) -> Result<Self, ValidationError> {
+        let s = s.into();
+        if s.trim().is_empty() {
+            Err(ValidationError::from_static(
+                "artifact_id",
+                "ArtifactId must not be empty or whitespace-only",
+            ))
+        } else {
+            Ok(Self(s))
+        }
     }
 }
 
@@ -90,26 +111,41 @@ impl Artifact {
     ///
     /// # Panics
     ///
-    /// Panics in debug builds if `parts` is empty. Use [`Artifact::validate`]
-    /// for fallible validation.
+    /// Panics in both debug and release builds if `parts` is empty (per the A2A
+    /// specification, an artifact must contain at least one part). Use
+    /// [`Artifact::try_new`] for fallible, non-panicking construction, or
+    /// [`Artifact::unchecked`] when constructing an unvalidated artifact.
     #[must_use]
     pub fn new(id: impl Into<ArtifactId>, parts: Vec<Part>) -> Self {
-        debug_assert!(
+        assert!(
             !parts.is_empty(),
             "Artifact parts must not be empty per A2A spec"
         );
-        Self {
-            id: id.into(),
-            name: None,
-            description: None,
-            parts,
-            extensions: None,
-            metadata: None,
-            start_generation: None,
-            end_generation: None,
-            role: None,
-            updated_at: None,
+        Self::unchecked(id, parts)
+    }
+
+    /// Creates a minimal [`Artifact`], rejecting empty/whitespace IDs and empty
+    /// `parts` in both debug and release builds.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValidationError`] if `id` is empty or whitespace-only, or if
+    /// `parts` is empty.
+    pub fn try_new(id: impl Into<ArtifactId>, parts: Vec<Part>) -> Result<Self, ValidationError> {
+        let id = id.into();
+        if id.0.trim().is_empty() {
+            return Err(ValidationError::from_static(
+                "artifact_id",
+                "ArtifactId must not be empty or whitespace-only",
+            ));
         }
+        if parts.is_empty() {
+            return Err(ValidationError::from_static(
+                "parts",
+                "artifact must contain at least one part",
+            ));
+        }
+        Ok(Self::new(id, parts))
     }
 
     /// Returns the text of the first text [`Part`], or `None` if this artifact

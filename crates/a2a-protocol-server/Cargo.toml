@@ -108,7 +108,7 @@ grpc-tls = ["grpc", "crypto-aws-lc-rs", "tonic?/tls-aws-lc", "dep:rustls"]
 otel = ["tracing", "dep:opentelemetry", "dep:tracing-opentelemetry"]
 ## OTLP export: `Telemetry` — one entry point that exports traces, metrics and
 ## logs over OTLP/gRPC or OTLP/HTTP (protobuf), configured from the standard
-## `OTEL_*` environment — the `Langfuse` preset, and `init_otlp_pipeline`.
+## `OTEL_*` environment — and the `Langfuse` preset.
 ## HTTP export runs on this crate's hyper and rustls stack, not
 ## reqwest, on a private export thread. Off by default here;
 ## `a2a-protocol-sdk` turns it on.

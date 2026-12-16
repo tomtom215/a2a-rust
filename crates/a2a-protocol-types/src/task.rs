@@ -18,6 +18,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::Artifact;
+use crate::error::ValidationError;
 
 // ── TaskId ────────────────────────────────────────────────────────────────────
 
@@ -44,11 +45,14 @@ impl TaskId {
     ///
     /// # Errors
     ///
-    /// Returns an error if the input is empty or contains only whitespace.
-    pub fn try_new(s: impl Into<String>) -> Result<Self, &'static str> {
+    /// Returns a [`ValidationError`] if the input is empty or contains only whitespace.
+    pub fn try_new(s: impl Into<String>) -> Result<Self, ValidationError> {
         let s = s.into();
         if s.trim().is_empty() {
-            Err("TaskId must not be empty or whitespace-only")
+            Err(ValidationError::from_static(
+                "task_id",
+                "TaskId must not be empty or whitespace-only",
+            ))
         } else {
             Ok(Self(s))
         }
@@ -93,7 +97,7 @@ impl AsRef<str> for TaskId {
 ///
 /// Like [`TaskId`], IDs are compared as raw byte strings without Unicode
 /// normalization.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ContextId(pub String);
 
 impl ContextId {
@@ -110,11 +114,14 @@ impl ContextId {
     ///
     /// # Errors
     ///
-    /// Returns an error if the input is empty or contains only whitespace.
-    pub fn try_new(s: impl Into<String>) -> Result<Self, &'static str> {
+    /// Returns a [`ValidationError`] if the input is empty or contains only whitespace.
+    pub fn try_new(s: impl Into<String>) -> Result<Self, ValidationError> {
         let s = s.into();
         if s.trim().is_empty() {
-            Err("ContextId must not be empty or whitespace-only")
+            Err(ValidationError::from_static(
+                "context_id",
+                "ContextId must not be empty or whitespace-only",
+            ))
         } else {
             Ok(Self(s))
         }
@@ -226,15 +233,18 @@ impl std::fmt::Display for TaskView {
 }
 
 impl std::str::FromStr for TaskView {
-    type Err = String;
+    type Err = ValidationError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "TASK_VIEW_UNSPECIFIED" => Ok(Self::Unspecified),
             "TASK_VIEW_FULL" => Ok(Self::Full),
             "TASK_VIEW_SUMMARY" => Ok(Self::Summary),
-            other => Err(format!(
-                "invalid TaskView {other:?}: expected TASK_VIEW_UNSPECIFIED, TASK_VIEW_FULL, or TASK_VIEW_SUMMARY"
+            other => Err(ValidationError::new(
+                "view",
+                format!(
+                    "invalid TaskView {other:?}: expected TASK_VIEW_UNSPECIFIED, TASK_VIEW_FULL, or TASK_VIEW_SUMMARY"
+                ),
             )),
         }
     }
@@ -1048,12 +1058,9 @@ mod tests {
 
     #[test]
     fn task_id_try_new_empty_rejected() {
-        let id = TaskId::try_new("");
-        assert!(id.is_err());
-        assert_eq!(
-            id.unwrap_err(),
-            "TaskId must not be empty or whitespace-only"
-        );
+        let err = TaskId::try_new("").unwrap_err();
+        assert_eq!(err.field(), "task_id");
+        assert_eq!(err.reason(), "TaskId must not be empty or whitespace-only");
     }
 
     #[test]
@@ -1078,10 +1085,10 @@ mod tests {
 
     #[test]
     fn context_id_try_new_empty_rejected() {
-        let id = ContextId::try_new("");
-        assert!(id.is_err());
+        let err = ContextId::try_new("").unwrap_err();
+        assert_eq!(err.field(), "context_id");
         assert_eq!(
-            id.unwrap_err(),
+            err.reason(),
             "ContextId must not be empty or whitespace-only"
         );
     }

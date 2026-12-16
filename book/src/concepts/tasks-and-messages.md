@@ -320,9 +320,10 @@ let artifact = Artifact::new(
     "result-1",
     vec![Part::text("The answer is 42")],
 );
-// `Artifact::new` panics in debug builds on empty parts; `validate()` is the
-// fallible check for an artifact built another way (a struct literal, or one
-// you deserialized). A server refuses an artifact with no parts.
+// `Artifact::new` panics in both debug and release builds on empty parts;
+// use `Artifact::try_new` for fallible construction or `validate()` for an
+// artifact built another way (a struct literal, or one you deserialized). A
+// server refuses an artifact with no parts.
 artifact.validate().expect("artifact should be valid");
 ```
 

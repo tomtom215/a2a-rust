@@ -10,8 +10,7 @@
 //! `RestRouter`) under a [`ServeConfig`], and stops gracefully on a signal.
 //! It is one of the three listener shapes (ADR 0052); the gRPC and WebSocket
 //! dispatchers each have a `serve_with_shutdown` of their own that takes the
-//! same `ServeConfig` through `with_serve_config`. The free [`serve`] and
-//! [`serve_with_addr`] are deprecated: neither can be stopped.
+//! same `ServeConfig` through `with_serve_config`.
 //!
 //! # Example
 //!
@@ -180,55 +179,7 @@ impl<D: Dispatcher> Dispatcher for Arc<D> {
     }
 }
 
-// ── serve ────────────────────────────────────────────────────────────────────
-
-/// Starts an HTTP server that dispatches requests using the given dispatcher,
-/// and never stops.
-///
-/// Binds a TCP listener on `addr` and serves it with a [`Server`] under
-/// [`ServeConfig::default()`]. Once the listener is bound this function does
-/// not return, and dropping its future stops accepting without ending the
-/// work in flight or draining the connections.
-///
-/// Deprecated in 0.16.0 (ADR 0052), removed no earlier than 0.17.0. The same
-/// server, with a graceful stop:
-///
-/// ```rust,no_run
-/// # use a2a_protocol_server::dispatch::JsonRpcDispatcher;
-/// use a2a_protocol_server::serve::{Server, shutdown_signal};
-/// # async fn example(dispatcher: JsonRpcDispatcher) -> std::io::Result<()> {
-/// let report = Server::bind("127.0.0.1:3000")
-///     .await?
-///     .serve_with_shutdown(dispatcher, shutdown_signal())
-///     .await;
-/// if let Some(why) = report.refused {
-///     return Err(std::io::Error::other(why));
-/// }
-/// # Ok(())
-/// # }
-/// ```
-///
-/// # Errors
-///
-/// Returns [`std::io::Error`] if the TCP listener fails to bind. This is the
-/// only way the returned future completes.
-#[deprecated(
-    since = "0.16.0",
-    note = "it cannot be stopped: use `Server::bind(addr).await?.serve_with_shutdown(dispatcher, \
-            shutdown_signal())`; removed no earlier than 0.17.0"
-)]
-pub async fn serve(
-    addr: impl tokio::net::ToSocketAddrs,
-    dispatcher: impl Dispatcher,
-) -> std::io::Result<()> {
-    let server = Server::bind(addr).await?;
-    let report = server
-        .serve_with_shutdown(dispatcher, std::future::pending())
-        .await;
-    report
-        .refused
-        .map_or(Ok(()), |why| Err(std::io::Error::other(why)))
-}
+// ── Connection context ───────────────────────────────────────────────────────
 
 /// Marks a request whose connection this server's TLS terminated, for the
 /// telemetry that records `url.scheme` (`rpc_span::CardCall`).
@@ -312,35 +263,6 @@ fn service<D: Dispatcher>(
             Ok::<_, Infallible>(resp)
         }
     })
-}
-
-/// Starts an HTTP server on a background task and returns the bound
-/// [`SocketAddr`]. Nothing can stop the task.
-///
-/// Binds before entering the accept loop, spawns it, and returns the actual
-/// address (useful when binding to port `0`). It runs on a [`Server`] under
-/// [`ServeConfig::default()`].
-///
-/// Deprecated in 0.16.0 (ADR 0052), removed no earlier than 0.17.0: bind a
-/// [`Server`], read [`Server::local_addr`], and keep the task that runs
-/// [`Server::serve_with_shutdown`].
-///
-/// # Errors
-///
-/// Returns [`std::io::Error`] if the TCP listener fails to bind.
-#[deprecated(
-    since = "0.16.0",
-    note = "it cannot be stopped: bind a `Server`, read `local_addr()`, and spawn \
-            `serve_with_shutdown`; removed no earlier than 0.17.0"
-)]
-pub async fn serve_with_addr(
-    addr: impl tokio::net::ToSocketAddrs,
-    dispatcher: impl Dispatcher,
-) -> std::io::Result<SocketAddr> {
-    let server = Server::bind(addr).await?;
-    let local_addr = server.local_addr()?;
-    tokio::spawn(server.serve_with_shutdown(dispatcher, std::future::pending()));
-    Ok(local_addr)
 }
 
 /// Backoff to apply before retrying after a [`tokio::net::TcpListener::accept`]

@@ -13,7 +13,7 @@
 //!
 //! | Module | Contents |
 //! |---|---|
-//! | [`error`] | [`error::A2aError`], [`error::ErrorCode`], [`error::A2aResult`] |
+//! | [`error`] | [`error::A2aError`], [`error::ErrorCode`], [`error::ValidationError`], [`error::A2aResult`] |
 //! | [`task`] | [`task::Task`], [`task::TaskStatus`], [`task::TaskState`], ID newtypes |
 //! | [`message`] | [`message::Message`], [`message::Part`], [`message::PartContent`] |
 //! | [`method`] | [`method::Method`] — the eleven service methods, as one list |
@@ -209,7 +209,7 @@ pub use artifact::{Artifact, ArtifactId};
 pub use auth_rejection::{AuthRejection, AuthRejectionKind};
 pub use bytes::Bytes;
 pub use cipher::{AeadCipher, CipherFuture};
-pub use error::{A2aError, A2aResult, ErrorCode};
+pub use error::{A2aError, A2aResult, ErrorCode, ValidationError};
 pub use events::{
     StreamError, StreamResponse, TaskArtifactUpdateEvent, TaskMessageUpdateEvent,
     TaskStatusUpdateEvent,

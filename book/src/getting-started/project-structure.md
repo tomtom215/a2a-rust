@@ -132,7 +132,7 @@ This gives you:
 - Events: `StreamResponse`, `TaskStatusUpdateEvent`, `TaskArtifactUpdateEvent`
 - Agent card: `AgentCard`, `AgentInterface`, `AgentCapabilities`, `AgentSkill`
 - Params & responses: `MessageSendParams`, `TaskQueryParams`, `ListTasksParams`, `SendMessageResponse`, `TaskListResponse`
-- Errors & extensions: `A2aError`, `A2aResult`, `ClientError`, `ClientResult`, `ServerError`, `ServerResult`, `TaskFailureExt`
+- Errors & extensions: `A2aError`, `A2aResult`, `ValidationError`, `ClientError`, `ClientResult`, `ServerError`, `ServerResult`, `TaskFailureExt`
 - Client: `A2aClient`, `ClientBuilder`, `EventStream`, `RetryPolicy`, `RetryBudget`, `new_message_id`
 - Server: `AgentExecutor`, `RequestHandler`, `RequestHandlerBuilder`, `RequestContext`, `EventQueueWriter`, `EventEmitter`, `ArtifactChunk`, `Dispatcher`
 - Dispatchers: `JsonRpcDispatcher`, `RestDispatcher`, and `RestRouter` / `A2aRouter` (`axum` feature)
@@ -140,7 +140,7 @@ This gives you:
 - Discovery and auth: `resolve_agent_card`, `ApiKeyAuthInterceptor`, `BearerTokenAuthInterceptor`, `BearerAuthInterceptor`, `OAuth2ClientCredentials`, `StaticTokenProvider`, `TokenProvider`
 - Connection pooling & webhooks (default features): `HttpPool`, `HttpPoolBuilder` (`tls-rustls`), `WebhookReceiver`, `WebhookOutcome` (`webhook`)
 - Telemetry (opt-in `otlp` feature): `Telemetry`
-- Utilities: `Server`, `ServeConfig`, `shutdown_signal`, `RateLimitInterceptor`, `RateLimitConfig` (and the deprecated `serve` and `serve_with_addr`)
+- Utilities: `Server`, `ServeConfig`, `shutdown_signal`, `RateLimitInterceptor`, `RateLimitConfig`
 
 ## External Dependencies
 

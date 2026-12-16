@@ -3,17 +3,7 @@
 
 //! Tests for [`ClientConfig`](super::ClientConfig) and its defaults.
 
-// The defaults include the deprecated `preferred_bindings`, read here until
-// it is removed.
-#![allow(deprecated)]
-
 use super::*;
-
-#[test]
-fn default_config_has_jsonrpc_binding() {
-    let cfg = ClientConfig::default();
-    assert_eq!(cfg.preferred_bindings, vec![BINDING_JSONRPC]);
-}
 
 #[test]
 fn default_config_timeout() {
@@ -30,7 +20,6 @@ fn default_http_config_is_disabled_tls() {
 #[test]
 fn default_http_config_field_values() {
     let cfg = ClientConfig::default_http();
-    assert_eq!(cfg.preferred_bindings, vec![BINDING_JSONRPC]);
     assert_eq!(
         cfg.accepted_output_modes,
         vec!["text/plain", "application/json"]
@@ -49,7 +38,6 @@ fn default_http_config_field_values() {
 #[test]
 fn default_config_field_values() {
     let cfg = ClientConfig::default();
-    assert_eq!(cfg.preferred_bindings, vec![BINDING_JSONRPC]);
     assert_eq!(
         cfg.accepted_output_modes,
         vec!["text/plain", "application/json"]
@@ -101,7 +89,6 @@ fn binding_constants_values() {
 #[test]
 fn every_setter_sets_its_field() {
     let cfg = ClientConfig::default()
-        .with_preferred_bindings(vec!["GRPC".to_owned()])
         .with_accepted_output_modes(vec!["image/png".to_owned()])
         .with_history_length(Some(7))
         .with_return_immediately(true)
@@ -115,7 +102,6 @@ fn every_setter_sets_its_field() {
         .with_max_event_size(9)
         .with_tls(TlsConfig::Disabled)
         .with_tenant(Some("acme".to_owned()));
-    assert_eq!(cfg.preferred_bindings, vec!["GRPC".to_owned()]);
     assert_eq!(cfg.accepted_output_modes, vec!["image/png".to_owned()]);
     assert_eq!(cfg.history_length, Some(7));
     assert!(cfg.return_immediately);

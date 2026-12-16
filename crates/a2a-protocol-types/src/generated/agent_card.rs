@@ -8,10 +8,11 @@
 /// Declares a combination of a target URL, transport and protocol version for interacting with the agent.
 /// This allows agents to expose the same functionality over multiple protocol binding mechanisms.
 ///
-/// [`AgentInterface::jsonrpc`], [`AgentInterface::grpc`] and
-/// [`AgentInterface::rest`] take a URL and fill in the binding name and the
+/// [`AgentInterface::jsonrpc`], [`AgentInterface::grpc`], [`AgentInterface::rest`],
+/// and [`AgentInterface::websocket`] take a URL and fill in the binding name and
+/// the protocol version; [`AgentInterface::with_protocol_version`] overrides the
 /// protocol version; [`AgentInterface::new`] takes an arbitrary binding.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AgentInterface {
@@ -56,16 +57,18 @@ pub struct AgentInterface {
 ///
 /// # Construction
 ///
-/// Prefer [`AgentCard::new`] and the twelve `with_*` methods beside it over a
-/// struct literal: `new` takes the three things the type cannot invent — a
-/// name, a version, an interface — and defaults the rest. The card is not
-/// publishable yet: [`AgentCard::validate`], which the server's builder runs,
-/// also needs a description and one skill with a tag, which
-/// [`with_description`](AgentCard::with_description) and
-/// [`with_skill`](AgentCard::with_skill) add. `new` declares streaming
-/// (`capabilities.streaming` is `Some(true)`, since 0.16.0), because every
-/// binding this SDK serves streams; [`with_capabilities`](AgentCard::with_capabilities)
-/// replaces the capabilities.
+/// Prefer [`AgentCard::new`] and the `with_*` methods beside it over a struct
+/// literal: `new` takes the three things the type cannot invent — a name, a
+/// version, and one interface — and populates spec-valid defaults for
+/// `description`, `default_input_modes`, `default_output_modes`, and a default
+/// skill so [`AgentCard::validate`] succeeds immediately. Calling
+/// [`with_description`](AgentCard::with_description) updates the description, and
+/// the first [`with_skill`](AgentCard::with_skill) replaces the default skill
+/// placeholder (subsequent calls append; [`with_skills`](AgentCard::with_skills)
+/// replaces the entire list). `new` declares streaming
+/// (`capabilities.streaming` is `Some(true)`), because every binding this SDK
+/// serves streams; [`with_capabilities`](AgentCard::with_capabilities) replaces
+/// the capabilities.
 ///
 /// ```rust
 /// use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
@@ -77,11 +80,7 @@ pub struct AgentInterface {
 /// assert!(card.validate().is_ok());
 /// assert_eq!(card.capabilities.streaming, Some(true));
 /// ```
-///
-/// The builders live in `agent_card/builders.rs`. Three examples written in a
-/// single session on 2026-09-19 each hand-wrote a 38-to-45-line literal
-/// without finding them, which is what this section is here to prevent.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AgentCard {
@@ -165,7 +164,7 @@ pub struct AgentCard {
 }
 
 /// Represents the service provider of an agent.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AgentProvider {
@@ -181,7 +180,7 @@ pub struct AgentProvider {
 ///
 /// [`AgentCapabilities::none`] (also its `Default`) leaves every flag unset;
 /// the `with_*` methods set them.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AgentCapabilities {
@@ -207,9 +206,10 @@ pub struct AgentCapabilities {
 ///
 /// # Construction
 ///
-/// [`AgentSkill::new`] takes the id, name and description; tags, examples and
-/// the two mode lists are set by the `with_*` methods beside it.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// [`AgentSkill::new`] takes the id, name and description and seeds `tags` with
+/// `[id]` so the skill validates immediately; tags, examples and the two mode
+/// lists can be customized with the `with_*` methods beside it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AgentSkill {

@@ -255,3 +255,41 @@ async fn a_refused_completed_is_reported() {
     assert!(result.is_err());
     assert_eq!(queue.events().len(), 1);
 }
+
+/// Empty `parts` or blank `id` returns `InvalidParams` instead of panicking,
+/// and never writes any event (including `Completed` for `complete_with`).
+#[tokio::test]
+async fn invalid_artifact_inputs_return_invalid_params_without_writing() {
+    use a2a_protocol_types::error::ErrorCode;
+
+    let ctx = context();
+    let queue = Recording::default();
+    let emit = EventEmitter::new(&ctx, &queue);
+
+    let err = emit
+        .artifact("out", vec![], None, Some(true))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidParams);
+
+    let err = emit
+        .artifact("   ", vec![Part::text("x")], None, Some(true))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidParams);
+
+    let err = emit
+        .artifact_chunk("out", vec![], ArtifactChunk::whole())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidParams);
+
+    let err = emit.complete_with(vec![]).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidParams);
+
+    assert_eq!(
+        queue.events(),
+        [],
+        "rejected artifact calls must not write to the event queue"
+    );
+}

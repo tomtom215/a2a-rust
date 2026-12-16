@@ -24,7 +24,7 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust), an independent
 | `task` | `Task`, `TaskStatus`, `TaskState`, `TaskId`, `ContextId` | Unit of work lifecycle |
 | `message` | `Message`, `Part`, `MessageRole` | Communication with text/raw/url/data parts |
 | `artifact` | `Artifact`, `ArtifactId` | Discrete agent outputs |
-| `error` | `A2aError`, `ErrorCode`, `A2aResult` | Protocol errors (14 codes) |
+| `error` | `A2aError`, `ErrorCode`, `ValidationError`, `A2aResult` | Protocol and validation errors (15 codes) |
 | `jsonrpc` | `JsonRpcRequest`, `JsonRpcResponse` | JSON-RPC 2.0 envelope |
 | `events` | `StreamResponse`, `TaskStatusUpdateEvent`, `TaskArtifactUpdateEvent` | SSE streaming events |
 | `security` | `SecurityScheme`, `SecurityRequirement` | API Key, HTTP auth, OAuth 2.0, OpenID, mTLS |

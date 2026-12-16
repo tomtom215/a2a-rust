@@ -364,7 +364,15 @@ impl TokenExchange {
             "token endpoint",
         )?;
         let deadline = crate::deadline::tokio_from_now(self.request_timeout);
-        let req = self.build(request).await?;
+        #[cfg(feature = "signing")]
+        let assertion = match self.client_assertion {
+            Some(ref signer) => Some((signer.client_id(), signer.sign_assertion().await?)),
+            None => None,
+        };
+        #[cfg(feature = "signing")]
+        let req = self.build(request, assertion)?;
+        #[cfg(not(feature = "signing"))]
+        let req = self.build(request)?;
         let resp = tokio::time::timeout_at(deadline, self.client.request(req))
             .await
             .map_err(|_| ClientError::Timeout("token exchange timed out".into()))?
@@ -389,13 +397,15 @@ impl TokenExchange {
         })
     }
 
-    #[cfg_attr(not(feature = "signing"), allow(clippy::unused_async))]
-    async fn build(&self, request: &ExchangeRequest) -> ClientResult<hyper::Request<Full<Bytes>>> {
+    fn build(
+        &self,
+        request: &ExchangeRequest,
+        #[cfg(feature = "signing")] assertion: Option<(&str, zeroize::Zeroizing<String>)>,
+    ) -> ClientResult<hyper::Request<Full<Bytes>>> {
         let mut form = request.form();
         #[cfg(feature = "signing")]
-        let use_basic = if let Some(ref signer) = self.client_assertion {
-            let jwt = signer.sign_assertion().await?;
-            form.push(("client_id".to_owned(), signer.client_id().to_owned()));
+        let use_basic = if let Some((client_id, jwt)) = assertion {
+            form.push(("client_id".to_owned(), client_id.to_owned()));
             form.push((
                 "client_assertion_type".to_owned(),
                 super::JWT_BEARER_CLIENT_ASSERTION_TYPE.to_owned(),

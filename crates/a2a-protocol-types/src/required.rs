@@ -140,17 +140,14 @@ pub fn check_push_config(config: &TaskPushNotificationConfig) -> A2aResult<()> {
     Ok(())
 }
 
-/// Refuses an agent card [`AgentCard::validate`] or
-/// [`AgentCard::validate_security_schemes`] refuses: the rules a server
+/// Refuses an agent card [`AgentCard::validate`] refuses: the rules a server
 /// applies before it publishes one.
 ///
 /// # Errors
 ///
 /// `InvalidParams` with the rule the card breaks.
 pub fn check_card(card: &AgentCard) -> A2aResult<()> {
-    card.validate()
-        .and_then(|()| card.validate_security_schemes())
-        .map_err(A2aError::invalid_params)
+    card.validate().map_err(Into::into)
 }
 
 /// Refuses a status in `TASK_STATE_UNSPECIFIED`, or whose message lacks a

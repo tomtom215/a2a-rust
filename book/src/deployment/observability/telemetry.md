@@ -288,11 +288,10 @@ the protocol of every exporter in the process that is built without one, and
 Cargo's feature unification would impose that on an application's own
 exporters.
 
-## Older API: `init_otlp_pipeline` (deprecated in 0.16.0)
+## Migrating from `init_otlp_pipeline` (removed)
 
-`init_otlp_pipeline` and `init_otlp_pipeline_with_endpoint` predate
-`Telemetry` and were deprecated in 0.16.0; they remain deprecated in 0.17 for
-compatibility and should be migrated to `Telemetry`. They export **metrics only**,
+`init_otlp_pipeline` and `init_otlp_pipeline_with_endpoint` predated
+`Telemetry` and were removed after deprecation in 0.16.0. They exported **metrics only**,
 over **gRPC only**
 (`OTEL_EXPORTER_OTLP_PROTOCOL` has no effect on them), with no TLS of their own
 (an `https://` collector is not reachable), must be called from inside a Tokio

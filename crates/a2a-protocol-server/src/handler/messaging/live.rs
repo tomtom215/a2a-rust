@@ -300,7 +300,10 @@ impl RequestHandler {
                     .find(|a| a.id == update.artifact.id)
                     .cloned()
                     .unwrap_or_else(|| {
-                        Artifact::new(update.artifact.id.clone(), update.artifact.parts.clone())
+                        Artifact::unchecked(
+                            update.artifact.id.clone(),
+                            update.artifact.parts.clone(),
+                        )
                     });
                 existing_art.role = Some(role);
                 if let Err(a2a_err) =

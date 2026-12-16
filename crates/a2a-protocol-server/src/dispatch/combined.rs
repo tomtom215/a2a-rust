@@ -7,8 +7,8 @@
 //!
 //! Serving both bindings on one port took a hand-written hyper accept loop
 //! (about 25 lines, written three times in this repository's examples),
-//! because [`serve`](crate::serve::serve) and [`Server`](crate::serve::Server)
-//! take one [`Dispatcher`]. [`CombinedDispatcher`] is that one dispatcher.
+//! because [`Server`](crate::serve::Server)
+//! takes one [`Dispatcher`]. [`CombinedDispatcher`] is that one dispatcher.
 //!
 //! The two bindings' routes do not overlap, so the split is by route: a
 //! `POST` to the JSON-RPC path, and its CORS preflight (`OPTIONS`), go to
@@ -51,9 +51,13 @@ pub const DEFAULT_JSONRPC_PATH: &str = "/";
 /// # use std::sync::Arc;
 /// # use a2a_protocol_server::RequestHandler;
 /// use a2a_protocol_server::dispatch::CombinedDispatcher;
-/// use a2a_protocol_server::serve::serve;
+/// use a2a_protocol_server::serve::{Server, shutdown_signal};
 /// # async fn example(handler: Arc<RequestHandler>) -> std::io::Result<()> {
-/// serve("127.0.0.1:3000", CombinedDispatcher::new(handler)).await?;
+/// Server::bind("127.0.0.1:3000")
+///     .await?
+///     .serve_with_shutdown(CombinedDispatcher::new(handler), shutdown_signal())
+///     .await
+///     .into_result()?;
 /// # Ok(())
 /// # }
 /// ```

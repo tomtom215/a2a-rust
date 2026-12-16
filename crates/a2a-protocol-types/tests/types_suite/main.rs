@@ -10,6 +10,7 @@
     clippy::unreachable
 )]
 
+mod common_traits;
 mod corpus_json;
 mod debug_redaction;
 mod interop_a2a_go_security;

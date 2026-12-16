@@ -130,46 +130,6 @@ fn into_service_creates_server() {
     let _svc = dispatcher.into_service();
 }
 
-// ── serve_with_listener tests ───────────────────────────────────────────────
-
-// The deprecated entry point's own test, one of its only callers in the
-// workspace; removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
-#[tokio::test]
-async fn serve_with_listener_returns_correct_address() {
-    let handler = build_handler();
-    let dispatcher = GrpcDispatcher::new(handler, GrpcConfig::default());
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind listener");
-    let expected_addr = listener.local_addr().expect("local addr");
-
-    let addr = dispatcher
-        .serve_with_listener(listener)
-        .expect("serve_with_listener");
-
-    assert_eq!(addr, expected_addr);
-    assert!(addr.port() > 0, "should have a non-zero port");
-}
-
-// The deprecated entry point's own test, one of its only callers in the
-// workspace; removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
-#[tokio::test]
-async fn serve_with_addr_returns_bound_address() {
-    let handler = build_handler();
-    let dispatcher = GrpcDispatcher::new(handler, GrpcConfig::default());
-
-    let addr = dispatcher
-        .serve_with_addr("127.0.0.1:0")
-        .await
-        .expect("serve_with_addr");
-
-    assert_eq!(addr.ip(), std::net::Ipv4Addr::LOCALHOST);
-    assert!(addr.port() > 0, "should have a non-zero port");
-}
-
 // ── GrpcConfig Clone & Debug ────────────────────────────────────────────────
 
 #[test]
@@ -237,101 +197,23 @@ async fn multiple_dispatchers_from_same_handler() {
     assert_ne!(addr1.port(), addr2.port(), "should bind to different ports");
 }
 
-// ── `serve` actually serves ─────────────────────────────────────────────────
-//
-// Kills the mutant `replace GrpcDispatcher::serve -> std::io::Result<()> with
-// Ok(())`, which survived the 2026-08-13 sweep (run 31681284244). Every other
-// test in this file exercises `into_service`, `serve_with_listener` or config
-// builders; none called `serve`, so a `serve` that returned Ok(()) without
-// binding anything was indistinguishable from a working one.
-//
-// The assertion is deliberately at the wire level rather than "the future did
-// not resolve". Under the mutant `serve` returns `Ok(())` immediately and
-// nothing listens, so the connect fails; a bare `TcpStream::connect` would
-// therefore be enough to kill it. It goes one step further and completes the
-// HTTP/2 connection preface, because "a socket is open" and "an HTTP/2 server
-// is running on it" are different claims, and only the second is what `serve`
-// promises. Same byte-level approach the OTel pipeline check uses.
-//
-// Reserving a port and releasing it so `serve` can bind it leaves a window in
-// which another test in this binary, running in parallel, can take the same
-// port: `serve` then fails with `AddrInUse`, or the connect reaches the other
-// test's socket and is reset. It failed that way once on Windows
-// (2026-10-03, `ConnectionReset` reading the first frame). Those two outcomes
-// mean "lost the port", not "`serve` is broken", so they are retried with a
-// fresh port; every other outcome — including the mutant's, where nothing
-// ever listens — fails on the first attempt.
-#[tokio::test]
-async fn serve_binds_the_address_and_speaks_http2() {
-    const ATTEMPTS: usize = 3;
-    for attempt in 1..=ATTEMPTS {
-        match serve_and_read_first_frame().await {
-            Ok(header) => {
-                assert_eq!(
-                    header[3], 0x04,
-                    "first frame from the server must be SETTINGS (type 0x04); \
-                     got type {:#04x} — an open socket that is not an HTTP/2 server",
-                    header[3]
-                );
-                return;
-            }
-            Err(lost) if attempt < ATTEMPTS => {
-                eprintln!("attempt {attempt}: lost the reserved port ({lost}); retrying");
-            }
-            Err(lost) => panic!("lost the reserved port on all {ATTEMPTS} attempts: {lost}"),
-        }
-    }
-}
+// ── `serve_with_shutdown` speaks HTTP/2 ─────────────────────────────────────
 
-/// One attempt: reserve a port, `serve` on it, complete the HTTP/2 client
-/// preface and read the server's first frame header.
-///
-/// Returns `Err` only for the two signs that another socket took the port:
-/// `serve` failing to bind with `AddrInUse`, or the connection being reset or
-/// closed before a frame arrived. Panics on everything else.
-// The deprecated `serve`'s own test helper, its only caller in the workspace;
-// removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
-async fn serve_and_read_first_frame() -> Result<[u8; 9], String> {
+#[tokio::test]
+async fn serve_with_shutdown_binds_and_speaks_http2() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-    // Reserve an ephemeral port, then release it so `serve` can bind it.
-    // Deliberately not a fixed port: the TCK and the incident-response demo
-    // hold 9994-9999, 9897-9899 and 9200-9202, and a fixed port here would
-    // collide with them under a parallel local run.
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("reserve an ephemeral port");
-    let addr = probe.local_addr().expect("read reserved addr");
-    drop(probe);
-
+    let listener = loopback().await;
+    let addr = listener.local_addr().expect("read bound addr");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let dispatcher = GrpcDispatcher::new(build_handler(), GrpcConfig::default());
-    let server = tokio::spawn(async move { dispatcher.serve(addr).await });
+    let server = tokio::spawn(dispatcher.serve_with_shutdown(listener, async {
+        let _ = rx.await;
+    }));
 
-    // Retry: `serve` binds asynchronously, so the first connect can lose the
-    // race legitimately. Bounded so the mutant fails fast rather than hanging.
-    let mut stream = None;
-    for _ in 0..50 {
-        if let Ok(s) = tokio::net::TcpStream::connect(addr).await {
-            stream = Some(s);
-            break;
-        }
-        if server.is_finished() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    let Some(mut stream) = stream else {
-        // Nothing accepted. A `serve` that stopped because the port was taken
-        // lost the race; any other outcome means it never bound the port.
-        if server.is_finished()
-            && let Ok(Err(e)) = server.await
-            && e.kind() == std::io::ErrorKind::AddrInUse
-        {
-            return Err(format!("`serve` could not bind {addr}: {e}"));
-        }
-        panic!("nothing listening on {addr} after 1s — `serve` never bound it");
-    };
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("connect to bound gRPC listener");
 
     // Client connection preface, then an empty SETTINGS frame.
     stream
@@ -345,27 +227,22 @@ async fn serve_and_read_first_frame() -> Result<[u8; 9], String> {
 
     // The server's preface MUST begin with a SETTINGS frame (RFC 9113 §3.4).
     let mut header = [0_u8; 9];
-    let read = tokio::time::timeout(
+    tokio::time::timeout(
         std::time::Duration::from_secs(5),
         stream.read_exact(&mut header),
     )
     .await
-    .expect("server responded within 5s");
-    server.abort();
-    match read {
-        Ok(_) => Ok(header),
-        Err(e)
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::ConnectionReset
-                    | std::io::ErrorKind::ConnectionAborted
-                    | std::io::ErrorKind::UnexpectedEof
-            ) =>
-        {
-            Err(format!("connection to {addr} closed before a frame: {e}"))
-        }
-        Err(e) => panic!("read the server's first frame header: {e:?}"),
-    }
+    .expect("server responded within 5s")
+    .expect("read server SETTINGS frame header");
+    assert_eq!(
+        header[3], 0x04,
+        "first frame from the server must be SETTINGS (type 0x04); \
+         got type {:#04x}",
+        header[3]
+    );
+    drop(stream);
+    let _ = tx.send(());
+    let _ = server.await;
 }
 
 /// Opens a raw connection, sends the HTTP/2 client preface, and returns the
@@ -466,27 +343,6 @@ async fn without_max_connections_every_connection_is_served() {
     let (_first, first_served) = preface_answered(addr, std::time::Duration::from_secs(5)).await;
     let (_second, second_served) = preface_answered(addr, std::time::Duration::from_secs(5)).await;
     assert!(first_served && second_served, "no ceiling by default");
-}
-
-/// The deprecated `serve_with_listener` and `with_max_connections` keep the
-/// ceiling: the second peer waits while the first holds the only permit.
-/// Their own test, their only callers in the workspace; removed with them,
-/// no earlier than 0.17.0 (ADR 0052).
-#[tokio::test(flavor = "multi_thread")]
-#[allow(deprecated)]
-async fn the_deprecated_entry_point_keeps_the_ceiling() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let addr = GrpcDispatcher::new(build_handler(), GrpcConfig::default())
-        .with_max_connections(1)
-        .serve_with_listener(listener)
-        .expect("serves");
-    let (_first, first_served) = preface_answered(addr, std::time::Duration::from_secs(5)).await;
-    assert!(first_served, "the first connection is served");
-    let (_second, second_served) =
-        preface_answered(addr, std::time::Duration::from_millis(500)).await;
-    assert!(!second_served, "the second waits for the only permit");
 }
 
 #[cfg(feature = "grpc-tls")]

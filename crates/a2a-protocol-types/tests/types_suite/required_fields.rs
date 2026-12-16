@@ -84,13 +84,11 @@ fn a_card_missing_a_required_field_does_not_parse() {
 
 /// Present but empty, a security scheme's REQUIRED string parses: over gRPC
 /// an absent proto3 string arrives empty, so parsing cannot refuse it.
-/// `validate_security_schemes` does, naming the field.
+/// `AgentCard::validate` does, naming the field.
 #[test]
-fn an_empty_required_scheme_field_is_refused_by_validate_security_schemes() {
+fn an_empty_required_scheme_field_is_refused_by_validate() {
     let control: AgentCard = serde_json::from_value(full_card()).expect("the control parses");
-    control
-        .validate_security_schemes()
-        .expect("the control's schemes are valid");
+    control.validate().expect("the control's schemes are valid");
 
     for (path, named) in [
         (
@@ -132,8 +130,8 @@ fn an_empty_required_scheme_field_is_refused_by_validate_security_schemes() {
             .unwrap_or_else(|| panic!("no {path}")) = json!("");
         let card: AgentCard =
             serde_json::from_value(card).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let why = card.validate_security_schemes().expect_err(path);
-        assert!(why.contains(named), "{path}: {why}");
+        let why = card.validate().expect_err(path);
+        assert!(why.reason().contains(named), "{path}: {why}");
     }
 }
 

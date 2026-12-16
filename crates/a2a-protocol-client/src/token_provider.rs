@@ -654,7 +654,15 @@ impl OAuth2ClientCredentials {
             "token endpoint",
         )?;
 
-        let req = self.build_token_request().await?;
+        #[cfg(feature = "signing")]
+        let assertion = match self.client_assertion {
+            Some(ref signer) => Some((signer.client_id(), signer.sign_assertion().await?)),
+            None => None,
+        };
+        #[cfg(feature = "signing")]
+        let req = self.build_token_request(assertion)?;
+        #[cfg(not(feature = "signing"))]
+        let req = self.build_token_request()?;
         // One deadline for headers and body together. Until 2026-09-10 the
         // body read took a fresh `request_timeout` after the headers had
         // already spent one, so "the token-request timeout (default 30 s)"
@@ -739,8 +747,10 @@ impl OAuth2ClientCredentials {
 
     /// Builds the token-endpoint POST (form body + optional Basic auth header
     /// or RFC 7523 `private_key_jwt` client assertion).
-    #[cfg_attr(not(feature = "signing"), allow(clippy::unused_async))]
-    async fn build_token_request(&self) -> ClientResult<hyper::Request<Full<Bytes>>> {
+    fn build_token_request(
+        &self,
+        #[cfg(feature = "signing")] assertion: Option<(&str, zeroize::Zeroizing<String>)>,
+    ) -> ClientResult<hyper::Request<Full<Bytes>>> {
         let mut form: Vec<(String, String)> =
             vec![("grant_type".to_owned(), "client_credentials".to_owned())];
         if !self.scopes.is_empty() {
@@ -754,9 +764,8 @@ impl OAuth2ClientCredentials {
         }
 
         #[cfg(feature = "signing")]
-        let use_basic = if let Some(ref signer) = self.client_assertion {
-            let jwt = signer.sign_assertion().await?;
-            form.push(("client_id".to_owned(), signer.client_id().to_owned()));
+        let use_basic = if let Some((client_id, jwt)) = assertion {
+            form.push(("client_id".to_owned(), client_id.to_owned()));
             form.push((
                 "client_assertion_type".to_owned(),
                 JWT_BEARER_CLIENT_ASSERTION_TYPE.to_owned(),

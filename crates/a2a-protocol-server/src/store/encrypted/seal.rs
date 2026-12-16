@@ -711,7 +711,7 @@ fn shell(task: &Task) -> Task {
             artifacts
                 .iter()
                 .map(|a| {
-                    let mut shell = Artifact::new(a.id.clone(), placeholders(&a.parts));
+                    let mut shell = Artifact::unchecked(a.id.clone(), placeholders(&a.parts));
                     shell.extensions.clone_from(&a.extensions);
                     shell.start_generation = a.start_generation;
                     shell.end_generation = a.end_generation;

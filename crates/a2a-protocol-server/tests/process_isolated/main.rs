@@ -20,10 +20,6 @@
 mod card_request_telemetry;
 #[cfg(feature = "otel")]
 mod default_metrics;
-#[cfg(feature = "otlp")]
-mod otel_pipeline_default_endpoint;
-#[cfg(feature = "otlp")]
-mod otel_pipeline_tests;
 #[cfg(all(feature = "tls-rustls", feature = "tracing"))]
 mod ssl_cert_file_log;
 #[cfg(feature = "otel")]

@@ -320,13 +320,10 @@ impl ClientBuilder {
     ///
     /// # Why this exists
     ///
-    /// [`ClientConfig::preferred_bindings`] has documented exactly this since
-    /// it was introduced — *"the client tries each in order, selecting the
-    /// first one supported by the target agent's card"* — and nothing read the
-    /// field. `from_card` took `supported_interfaces.first()`, which is the
-    /// **agent's** first choice, inverting the preference the field describes.
-    /// A caller who ranked `GRPC` first and met a card listing
-    /// `[JSONRPC, GRPC]` silently got JSONRPC.
+    /// [`from_card`](Self::from_card) honours the agent card's declared
+    /// `supportedInterfaces` order (spec §8.3.2), which reflects the **agent's**
+    /// preference. Callers that want to apply their own client-side binding
+    /// preference pass an explicit ranking here instead.
     ///
     /// The remaining compatible interfaces are kept, in the same order, as
     /// fallbacks: [`build`](Self::build) moves to the next one when the chosen
@@ -339,9 +336,6 @@ impl ClientBuilder {
     /// or none for this SDK's A2A protocol major; the message lists what the
     /// card offers. Earlier releases accepted such a card with a warning, and
     /// it failed at the first call instead.
-    // Records the ranking in the deprecated `ClientConfig::preferred_bindings`
-    // for anyone reading it, until the field is removed.
-    #[allow(deprecated)]
     pub fn from_card_preferring(card: &AgentCard, preferences: &[String]) -> ClientResult<Self> {
         Self::from_card_with_versions(card, selection::default_supported_versions(), preferences)
     }
@@ -355,7 +349,6 @@ impl ClientBuilder {
     ///
     /// Returns [`ClientError::InvalidEndpoint`] if the card has no interfaces
     /// matching `supported_versions`.
-    #[allow(deprecated)]
     pub fn from_card_with_versions(
         card: &AgentCard,
         supported_versions: &[a2a_protocol_types::ProtocolVersion],
@@ -402,11 +395,6 @@ impl ClientBuilder {
             config: ClientConfig {
                 // Preserve tenant from AgentInterface for multi-tenancy (Java #772).
                 tenant,
-                // Record the ranking that actually chose the interface. Leaving
-                // this at the default would put the builder back in the state
-                // this method exists to fix: a `preferred_bindings` that does
-                // not describe the preference that was applied.
-                preferred_bindings: preferences.to_vec(),
                 protocol_version: negotiated_version,
                 ..ClientConfig::default()
             },
@@ -1407,10 +1395,8 @@ mod tests {
     }
 
     /// Spec §8.3.2: the card's order decides. A card listing HTTP+JSON before
-    /// JSON-RPC gets HTTP+JSON, with JSON-RPC kept as the fallback, and no
-    /// ranking is recorded because none was applied.
+    /// JSON-RPC gets HTTP+JSON, with JSON-RPC kept as the fallback.
     #[test]
-    #[allow(deprecated)] // reads `preferred_bindings`, deprecated in 0.15
     fn from_card_follows_the_cards_order() {
         let card = card_with(vec![
             iface(BINDING_HTTP_JSON, "http://localhost:3333"),
@@ -1435,7 +1421,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [BINDING_JSONRPC]
         );
-        assert_eq!(builder.config.preferred_bindings, Vec::<String>::new());
     }
 
     #[test]
@@ -1450,18 +1435,6 @@ mod tests {
             "an agent that speaks nothing the caller ranked is still worth \
              talking to; refusing to connect would be a worse answer"
         );
-    }
-
-    #[test]
-    #[allow(deprecated)] // reads `preferred_bindings`, deprecated in 0.15
-    fn the_applied_preference_is_recorded_in_the_built_config() {
-        // A config whose `preferred_bindings` does not describe the preference
-        // that was actually applied is the same defect one layer down.
-        let prefs = vec![BINDING_GRPC.to_owned(), BINDING_JSONRPC.to_owned()];
-        let builder = ClientBuilder::from_card_preferring(&jsonrpc_then_grpc(), &prefs)
-            .expect("from_card_preferring");
-
-        assert_eq!(builder.config.preferred_bindings, prefs);
     }
 
     // ── binding and endpoint move together ────────────────────────────────

@@ -297,7 +297,7 @@ mod conv {
                 .into_iter()
                 .map(Part::try_from)
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut art = Artifact::new(ArtifactId::new(id), parts);
+            let mut art = Artifact::unchecked(ArtifactId::new(id), parts);
             art.name = none_if_empty(a.name);
             art.description = none_if_empty(a.description);
             art.metadata = opt_struct_to_json(a.metadata)?;

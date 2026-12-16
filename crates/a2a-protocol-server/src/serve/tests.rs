@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Tests for [`serve`] and [`serve_with_addr`].
+//! Tests for [`Server`] and accept-loop helpers.
 
 use super::*;
 
@@ -36,14 +36,16 @@ impl Dispatcher for MockDispatcher {
     }
 }
 
-// The deprecated free function's own test, one of its only callers in the
-// workspace; removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
 #[tokio::test]
-async fn serve_with_addr_returns_bound_address() {
-    let addr = serve_with_addr("127.0.0.1:0", MockDispatcher)
+async fn server_bind_returns_bound_address() {
+    let server = Server::bind("127.0.0.1:0")
         .await
         .expect("server should bind");
+    let addr = server.local_addr().expect("local_addr");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(server.serve_with_shutdown(MockDispatcher, async {
+        let _ = rx.await;
+    }));
 
     assert_ne!(addr.port(), 0, "should bind to a real port");
     assert!(addr.ip().is_loopback());
@@ -57,16 +59,21 @@ async fn serve_with_addr_returns_bound_address() {
 
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(&body[..], b"ok");
+
+    let _ = tx.send(());
+    let _ = handle.await;
 }
 
-// The deprecated free function's own test, one of its only callers in the
-// workspace; removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
 #[tokio::test]
-async fn serve_with_addr_handles_multiple_connections() {
-    let addr = serve_with_addr("127.0.0.1:0", MockDispatcher)
+async fn server_handles_multiple_connections() {
+    let server = Server::bind("127.0.0.1:0")
         .await
         .expect("server should bind");
+    let addr = server.local_addr().expect("local_addr");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(server.serve_with_shutdown(MockDispatcher, async {
+        let _ = rx.await;
+    }));
 
     let client = Client::builder(TokioExecutor::new()).build_http::<Empty<Bytes>>();
 
@@ -78,6 +85,9 @@ async fn serve_with_addr_handles_multiple_connections() {
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&body[..], b"ok", "request {i} returned unexpected body");
     }
+
+    let _ = tx.send(());
+    let _ = handle.await;
 }
 
 /// Kills `delete !` in both accept loops — now a single `!` inside
@@ -124,35 +134,33 @@ async fn backoff_pauses_only_on_fd_exhaustion() {
 }
 
 /// A peer that never finishes its headers is cut off by the default
-/// header-read timeout on `serve_with_addr`, which until 2026-10-18 ran
-/// an accept loop with no hyper timer and so no header timeout at all.
+/// header-read timeout on [`Server`].
 ///
 /// On the real clock, so it takes the full 30-second default. Two paused-clock
 /// versions failed on macOS CI. Auto-advance jumps to the next timer whether
 /// or not a loopback readiness event has arrived (see
-/// `graceful/idle/tests.rs`). The first lost to the client's own timeout;
-/// the second, with no client timer, lost to the server's: run 39308035477
-/// closed after 103.7 virtual seconds, so the server read the partial
-/// headers only after the clock had jumped. A real socket is what this test
-/// is about, so the clock has to be real too.
+/// `graceful/idle/tests.rs`). A real socket is what this test is about, so
+/// the clock has to be real too.
 ///
 /// The two defaults tell the outcomes apart: with the header timeout the
 /// connection closes at about 30 s; without it, the 75 s idle timeout would,
 /// and the 40 s ceiling (inside nextest's 45 s limit) fails first.
-// The deprecated free function's own test, one of its only callers in the
-// workspace; removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
 #[tokio::test]
-async fn serve_with_addr_cuts_off_a_peer_that_never_finishes_its_headers() {
+async fn server_cuts_off_a_peer_that_never_finishes_its_headers() {
     use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const CEILING: Duration = Duration::from_secs(40);
     assert!(DEFAULT_HEADER_READ_TIMEOUT < CEILING && CEILING < DEFAULT_IDLE_TIMEOUT);
 
-    let addr = serve_with_addr("127.0.0.1:0", MockDispatcher)
+    let server = Server::bind("127.0.0.1:0")
         .await
         .expect("server should bind");
+    let addr = server.local_addr().expect("local_addr");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(server.serve_with_shutdown(MockDispatcher, async {
+        let _ = rx.await;
+    }));
     // Before the connect: the header timer may start at accept, and the
     // lower bound must not count from after it.
     let started = Instant::now();
@@ -164,10 +172,12 @@ async fn serve_with_addr_cuts_off_a_peer_that_never_finishes_its_headers() {
     let mut sink = Vec::new();
     let closed = tokio::time::timeout(CEILING, sock.read_to_end(&mut sink)).await;
     let elapsed = started.elapsed();
+    let _ = tx.send(());
+    let _ = handle.await;
     assert!(
         closed.is_ok(),
         "a half-sent request was held open for {CEILING:?}, past the \
-         {DEFAULT_HEADER_READ_TIMEOUT:?} header timeout: serve_with_addr is not \
+         {DEFAULT_HEADER_READ_TIMEOUT:?} header timeout: Server is not \
          applying it"
     );
     assert!(
@@ -175,64 +185,6 @@ async fn serve_with_addr_cuts_off_a_peer_that_never_finishes_its_headers() {
         "closed after {elapsed:?}, before the {DEFAULT_HEADER_READ_TIMEOUT:?} \
          header timeout: something dropped it rather than timing it out"
     );
-}
-
-/// Kills `replace serve -> std::io::Result<()> with Ok(())`.
-///
-/// Every other test in this module drives `serve_with_addr`, a different
-/// function. `serve` itself was never called, so a body that bound nothing
-/// and returned success was indistinguishable from a working one.
-// The deprecated free function's own test, one of its only callers in the
-// workspace; removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
-#[tokio::test]
-async fn serve_binds_and_answers_requests() {
-    // Reserve an ephemeral port and release it: `serve` takes an address
-    // rather than a listener, so it needs a concrete one to bind.
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("reserve a port");
-    let addr = probe.local_addr().expect("addr");
-    drop(probe);
-
-    let server = tokio::spawn(async move { serve(addr, MockDispatcher).await });
-
-    // Binding is asynchronous, so the first connect can lose the race
-    // legitimately. Bounded, so the mutant fails fast rather than hanging.
-    let client = Client::builder(TokioExecutor::new()).build_http::<Empty<Bytes>>();
-    let mut last_err = None;
-    let mut response = None;
-    for _ in 0..50 {
-        match client
-            .get(format!("http://{addr}/").parse().expect("uri"))
-            .await
-        {
-            Ok(resp) => {
-                response = Some(resp);
-                break;
-            }
-            Err(e) => {
-                last_err = Some(e);
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        }
-    }
-
-    let resp = response.unwrap_or_else(|| {
-        panic!(
-            "nothing served on {addr} after ~1s; `serve` never bound it. \
-             last error: {last_err:?}"
-        )
-    });
-    assert_eq!(
-        resp.status(),
-        200,
-        "the dispatcher's response must come back"
-    );
-    let body = resp.into_body().collect().await.expect("body").to_bytes();
-    assert_eq!(&body[..], b"ok", "the body must come from MockDispatcher");
-
-    server.abort();
 }
 
 // ── Arc<D> is a Dispatcher ───────────────────────────────────────────────────

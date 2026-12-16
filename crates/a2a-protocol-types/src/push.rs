@@ -91,7 +91,7 @@ impl TaskPushNotificationConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error string if:
+    /// Returns a [`ValidationError`](crate::error::ValidationError) if:
     /// - The URL is empty or uses an unsupported scheme
     /// - The task ID is present but empty (an *absent* task ID is valid on
     ///   the wire; whether it is required depends on context — e.g. the
@@ -99,21 +99,32 @@ impl TaskPushNotificationConfig {
     ///
     /// Note: `http` URLs are accepted for development/testing environments.
     /// Production deployments should enforce HTTPS.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), crate::error::ValidationError> {
+        use crate::error::ValidationError;
+
         if self.url.is_empty() {
-            return Err("push notification URL must not be empty".into());
+            return Err(ValidationError::from_static(
+                "url",
+                "push notification URL must not be empty",
+            ));
         }
         let valid_scheme = self.url.split_once("://").is_some_and(|(scheme, _)| {
             scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
         });
         if !valid_scheme {
-            return Err(format!(
-                "push notification URL must use http:// or https:// scheme: {}",
-                self.url
+            return Err(ValidationError::new(
+                "url",
+                format!(
+                    "push notification URL must use http:// or https:// scheme: {}",
+                    self.url
+                ),
             ));
         }
         if self.task_id.as_deref() == Some("") {
-            return Err("push notification task_id must not be empty".into());
+            return Err(ValidationError::from_static(
+                "task_id",
+                "push notification task_id must not be empty",
+            ));
         }
         Ok(())
     }
@@ -229,28 +240,35 @@ mod tests {
     fn validate_rejects_empty_url() {
         let cfg = TaskPushNotificationConfig::new("task-1", "");
         let err = cfg.validate().unwrap_err();
-        assert!(err.contains("must not be empty"), "got: {err}");
+        assert_eq!(err.field(), "url");
+        assert!(err.reason().contains("must not be empty"), "got: {err}");
     }
 
     #[test]
     fn validate_rejects_non_http_scheme() {
         let cfg = TaskPushNotificationConfig::new("task-1", "ftp://example.com/webhook");
         let err = cfg.validate().unwrap_err();
-        assert!(err.contains("http:// or https://"), "got: {err}");
+        assert_eq!(err.field(), "url");
+        assert!(err.reason().contains("http:// or https://"), "got: {err}");
     }
 
     #[test]
     fn validate_rejects_bare_string() {
         let cfg = TaskPushNotificationConfig::new("task-1", "example.com/webhook");
         let err = cfg.validate().unwrap_err();
-        assert!(err.contains("http:// or https://"), "got: {err}");
+        assert_eq!(err.field(), "url");
+        assert!(err.reason().contains("http:// or https://"), "got: {err}");
     }
 
     #[test]
     fn validate_rejects_empty_task_id() {
         let cfg = TaskPushNotificationConfig::new("", "https://example.com/webhook");
         let err = cfg.validate().unwrap_err();
-        assert!(err.contains("task_id must not be empty"), "got: {err}");
+        assert_eq!(err.field(), "task_id");
+        assert!(
+            err.reason().contains("task_id must not be empty"),
+            "got: {err}"
+        );
     }
 
     #[test]

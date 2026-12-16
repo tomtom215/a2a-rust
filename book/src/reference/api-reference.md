@@ -352,7 +352,7 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | `subscribe_to_task(id)` | `EventStream` | Re-subscribe to task events |
 | `follow_task(id, poll_every)` | `TaskFollow` | Follow a task to its end: subscribe when the agent streams, poll `GetTask` when it does not (§7.6.2) |
 | `subscribe_to_task_from(id, last_event_id)` | `EventStream` | Resume a broken stream from its last SSE `id:` (sends `Last-Event-ID`) |
-| `create_push_config(config)` | `TaskPushNotificationConfig` | Create push config (`set_push_config(config)` is a deprecated alias since 0.16.0) |
+| `create_push_config(config)` | `TaskPushNotificationConfig` | Create push config |
 | `get_push_config(task_id, id)` | `TaskPushNotificationConfig` | Get push config |
 | `list_push_configs(params)` | `ListPushConfigsResponse` | List push configs |
 | `delete_push_config(task_id, id)` | `()` | Delete push config |
@@ -428,7 +428,7 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | `push` | Push notification configuration storage and delivery |
 | `rate_limit` | Fixed-window rate limiter as a `ServerInterceptor` |
 | `request_context` | Request context passed to the `AgentExecutor` |
-| `serve` | `Server`, `ServeConfig`, `ServeReport`, `Dispatcher`, `shutdown_signal` (and the deprecated `serve()`, `serve_with_addr`) |
+| `serve` | `Server`, `ServeConfig`, `ServeReport`, `Dispatcher`, `shutdown_signal` |
 | `steering` | Steering a running task (ADR 0036): `SteeringConfig`, set with `RequestHandlerBuilder::with_steering`, bounds the inbox and the message size; `Inbox` is what `RequestContext::inbox` gives an executor, and `Steered` a message in it |
 | `store` | Task storage backend |
 | `skills` | Agent Skills in the tool loop: `SkillCatalog`, `SkillsConfig`, `SkillSource` and the two tools; scripts are never run (`skills` feature, ADR 0035) |
@@ -523,8 +523,6 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | Name | Description |
 |------|-------------|
 | `Server` | A bound listener that has not started accepting yet; binding is separated from serving so the caller can learn the address. `serve_with_shutdown(dispatcher, signal)` serves any `Dispatcher`, the axum `RestRouter` included (ADR 0052) |
-| `serve(addr, dispatcher) -> io::Result<()>` | Deprecated since 0.16.0 (removed no earlier than 0.17.0): binds and drives the accept loop until the future is dropped; use `Server` |
-| `serve_with_addr(addr, dispatcher) -> io::Result<SocketAddr>` | Deprecated since 0.16.0 (removed no earlier than 0.17.0): binds, spawns the accept loop with no way to stop it, returns the bound `SocketAddr`; use `Server` |
 | `ServeConfig` | Limits applied to a `Server`; `ServeConfig::production()` makes it refuse plaintext beyond loopback and a binding the agent card does not declare (ADR 0025) |
 | `ServeReport` | What a shutdown did — `Server::serve_with_shutdown`, or the gRPC and WebSocket dispatchers' `serve_with_shutdown`: connections accepted, drained or abandoned, and (with a handler-backed dispatcher) the `InFlightReport` for its tasks; `refused` says why a `ServeConfig::production()` server declined to start |
 | `shutdown_signal() -> impl Future<Output = ()>` | Resolves on SIGTERM or SIGINT (Ctrl-C on non-Unix); pass it to `Server::serve_with_shutdown` so a pod stop drains in-flight work, returns from `main`, and lets a live `Telemetry` guard flush |
@@ -604,7 +602,7 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | `DynamicAgentCardHandler` | Dynamic agent card with producer |
 | `HotReloadAgentCardHandler` | Agent card with live reloading |
 | `HeaderTenantResolver` | `TenantResolver` that reads a configurable request header |
-| `BearerTokenTenantResolver` | `TenantResolver` that takes the `Authorization: Bearer` token as the tenant (a digest of it), or what a `with_mapper` closure makes of it; `default()` (and the deprecated `new()`) names the unverified token by its digest (`tenant_resolver::tenant_id_for_token`), so use `with_mapper` with a closure that verifies the token |
+| `BearerTokenTenantResolver` | `TenantResolver` that maps the `Authorization: Bearer` token via `with_mapper` / `with_async_mapper`, or (via `default()`) hashes the unverified token by its SHA-256 digest; prefer `ClaimsTenantResolver` or `with_mapper` / `with_async_mapper` over verified tokens |
 | `PathSegmentTenantResolver` | `TenantResolver` that parses tenant from a configurable path segment |
 | `RateLimitInterceptor` | Per-caller rate limiting interceptor |
 | `PostgresRateLimitCounter` | A `RateLimitCounter` backed by a PostgreSQL table (`postgres` feature) |

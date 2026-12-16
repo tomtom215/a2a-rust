@@ -13,7 +13,7 @@
 //! 1. Implement [`AgentExecutor`] with your agent logic.
 //! 2. Build a [`RequestHandler`] via [`RequestHandlerBuilder`].
 //! 3. Serve a [`JsonRpcDispatcher`] or [`RestDispatcher`] with [`Server::bind`](serve::Server::bind)
-//!    and `serve_with_shutdown(dispatcher, shutdown_signal())` (or [`serve()`] for a demo).
+//!    and `serve_with_shutdown(dispatcher, shutdown_signal())`.
 //!
 //! # Embedding in an existing server
 //!
@@ -62,7 +62,7 @@
 //! | [`streaming`] | Event queues, SSE response builder |
 //! | [`push`] | Push config store, push sender |
 //! | [`agent_card`] | Static/dynamic agent card handlers |
-//! | [`serve`](mod@serve) | [`Server`], [`ServeConfig`], [`Dispatcher`], [`shutdown_signal`] (and the deprecated [`serve()`](serve::serve), [`serve_with_addr`]) |
+//! | [`serve`](mod@serve) | [`Server`], [`ServeConfig`], [`Dispatcher`], [`shutdown_signal`] |
 //! | [`dispatch`] | [`JsonRpcDispatcher`], [`RestDispatcher`], [`CombinedDispatcher`] (both on one listener), `GrpcDispatcher` (`grpc` feature), `WebSocketDispatcher` (`websocket` feature) |
 //! | [`interceptor`] | [`ServerInterceptor`], [`ServerInterceptorChain`] |
 //! | [`auth`] | [`ApiKeyAuthInterceptor`], [`BearerTokenAuthInterceptor`], `JwtAuthInterceptor` (`auth-jwt` feature), `MutualTlsAuthInterceptor` (`tls-rustls` or `grpc-tls`) |
@@ -74,7 +74,7 @@
 //! | [`tenant_config`] | [`PerTenantConfig`], [`TenantLimits`] |
 //! | [`plugin`] | [`Plugin`], [`ContentInterceptor`], [`StreamFilter`] |
 //! | [`audit_hook`] | [`AuditSink`], [`AuditProfileMeta`] |
-//! | `otel` | `OtelMetrics`, `OtelMetricsBuilder` (`otel` feature); `Telemetry`, `init_otlp_pipeline` (`otlp` feature) |
+//! | `otel` | `OtelMetrics`, `OtelMetricsBuilder` (`otel` feature); `Telemetry` (`otlp` feature) |
 //!
 //! # Axum integration
 //!
@@ -262,11 +262,7 @@ pub use rate_limit::{
 };
 pub use request_context::RequestContext;
 pub use rpc_span::{BindingSpan, CustomBinding, StreamEnd, StreamOutcome};
-// The two free functions are deprecated (ADR 0052); re-exported here until
-// they are removed, no earlier than 0.17.0.
 pub use serve::{Dispatcher, ServeConfig, ServeReport, Server, shutdown_signal};
-#[allow(deprecated)]
-pub use serve::{serve, serve_with_addr};
 pub use steering::{Inbox, Steered, SteeringConfig};
 pub use store::{
     ArtifactBlobStore, ArtifactOffloadPolicy, BlobRef, CompositeTaskStore, EventBus, EventLog,

@@ -9,20 +9,6 @@ use std::time::Duration;
 use super::{ClientConfig, TlsConfig};
 
 impl ClientConfig {
-    /// Sets [`preferred_bindings`](Self::preferred_bindings), which nothing
-    /// reads; see the field.
-    #[must_use]
-    #[deprecated(
-        since = "0.15.0",
-        note = "nothing reads `preferred_bindings`: `from_card` follows the card's interface \
-                order (spec §8.3.2); pass a ranking to `ClientBuilder::from_card_preferring`"
-    )]
-    #[allow(deprecated)]
-    pub fn with_preferred_bindings(mut self, bindings: Vec<String>) -> Self {
-        self.preferred_bindings = bindings;
-        self
-    }
-
     /// Sets the MIME types advertised in `acceptedOutputModes`.
     #[must_use]
     pub fn with_accepted_output_modes(mut self, modes: Vec<String>) -> Self {

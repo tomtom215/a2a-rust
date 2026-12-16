@@ -177,20 +177,10 @@ enum BearerMapper {
 /// has not verified: `sha256:` and the first 16 bytes of the token's SHA-256
 /// digest as lowercase hex (39 characters).
 ///
-/// **Deprecated:** hashing a raw bearer token ties tenant partitions to a
-/// specific token value and strands tasks whenever `OAuth2` tokens rotate or
-/// refresh. Prefer [`ClaimsTenantResolver`] (reading verified claims attached
-/// by an authentication interceptor) or
-/// [`BearerTokenTenantResolver::with_async_mapper`] backed by an IdP/directory
-/// lookup.
-#[deprecated(
-    since = "0.18.0",
-    note = "hashing an unverified bearer token strands tasks on OAuth2 rotation; use \
-            ClaimsTenantResolver over verified CallContext::principal_claims or \
-            BearerTokenTenantResolver::with_async_mapper"
-)]
-#[must_use]
-pub fn tenant_id_for_token(token: &str) -> String {
+/// Kept private for [`BearerTokenTenantResolver::default()`]; callers should
+/// prefer [`ClaimsTenantResolver`] over verified principal claims or
+/// [`BearerTokenTenantResolver::with_async_mapper`].
+fn tenant_id_for_token(token: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = Sha256::digest(token.as_bytes());
     let mut id = String::with_capacity("sha256:".len() + 32);
@@ -211,10 +201,9 @@ pub fn tenant_id_for_token(token: &str) -> String {
 /// `JwtAuthInterceptor` or SPIFFE SVIDs should read verified claims via
 /// [`ClaimsTenantResolver`] rather than re-parsing raw bearer headers.
 ///
-/// [`Default`] (and the deprecated [`new`](Self::new)) derive the tenant by
-/// hashing the **unverified** bearer token, which both trusts client input and
-/// strands tasks whenever `OAuth2` access tokens rotate. Use
-/// [`with_mapper`](Self::with_mapper) or
+/// [`Default`] derives the tenant by hashing the **unverified** bearer token,
+/// which both trusts client input and strands tasks whenever `OAuth2` access
+/// tokens rotate. Use [`with_mapper`](Self::with_mapper) or
 /// [`with_async_mapper`](Self::with_async_mapper) for opaque tokens that
 /// require introspection or directory lookups.
 #[derive(Default)]
@@ -231,18 +220,6 @@ impl std::fmt::Debug for BearerTokenTenantResolver {
 }
 
 impl BearerTokenTenantResolver {
-    /// Creates a resolver that uses a digest of the unverified bearer token as
-    /// the tenant ID. Equal to [`Default`].
-    #[deprecated(
-        since = "0.16.0",
-        note = "the tenant is hashed from an unverified bearer token and strands tasks on \
-                OAuth2 rotation; use `ClaimsTenantResolver`, `with_mapper`, or `with_async_mapper`"
-    )]
-    #[must_use]
-    pub const fn new() -> Self {
-        Self { mapper: None }
-    }
-
     /// Creates a resolver with a synchronous mapping function.
     ///
     /// The mapper receives the bearer token (without the `Bearer ` prefix) and
@@ -291,7 +268,6 @@ impl TenantResolver for BearerTokenTenantResolver {
             match &self.mapper {
                 Some(BearerMapper::Sync(mapper)) => mapper(token),
                 Some(BearerMapper::Async(mapper)) => mapper(token.to_owned()).await,
-                #[allow(deprecated)]
                 None => Some(tenant_id_for_token(token)),
             }
         })

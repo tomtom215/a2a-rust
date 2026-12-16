@@ -197,7 +197,7 @@ pub fn artifact_from_v01_json(
                 .map(|i| format!("artifact-{i}"))
         })
         .unwrap_or_else(|| format!("artifact-{fallback_index}"));
-    let mut art = Artifact::new(ArtifactId::new(id), parts);
+    let mut art = Artifact::unchecked(ArtifactId::new(id), parts);
     art.name = obj.get("name").and_then(Value::as_str).map(str::to_owned);
     art.description = obj
         .get("description")

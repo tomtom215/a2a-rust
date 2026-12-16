@@ -11,7 +11,7 @@
 /// representation (its presence is shown, its value is not) so it cannot leak
 /// into logs via `{:?}`. Serialization is unaffected — the real value is still
 /// sent on the wire.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AuthenticationInfo {
@@ -30,7 +30,7 @@ pub struct AuthenticationInfo {
 /// (presence shown, value hidden), as is any `credentials` inside
 /// `authentication`, so a `{:?}` of a config tree cannot leak the shared
 /// secret into logs. Serialization is unaffected.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskPushNotificationConfig {

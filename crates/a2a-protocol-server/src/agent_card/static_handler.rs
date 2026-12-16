@@ -64,8 +64,8 @@ impl StaticAgentCardHandler {
     /// # Errors
     ///
     /// [`ServerError::InvalidParams`](crate::error::ServerError::InvalidParams)
-    /// if the card is not one a server may publish ([`AgentCard::validate`],
-    /// [`AgentCard::validate_security_schemes`]), as `build()`, hot reload
+    /// if the card is not one a server may publish ([`AgentCard::validate`]),
+    /// as `build()`, hot reload
     /// and the dynamic handler refuse it; until 2026-10-13 a card handed to
     /// this handler directly was served unchecked. Another
     /// [`ServerError`](crate::error::ServerError) if serialization fails.

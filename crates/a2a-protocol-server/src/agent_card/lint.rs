@@ -183,17 +183,14 @@ pub fn card_credentials(card: &AgentCard) -> Vec<String> {
 }
 
 /// Whether a server may publish `card`: what the specification requires of
-/// it ([`AgentCard::validate`], [`AgentCard::validate_security_schemes`])
+/// it ([`AgentCard::validate`])
 /// and no credential in it ([`card_credentials`]). Every path that serves a
 /// card checks this: the builder, the static, dynamic and hot-reload
 /// handlers, and per-caller extended cards.
 ///
 /// [`AgentCard::validate`]: a2a_protocol_types::agent_card::AgentCard::validate
-/// [`AgentCard::validate_security_schemes`]: a2a_protocol_types::agent_card::AgentCard::validate_security_schemes
 pub(crate) fn publishable(card: &AgentCard) -> Result<(), String> {
-    card.validate()
-        .and_then(|()| card.validate_security_schemes())
-        .map_err(str::to_owned)?;
+    card.validate().map_err(|err| err.to_string())?;
     let leaked = card_credentials(card);
     if leaked.is_empty() {
         Ok(())

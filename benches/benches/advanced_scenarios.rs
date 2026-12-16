@@ -128,10 +128,6 @@ fn bench_tenant_resolver(c: &mut Criterion) {
 
 // ── Agent card hot-reload ───────────────────────────────────────────────────
 
-// `update` is deprecated for `try_update` (0.15), which also validates the
-// card. The swap benchmarks keep measuring the replacement alone, so their
-// recorded series stays comparable.
-#[allow(deprecated)]
 fn bench_agent_card_hot_reload(c: &mut Criterion) {
     let mut group = c.benchmark_group("advanced/agent_card_hot_reload");
     group.throughput(Throughput::Elements(1));
@@ -154,7 +150,9 @@ fn bench_agent_card_hot_reload(c: &mut Criterion) {
         let mut toggle = false;
         b.iter(|| {
             let new_card = if toggle { &card_a } else { &card_b };
-            handler.update(new_card.clone());
+            handler
+                .try_update(new_card.clone())
+                .expect("benchmark card is valid");
             let current = handler.current();
             debug_assert!(current.url.is_some());
             toggle = !toggle;
@@ -165,7 +163,9 @@ fn bench_agent_card_hot_reload(c: &mut Criterion) {
     group.bench_function("swap_complex_card", |b| {
         let complex = fixtures::complex_agent_card("https://bench.example.com", 100);
         b.iter(|| {
-            handler.update(std::hint::black_box(complex.clone()));
+            handler
+                .try_update(std::hint::black_box(complex.clone()))
+                .expect("complex benchmark card is valid");
         });
     });
 

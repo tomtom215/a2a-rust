@@ -68,7 +68,7 @@ fn an_empty_catalog_has_no_prompt_no_tools_and_no_card_entries() {
     assert_eq!(catalog.prompt(), None);
     #[cfg(feature = "tool-loop")]
     assert_eq!(catalog.tools().len(), 0);
-    assert!(catalog.agent_skills().is_empty());
+    assert_eq!(catalog.agent_skills(), []);
     assert!(!catalog.has_resources());
 }
 

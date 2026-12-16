@@ -50,6 +50,7 @@ use std::cell::RefCell;
 ///
 /// Each thread gets its own buffer via `thread_local!`. There is no
 /// cross-thread contention. The buffer is never shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SerBuffer;
 
 thread_local! {

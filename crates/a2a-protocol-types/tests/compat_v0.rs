@@ -26,10 +26,12 @@ use a2a_protocol_types::compat::v03::rest;
 use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
 use a2a_protocol_types::extensions::AgentExtension;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part, PartContent};
+#[cfg(feature = "proto")]
 use a2a_protocol_types::params::{
     CancelTaskParams, DeletePushConfigParams, GetPushConfigParams, ListPushConfigsParams,
-    MessageSendParams, SendMessageConfiguration, TaskIdParams, TaskQueryParams,
+    TaskIdParams, TaskQueryParams,
 };
+use a2a_protocol_types::params::{MessageSendParams, SendMessageConfiguration};
 use a2a_protocol_types::push::{AuthenticationInfo, TaskPushNotificationConfig};
 use a2a_protocol_types::responses::{ListPushConfigsResponse, SendMessageResponse};
 use a2a_protocol_types::security::{SecurityRequirement, SecurityScheme};

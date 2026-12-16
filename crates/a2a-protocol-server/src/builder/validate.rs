@@ -80,10 +80,7 @@ impl RequestHandlerBuilder {
         // reads its capabilities from then on (§3.1.11).
         let (public_card, extended_card) = self.published_cards();
         for (which, card) in public_card.into_iter().chain(extended_card) {
-            if let Err(why) = card
-                .validate()
-                .and_then(|()| card.validate_security_schemes())
-            {
+            if let Err(why) = card.validate() {
                 return Err(crate::error::ServerError::Config(format!(
                     "the {which} is not valid: {why}"
                 )));

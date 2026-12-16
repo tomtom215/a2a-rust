@@ -116,11 +116,11 @@ On the wire each view is its `ProtoJSON` name (`"TASK_VIEW_FULL"`,
 # ── Messages ─────────────────────────────────────────────────────────────────
 
 [messages.AgentProvider]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.AgentExtension]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.AgentExtension.fields.uri]
@@ -128,11 +128,12 @@ type = "String"
 why = "an extension is identified by its URI: one without is not an extension, so it is never absent"
 
 [messages.AgentInterface]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
-[`AgentInterface::jsonrpc`], [`AgentInterface::grpc`] and
-[`AgentInterface::rest`] take a URL and fill in the binding name and the
+[`AgentInterface::jsonrpc`], [`AgentInterface::grpc`], [`AgentInterface::rest`],
+and [`AgentInterface::websocket`] take a URL and fill in the binding name and
+the protocol version; [`AgentInterface::with_protocol_version`] overrides the
 protocol version; [`AgentInterface::new`] takes an arbitrary binding."""
 
 [messages.AgentInterface.fields.protocol_binding]
@@ -150,7 +151,7 @@ aliases = ["protocol_version"]
 doc_append = "Spec §3.6: patch version numbers **SHOULD NOT** be used in agent cards."
 
 [messages.AgentCapabilities]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 [`AgentCapabilities::none`] (also its `Default`) leaves every flag unset;
@@ -166,13 +167,14 @@ aliases = ["extended_agent_card"]
 aliases = ["user_artifacts"]
 
 [messages.AgentSkill]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 # Construction
 
-[`AgentSkill::new`] takes the id, name and description; tags, examples and
-the two mode lists are set by the `with_*` methods beside it."""
+[`AgentSkill::new`] takes the id, name and description and seeds `tags` with
+`[id]` so the skill validates immediately; tags, examples and the two mode
+lists can be customized with the `with_*` methods beside it."""
 
 [messages.AgentSkill.fields.tags]
 serde = ["default"]
@@ -191,27 +193,29 @@ aliases = ["output_modes"]
 aliases = ["security_requirements"]
 
 [messages.AgentCardSignature]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.AgentCard]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 Served at `/.well-known/agent-card.json`.
 
 # Construction
 
-Prefer [`AgentCard::new`] and the twelve `with_*` methods beside it over a
-struct literal: `new` takes the three things the type cannot invent — a
-name, a version, an interface — and defaults the rest. The card is not
-publishable yet: [`AgentCard::validate`], which the server's builder runs,
-also needs a description and one skill with a tag, which
-[`with_description`](AgentCard::with_description) and
-[`with_skill`](AgentCard::with_skill) add. `new` declares streaming
-(`capabilities.streaming` is `Some(true)`, since 0.16.0), because every
-binding this SDK serves streams; [`with_capabilities`](AgentCard::with_capabilities)
-replaces the capabilities.
+Prefer [`AgentCard::new`] and the `with_*` methods beside it over a struct
+literal: `new` takes the three things the type cannot invent — a name, a
+version, and one interface — and populates spec-valid defaults for
+`description`, `default_input_modes`, `default_output_modes`, and a default
+skill so [`AgentCard::validate`] succeeds immediately. Calling
+[`with_description`](AgentCard::with_description) updates the description, and
+the first [`with_skill`](AgentCard::with_skill) replaces the default skill
+placeholder (subsequent calls append; [`with_skills`](AgentCard::with_skills)
+replaces the entire list). `new` declares streaming
+(`capabilities.streaming` is `Some(true)`), because every binding this SDK
+serves streams; [`with_capabilities`](AgentCard::with_capabilities) replaces
+the capabilities.
 
 ```rust
 use a2a_protocol_types::agent_card::{AgentCard, AgentInterface, AgentSkill};
@@ -222,11 +226,7 @@ let card = AgentCard::new("triage", "1.0.0", AgentInterface::jsonrpc("http://loc
 assert_eq!(card.skills.len(), 1);
 assert!(card.validate().is_ok());
 assert_eq!(card.capabilities.streaming, Some(true));
-```
-
-The builders live in `agent_card/builders.rs`. Three examples written in a
-single session on 2026-09-19 each hand-wrote a 38-to-45-line literal
-without finding them, which is what this section is here to prevent."""
+```"""
 
 [messages.AgentCard.fields.supported_interfaces]
 aliases = ["supported_interfaces"]
@@ -432,7 +432,7 @@ serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_
 aliases = ["updated_at"]
 
 [messages.TaskMessageUpdateEvent]
-derives = ["Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 Inside the enclosing [`StreamResponse`] `oneof` union, this event is encoded
@@ -454,7 +454,7 @@ why = "the context id newtype"
 serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.TaskStatusUpdateEvent]
-derives = ["Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 In v1.0 this wraps [`TaskStatus`](crate::task::TaskStatus) directly instead
@@ -476,7 +476,7 @@ why = "the context id newtype"
 serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.TaskArtifactUpdateEvent]
-derives = ["Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 Inside the enclosing [`StreamResponse`] `oneof` union, this event is encoded
@@ -501,7 +501,7 @@ aliases = ["last_chunk"]
 serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.StreamError]
-derives = ["Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 The [`Debug`] implementation redacts `metadata` so arbitrary error payloads
@@ -518,7 +518,7 @@ aliases = ["reference_id"]
 # ── Requests and responses ───────────────────────────────────────────────────
 
 [messages.SendMessageConfiguration]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.SendMessageConfiguration.fields.accepted_output_modes]
@@ -550,7 +550,7 @@ serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_
 aliases = ["task_view"]
 
 [messages.SendMessageRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = "Context is given by `message.context_id`, or by `artifact_updates` for artifact-only updates to an existing task."
 
@@ -559,7 +559,7 @@ aliases = ["artifact_updates"]
 serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_send_artifact_updates\""]
 
 [messages.StreamRequest]
-derives = ["Clone", "Serialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 `Deserialize` is implemented by hand beside this type so unknown future
@@ -571,7 +571,7 @@ implementations of its payload variants."""
 [messages.StreamRequest.oneofs.payload]
 path = "params::StreamRequestPayload"
 optional = true
-derives = ["Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 field_doc = "The payload of this stream request, or `None` for an unrecognized future variant."
 doc = "The payload of a [`StreamRequest`], discriminated by JSON member name."
@@ -581,7 +581,7 @@ type = "Box<crate::params::MessageSendParams>"
 why = "boxed to keep the enum stack size small"
 
 [messages.GetTaskRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.GetTaskRequest.fields.history_length]
@@ -594,7 +594,7 @@ aliases = ["current_generation"]
 serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.SubscribeToTaskRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.SubscribeToTaskRequest.fields.last_seen_generation]
@@ -602,11 +602,11 @@ aliases = ["last_seen_generation"]
 serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.CancelTaskRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.ListTasksRequest]
-derives = ["Debug", "Clone", "Default", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "Default", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 All fields are optional filters; omitting them returns all tasks visible to
@@ -638,21 +638,21 @@ aliases = ["status_timestamp_after"]
 aliases = ["include_artifacts"]
 
 [messages.GetTaskPushNotificationConfigRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.GetTaskPushNotificationConfigRequest.fields.task_id]
 aliases = ["task_id"]
 
 [messages.DeleteTaskPushNotificationConfigRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.DeleteTaskPushNotificationConfigRequest.fields.task_id]
 aliases = ["task_id"]
 
 [messages.ListTaskPushNotificationConfigsRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.ListTaskPushNotificationConfigsRequest.fields.task_id]
@@ -667,11 +667,11 @@ why = "a page size counts items; u32 refuses a negative one at parse time"
 aliases = ["page_token"]
 
 [messages.GetExtendedAgentCardRequest]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.ListTasksResponse]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.ListTasksResponse.fields.tasks]
@@ -698,7 +698,7 @@ serde = ["default"]
 why = "a count of tasks; u32 refuses a negative one at parse time"
 
 [messages.ListTaskPushNotificationConfigsResponse]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.ListTaskPushNotificationConfigsResponse.fields.configs]
@@ -711,7 +711,7 @@ doc_append = "`ProtoJSON` printers omit empty repeated fields, so absence means 
 aliases = ["next_page_token"]
 
 [messages.AuthenticationInfo]
-derives = ["Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 `credentials` is a secret and is **redacted** in the [`Debug`]
@@ -720,7 +720,7 @@ into logs via `{:?}`. Serialization is unaffected — the real value is still
 sent on the wire."""
 
 [messages.TaskPushNotificationConfig]
-derives = ["Clone", "Serialize", "Deserialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 `token` is a secret and is **redacted** in the [`Debug`] representation
@@ -743,7 +743,7 @@ aliases = ["protocol_version"]
 # ── Security schemes ─────────────────────────────────────────────────────────
 
 [messages.StringList]
-derives = ["Debug", "Clone", "Serialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 # Wire format
@@ -776,7 +776,7 @@ arrives as `{}`, so absence means empty (a scheme requiring no scopes
 is common and valid)."""
 
 [messages.SecurityRequirement]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.SecurityRequirement.fields.schemes]
@@ -786,7 +786,7 @@ why = "a map of scheme name to its scopes; absent reads as empty"
 doc_append = "`ProtoJSON` printers omit empty maps, so absence means empty."
 
 [messages.APIKeySecurityScheme]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.APIKeySecurityScheme.fields.location]
@@ -799,32 +799,32 @@ this `"in"` (the OpenAPI spelling) and that spelling is still accepted,
 so a card from an older peer still parses."""
 
 [messages.HTTPAuthSecurityScheme]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.HTTPAuthSecurityScheme.fields.bearer_format]
 aliases = ["bearer_format"]
 
 [messages.OAuth2SecurityScheme]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.OAuth2SecurityScheme.fields.oauth2_metadata_url]
 aliases = ["oauth2_metadata_url"]
 
 [messages.OpenIdConnectSecurityScheme]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.OpenIdConnectSecurityScheme.fields.open_id_connect_url]
 aliases = ["open_id_connect_url"]
 
 [messages.MutualTlsSecurityScheme]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.AuthorizationCodeOAuthFlow]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.AuthorizationCodeOAuthFlow.fields.authorization_url]
@@ -848,7 +848,7 @@ ProtoJSON omits an empty map, so a peer's card with no scopes arrives
 without the key; absence means empty, as for `StringList::list`."""
 
 [messages.ClientCredentialsOAuthFlow]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.ClientCredentialsOAuthFlow.fields.token_url]
@@ -866,7 +866,7 @@ ProtoJSON omits an empty map, so a peer's card with no scopes arrives
 without the key; absence means empty, as for `StringList::list`."""
 
 [messages.DeviceCodeOAuthFlow]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.DeviceCodeOAuthFlow.fields.device_authorization_url]
@@ -887,7 +887,7 @@ ProtoJSON omits an empty map, so a peer's card with no scopes arrives
 without the key; absence means empty, as for `StringList::list`."""
 
 [messages.ImplicitOAuthFlow]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.ImplicitOAuthFlow.fields.authorization_url]
@@ -907,7 +907,7 @@ ProtoJSON omits an empty map, so a peer's card with no scopes arrives
 without the key; absence means empty, as for `StringList::list`."""
 
 [messages.PasswordOAuthFlow]
-derives = ["Debug", "Clone", "Serialize", "Deserialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 
 [messages.PasswordOAuthFlow.fields.token_url]
@@ -929,7 +929,7 @@ without the key; absence means empty, as for `StringList::list`."""
 # ── The oneofs ───────────────────────────────────────────────────────────────
 
 [messages.StreamResponse]
-derives = ["Clone", "Serialize"]
+derives = ["Clone", "PartialEq", "Eq", "Serialize"]
 attrs = ["#[non_exhaustive]", "#[allow(clippy::large_enum_variant)]"]
 doc_append = """
 Externally tagged: serialized as a single-key object (`{"task": …}`,
@@ -945,7 +945,7 @@ across all variants so streaming traffic cannot leak prompts or PII into logs.""
 deserialize_macro = true
 
 [messages.SendMessageResponse]
-derives = ["Debug", "Clone", "Serialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize"]
 attrs = ["#[non_exhaustive]", "#[allow(clippy::large_enum_variant)]"]
 doc_append = """
 In JSON this is the proto's `oneof payload`, externally tagged:
@@ -955,7 +955,7 @@ In JSON this is the proto's `oneof payload`, externally tagged:
 deserialize_macro = true
 
 [messages.OAuthFlows]
-derives = ["Debug", "Clone", "Serialize"]
+derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 Per the proto definition, this is a `oneof flow` — exactly one flow type
@@ -993,7 +993,7 @@ fn password(f: &a2a_protocol_types::security::OAuthFlows) -> bool {
 ```"""
 
 [messages.SecurityScheme]
-derives = ["Debug", "Clone"]
+derives = ["Debug", "Clone", "PartialEq", "Eq"]
 attrs = ["#[non_exhaustive]"]
 doc_append = """
 # Wire format

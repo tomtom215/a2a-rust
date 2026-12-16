@@ -66,9 +66,7 @@ SIGTERM or Ctrl-C; in-flight work finishes (or is cancelled after
 `completion_grace`) before the connections drain. For a deployment, give the
 `Server` a `ServeConfig` with a connection cap (`with_max_connections`). The
 gRPC and WebSocket dispatchers take the same `ServeConfig` through
-`with_serve_config`, and the axum `RestRouter` runs on `Server` itself. The
-free `serve` and `serve_with_addr` are deprecated since 0.16.0: neither can be
-stopped.
+`with_serve_config`, and the axum `RestRouter` runs on `Server` itself.
 
 ```rust,no_run
 use std::sync::Arc;
@@ -123,7 +121,6 @@ pub async fn serve_with_cap(handler: Arc<RequestHandler>) -> std::io::Result<()>
 | `InMemoryTaskStore` | Default in-memory store |
 | `ServerInterceptor` | Trait -- `before` / `after` / `on_complete` (runs on every outcome) |
 | `RateLimitInterceptor` | Fixed-window per-caller rate limiting |
-| `serve()` | Deprecated since 0.16.0: default timeouts, no connection cap, and nothing can stop it. Use `Server` |
 | `Server` + `ServeConfig` | Production listener: timeouts, optional connection cap, TLS (`tls-rustls`), graceful shutdown, `ServeReport` |
 
 ## Features
@@ -141,7 +138,7 @@ pub async fn serve_with_cap(handler: Arc<RequestHandler>) -> std::io::Result<()>
 | `grpc` | No | gRPC transport via tonic (`lf.a2a.v1.A2AService`) |
 | `grpc-tls` | No | TLS on the gRPC listener; implies `grpc` |
 | `otel` | Yes | `OtelMetrics` and the spans' OpenTelemetry bridge, through the OpenTelemetry API only (implies `tracing`; no exporter) |
-| `otlp` | No | `otel::Telemetry`: OTLP export of traces, metrics and logs over gRPC or HTTP/protobuf, configured by `OTEL_*`, with a Langfuse preset; and `init_otlp_pipeline`, deprecated since 0.16.0 (implies `otel`) |
+| `otlp` | No | `otel::Telemetry`: OTLP export of traces, metrics and logs over gRPC or HTTP/protobuf, configured by `OTEL_*`, with a Langfuse preset (implies `otel`) |
 | `otlp-json` | No | OTLP/HTTP with JSON bodies (`OtlpProtocol::HttpJson`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`); off by default because `opentelemetry-otlp`'s `http-json` also makes JSON the default of any exporter built without a protocol (implies `otlp`) |
 | `otel-prometheus` | No | `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` for a Prometheus that scrapes, with no collector in between (`OTEL_EXPORTER_PROMETHEUS_HOST`, default `localhost`, and `_PORT`, default 9464); off by default because it adds `opentelemetry-prometheus` and a listener (implies `otlp`) |
 | `conformance` | No | A harness that grades an `AgentExecutor` against the protocol's invariants |

@@ -397,7 +397,14 @@ async fn builder_rejects_a_card_without_a_description_or_version() {
         .with_skill(a2a_protocol_types::AgentSkill::new("s", "S", "A skill").with_tags(["s"]))
     };
     for (card, missing) in [
-        (card(), "description"),
+        (
+            {
+                let mut built = card();
+                built.description = String::new();
+                built
+            },
+            "description",
+        ),
         (
             {
                 let mut built = card().with_description("A test agent");

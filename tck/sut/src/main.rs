@@ -85,14 +85,11 @@ impl TckSutExecutor {
         queue: &dyn EventQueueWriter,
         parts: Vec<Part>,
     ) -> A2aResult<()> {
+        let artifact = Artifact::try_new("tck-artifact", parts)?;
         queue
             .write(StreamResponse::ArtifactUpdate(
-                TaskArtifactUpdateEvent::new(
-                    ctx.task_id.clone(),
-                    ctx.context_id.clone(),
-                    Artifact::new("tck-artifact", parts),
-                )
-                .with_last_chunk(true),
+                TaskArtifactUpdateEvent::new(ctx.task_id.clone(), ctx.context_id.clone(), artifact)
+                    .with_last_chunk(true),
             ))
             .await
     }

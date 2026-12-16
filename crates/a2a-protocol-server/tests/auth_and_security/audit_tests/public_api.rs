@@ -139,10 +139,9 @@ fn artifact_validate_rejects_empty_parts() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
 #[should_panic(expected = "Artifact parts must not be empty")]
-fn artifact_new_empty_parts_panics_in_debug() {
-    // debug_assert! catches empty parts in debug builds.
+fn artifact_new_empty_parts_panics() {
+    // Unconditional assert! catches empty parts in both debug and release builds.
     let _artifact = Artifact::new("empty", vec![]);
 }
 

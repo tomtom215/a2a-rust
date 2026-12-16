@@ -123,25 +123,6 @@ pub use stream_defaults::{DEFAULT_STREAM_FIRST_EVENT_TIMEOUT, DEFAULT_STREAM_IDL
 #[non_exhaustive]
 #[allow(clippy::struct_excessive_bools)] // independent switches, each set by its own method
 pub struct ClientConfig {
-    /// The binding ranking interface selection applied.
-    ///
-    /// Deprecated: nothing reads it. Until 0.15
-    /// [`ClientBuilder::from_card`](crate::ClientBuilder::from_card) ranked
-    /// the card's interfaces by this field's default, `["JSONRPC"]`; it now
-    /// follows the card's own order, as spec §8.3.2 requires. To rank
-    /// bindings, pass the ranking to
-    /// [`ClientBuilder::from_card_preferring`](crate::ClientBuilder::from_card_preferring),
-    /// which still records it here, and see which interface was chosen with
-    /// [`ClientBuilder::chosen_interface`](crate::ClientBuilder::chosen_interface).
-    /// Setting it changes nothing. It is removed in a later minor release
-    /// (`STABILITY.md`).
-    #[deprecated(
-        since = "0.15.0",
-        note = "nothing reads it: `from_card` follows the card's interface order (spec §8.3.2); \
-                pass a ranking to `ClientBuilder::from_card_preferring`"
-    )]
-    pub preferred_bindings: Vec<String>,
-
     /// MIME types the client will advertise in `acceptedOutputModes`.
     ///
     /// Defaults to `["text/plain", "application/json"]`.
@@ -390,11 +371,8 @@ impl ClientConfig {
     /// Returns the default configuration suitable for connecting to a local
     /// or well-known agent over plain HTTP.
     #[must_use]
-    // The deprecated `preferred_bindings` keeps its value until it is removed.
-    #[allow(deprecated)]
     pub fn default_http() -> Self {
         Self {
-            preferred_bindings: vec![BINDING_JSONRPC.into()],
             accepted_output_modes: vec!["text/plain".into(), "application/json".into()],
             history_length: None,
             return_immediately: false,
@@ -424,11 +402,8 @@ impl ClientConfig {
 }
 
 impl Default for ClientConfig {
-    // The deprecated `preferred_bindings` keeps its value until it is removed.
-    #[allow(deprecated)]
     fn default() -> Self {
         Self {
-            preferred_bindings: vec![BINDING_JSONRPC.into()],
             accepted_output_modes: vec!["text/plain".into(), "application/json".into()],
             history_length: None,
             return_immediately: false,

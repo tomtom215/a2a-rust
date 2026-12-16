@@ -8,35 +8,91 @@
 //! The doc examples on each method already pin its own effect. What is left
 //! for here is what no single method's example can show: that a card built
 //! only from constructors serialises to the same wire bytes as the equivalent
-//! struct literal, that `new` needs a description and a skill before it validates, and that the two
-//! append-versus-replace conventions are the ones documented.
+//! struct literal, that `new` produces a spec-valid card immediately, and that
+//! the append-versus-replace conventions are the ones documented.
 
 use super::*;
 
-/// What `new` leaves out, `validate` asks for. Spec §5.7: a card needs at
-/// least one skill, each with a tag; `a2a.proto` marks `description`
-/// REQUIRED. `new` can invent neither, so its card validates once both are
-/// added, and not before. Until 2026-10-11 `validate` did not check skills,
-/// and until 0.15 not the description, and this test asserted the bare
-/// card was valid.
+/// `AgentCard::new` produces a spec-valid card out of the box when given
+/// non-empty `name`, `version`, and a valid interface; clearing required fields
+/// is caught by [`AgentCard::validate`].
 #[test]
-fn new_produces_a_card_that_validates_once_it_has_a_description_and_a_skill() {
+fn new_produces_a_spec_valid_card_immediately() {
     let card = AgentCard::new(
         "my-agent",
         "1.0.0",
         AgentInterface::jsonrpc("http://localhost:3000"),
     );
-    assert_eq!(
-        card.validate(),
-        Err("agent card description must not be empty")
+    assert!(card.validate().is_ok(), "{:?}", card.validate());
+    assert_eq!(card.description, "my-agent");
+    assert_eq!(card.skills.len(), 1);
+    assert_eq!(card.skills[0].id, "default");
+    assert_eq!(card.skills[0].description, "Default skill for my-agent");
+    assert_eq!(card.skills[0].tags, ["default"]);
+
+    let empty_desc = card.clone().with_description("");
+    let err = empty_desc.validate().unwrap_err();
+    assert_eq!(err.field(), "description");
+    assert_eq!(err.reason(), "agent card description must not be empty");
+
+    // Restoring `description` after `with_description("")` succeeds because
+    // `with_description` does not mutate `skills[0].description`.
+    let mut restored_desc = empty_desc;
+    restored_desc.description = "Restored description".to_owned();
+    assert!(restored_desc.validate().is_ok());
+
+    let no_skills = card.clone().with_skills([]);
+    let err = no_skills.validate().unwrap_err();
+    assert_eq!(err.field(), "skills");
+    assert_eq!(err.reason(), "agent card must declare at least one skill");
+
+    let custom = card
+        .with_description("Does one thing")
+        .with_skill(AgentSkill::new("s", "S", "a skill"));
+    assert!(custom.validate().is_ok());
+    assert_eq!(custom.skills.len(), 1);
+    assert_eq!(custom.skills[0].id, "s");
+    assert_eq!(custom.skills[0].tags, ["s"]);
+}
+
+/// Edge cases for placeholder-skill replacement: explicit `"default"` skills
+/// are never silently overwritten by a subsequent `with_skill`, and direct
+/// edits to `card.description` do not leak the untouched placeholder skill.
+#[test]
+fn placeholder_skill_replacement_handles_explicit_default_and_description_edits() {
+    let explicit_default = AgentCard::new(
+        "echo",
+        "1.0.0",
+        AgentInterface::jsonrpc("https://echo.example/rpc"),
+    )
+    .with_description("Echoes input")
+    .with_skill(AgentSkill::new("default", "echo", "Echoes input"))
+    .with_skill(AgentSkill::new("extra", "Extra", "Extra capability"));
+    assert_eq!(explicit_default.skills.len(), 2);
+    assert_eq!(explicit_default.skills[0].id, "default");
+    assert_eq!(explicit_default.skills[1].id, "extra");
+
+    let mut desc_edited = AgentCard::new(
+        "echo",
+        "1.0.0",
+        AgentInterface::jsonrpc("https://echo.example/rpc"),
+    )
+    .with_description("First");
+    desc_edited.description = "Second".to_owned();
+    let replaced = desc_edited.with_skill(AgentSkill::new("real", "Real", "Real capability"));
+    assert_eq!(replaced.skills.len(), 1);
+    assert_eq!(replaced.skills[0].id, "real");
+
+    let empty_name = AgentCard::new(
+        "",
+        "1.0.0",
+        AgentInterface::jsonrpc("https://a.example/rpc"),
     );
-    let card = card.with_description("Does one thing");
-    assert_eq!(
-        card.validate(),
-        Err("agent card must declare at least one skill")
-    );
-    let card = card.with_skill(AgentSkill::new("s", "S", "a skill").with_tags(["s"]));
-    assert!(card.validate().is_ok());
+    assert_eq!(empty_name.skills, []);
+    assert_eq!(empty_name.validate().unwrap_err().field(), "name");
+
+    let empty_skill_id = AgentSkill::new("", "Name", "Desc");
+    assert_eq!(empty_skill_id.tags, Vec::<String>::new());
 }
 
 /// `version` is REQUIRED in `a2a.proto` too; `new` takes it, so only an
@@ -46,7 +102,9 @@ fn a_card_with_an_empty_version_is_refused() {
     let card = AgentCard::new("a", "", AgentInterface::jsonrpc("http://localhost:3000"))
         .with_description("Does one thing")
         .with_skill(AgentSkill::new("s", "S", "a skill").with_tags(["s"]));
-    assert_eq!(card.validate(), Err("agent card version must not be empty"));
+    let err = card.validate().unwrap_err();
+    assert_eq!(err.field(), "version");
+    assert_eq!(err.reason(), "agent card version must not be empty");
 }
 
 /// The point of the whole module: the constructors must produce byte-identical
@@ -124,21 +182,19 @@ fn the_literal_it_replaces() -> AgentCard {
     }
 }
 
-/// Everything `new` does not take starts empty or `None`, except the mode
-/// lists, which start as `["text/plain"]` (spec §5.7: required arrays are
-/// non-empty), and streaming, which `new` declares (0.16.0, audit G-07,
-/// maintainer's decision of 2026-11-01: every binding this SDK serves streams,
-/// and a card that left it unset made the flagship example unable to). Stated
-/// as a test because a future field defaulting to something else would be a
-/// silent wire change for every caller that never mentions it.
+/// `new` seeds spec-valid defaults (`description = name`, `default` skill,
+/// `["text/plain"]` modes, `streaming = Some(true)`) and leaves every other
+/// optional field unset.
 #[test]
 fn new_declares_streaming_and_leaves_every_other_optional_field_unset() {
     let card = AgentCard::new("a", "1.0.0", AgentInterface::jsonrpc("http://x"));
     assert!(card.url.is_none());
-    assert_eq!(card.description, "");
+    assert_eq!(card.description, "a");
     assert_eq!(card.default_input_modes, ["text/plain"]);
     assert_eq!(card.default_output_modes, ["text/plain"]);
-    assert!(card.skills.is_empty());
+    assert_eq!(card.skills.len(), 1);
+    assert_eq!(card.skills[0].id, "default");
+    assert_eq!(card.skills[0].tags, ["default"]);
     assert!(card.provider.is_none());
     assert!(card.icon_url.is_none());
     assert!(card.documentation_url.is_none());
@@ -181,10 +237,15 @@ fn the_named_bindings_use_the_specs_own_spellings() {
     assert_eq!(AgentInterface::jsonrpc("u").protocol_binding, "JSONRPC");
     assert_eq!(AgentInterface::grpc("u").protocol_binding, "GRPC");
     assert_eq!(AgentInterface::rest("u").protocol_binding, "HTTP+JSON");
+    assert_eq!(
+        AgentInterface::websocket("u").protocol_binding,
+        "https://a2a-rust.com/bindings/websocket/v1"
+    );
     for iface in [
         AgentInterface::jsonrpc("u"),
         AgentInterface::grpc("u"),
         AgentInterface::rest("u"),
+        AgentInterface::websocket("u"),
     ] {
         assert_eq!(
             iface.protocol_version,
@@ -192,6 +253,8 @@ fn the_named_bindings_use_the_specs_own_spellings() {
             "a constructor must never hardcode a version the crate has moved past"
         );
     }
+    let v11 = AgentInterface::jsonrpc("u").with_protocol_version("1.1");
+    assert_eq!(v11.protocol_version, "1.1");
 }
 
 /// The skill setters replace rather than append, matching the mode setters.

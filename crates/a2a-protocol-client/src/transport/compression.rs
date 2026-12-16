@@ -18,14 +18,23 @@ pub use a2a_protocol_net::compression::{ContentEncoding, HttpClientCompressionCo
 pub(crate) type CompressionSlot = Option<HttpClientCompressionConfig>;
 
 /// Placeholder state when the `compression` feature is disabled.
+///
+/// Intentionally non-`Copy` so `&CompressionSlot` matches the `compression`
+/// feature's signature without triggering `trivially_copy_pass_by_ref` or
+/// unit-pattern lints.
 #[cfg(not(feature = "compression"))]
-pub(crate) type CompressionSlot = ();
+#[derive(Debug, Clone)]
+pub(crate) struct CompressionSlot;
 
 /// Returns the default (disabled) compression state.
 pub(crate) const fn default_compression() -> CompressionSlot {
     #[cfg(feature = "compression")]
     {
         None
+    }
+    #[cfg(not(feature = "compression"))]
+    {
+        CompressionSlot
     }
 }
 
@@ -87,7 +96,6 @@ pub(crate) fn accept_encoding_header(config: &CompressionSlot, accept_sse: bool)
 /// Validates any `Content-Encoding` header on a buffered HTTP response BEFORE
 /// reading the body, returning the encoding to decompress with (or `None` for
 /// uncompressed / `identity` responses).
-#[cfg_attr(not(feature = "compression"), allow(clippy::unnecessary_wraps))]
 pub(crate) fn parse_response_encoding(
     headers: &hyper::HeaderMap,
     config: &CompressionSlot,
@@ -119,7 +127,7 @@ pub(crate) fn parse_response_encoding(
                 }
             }
         }
-        Ok(())
+        Ok(ResponseEncoding)
     }
 }
 
@@ -127,7 +135,8 @@ pub(crate) fn parse_response_encoding(
 pub(crate) type ResponseEncoding = Option<ContentEncoding>;
 
 #[cfg(not(feature = "compression"))]
-pub(crate) type ResponseEncoding = ();
+#[derive(Debug)]
+pub(crate) struct ResponseEncoding;
 
 /// Rejects any non-`identity` `Content-Encoding` on a `text/event-stream` SSE
 /// response so compressed binary bytes are never piped into the SSE line parser.

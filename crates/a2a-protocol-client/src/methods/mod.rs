@@ -187,24 +187,6 @@ mod tests {
         }
     }
 
-    /// The deprecated `set_push_config` sends exactly what
-    /// `create_push_config` sends, and returns what it returns.
-    #[tokio::test]
-    // The deprecated name's own test, its only caller in the workspace;
-    // removed with it, no earlier than 0.17.0 (ADR 0053).
-    #[allow(deprecated)]
-    async fn set_push_config_is_create_push_config() {
-        let transport = CapturingTransport::default();
-        let client = client_with(transport.clone(), Some("acme"));
-        let new = client.create_push_config(push_config(None)).await;
-        let old = client.set_push_config(push_config(None)).await;
-        assert_eq!(format!("{old:?}"), format!("{new:?}"));
-        let calls = transport.calls.lock().expect("calls lock").clone();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(calls[0], calls[1]);
-        assert_eq!(calls[1].0, "CreateTaskPushNotificationConfig");
-    }
-
     /// The rule says the *selected interface's* value; a caller who names a
     /// tenant on the request itself is naming a different interface's or a
     /// deliberate override, and that wins over the client default.

@@ -36,13 +36,9 @@ pub(super) struct BoundedIncoming {
 }
 
 impl BoundedIncoming {
-    /// `None` is unbounded — `Semaphore::MAX_PERMITS`, the same spelling of
-    /// "no ceiling" the WebSocket dispatcher uses.
-    pub(super) fn new(listener: TcpListener, max_connections: Option<usize>) -> Self {
-        Self::counted(listener, max_connections).0
-    }
-
-    /// [`new`](Self::new), and a counter of the connections still being
+    /// Creates a bounded incoming stream (`None` is unbounded —
+    /// `Semaphore::MAX_PERMITS`, the same spelling of "no ceiling" the
+    /// WebSocket dispatcher uses) and a counter of the connections still being
     /// served, for a shutdown report.
     ///
     /// Every served connection holds one permit until tonic drops its socket,

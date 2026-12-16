@@ -176,19 +176,10 @@ async fn ws_send_message_returns_task() {
     }
 }
 
-// The deprecated `serve`'s own test, its only caller in the workspace;
-// removed with it, no earlier than 0.17.0 (ADR 0052).
-#[allow(deprecated)]
 #[tokio::test]
-async fn serve_binds_and_handles_connections() {
-    // Exercises `serve()` (the run-forever variant) rather than
-    // `serve_with_addr()`: reserve a free port, release it, then have `serve`
-    // bind that port and prove it actually accepts AND handles a WebSocket
-    // request end-to-end. A stubbed `serve()` that returned `Ok(())` without
-    // binding would make every connect fail.
-    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = probe.local_addr().unwrap();
-    drop(probe);
+async fn serve_with_shutdown_binds_and_handles_connections() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
 
     let handler = Arc::new(
         RequestHandlerBuilder::new(SimpleExecutor)
@@ -198,22 +189,14 @@ async fn serve_binds_and_handles_connections() {
             .expect("build handler"),
     );
     let dispatcher = Arc::new(WebSocketDispatcher::new(handler));
-    tokio::spawn(async move {
-        let _ = dispatcher.serve(addr).await;
-    });
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(dispatcher.serve_with_shutdown(listener, async {
+        let _ = rx.await;
+    }));
 
-    // Wait (with retries) for the spawned server to bind.
-    let mut ws = None;
-    for _ in 0..50 {
-        if let Ok((sock, _)) =
-            tokio_tungstenite::connect_async(ws_request(&format!("ws://{addr}"))).await
-        {
-            ws = Some(sock);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    let mut ws = ws.expect("serve() must bind and accept WebSocket connections");
+    let (mut ws, _) = tokio_tungstenite::connect_async(ws_request(&format!("ws://{addr}")))
+        .await
+        .expect("serve_with_shutdown() must accept WebSocket connections");
 
     // Prove the connection is handled (accept_loop -> handle_connection), not
     // merely accepted: a real request must get a real JSON-RPC reply.
@@ -230,8 +213,12 @@ async fn serve_binds_and_handles_connections() {
     let msg = ws.next().await.expect("a reply frame").expect("ok frame");
     let text = msg.into_text().unwrap();
     let resp: JsonRpcSuccessResponse<serde_json::Value> = serde_json::from_str(&text)
-        .unwrap_or_else(|_| panic!("serve() must handle the request, got: {text}"));
+        .unwrap_or_else(|_| panic!("serve_with_shutdown() must handle the request, got: {text}"));
     assert_eq!(resp.id, Some(serde_json::json!("serve-1")));
+
+    drop(ws);
+    let _ = tx.send(());
+    let _ = server.await;
 }
 
 #[tokio::test]

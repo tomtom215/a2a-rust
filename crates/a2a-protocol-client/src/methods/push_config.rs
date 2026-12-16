@@ -121,24 +121,6 @@ impl A2aClient {
         .await
     }
 
-    /// [`create_push_config`](Self::create_push_config), under the name it
-    /// had before 0.16.0. The wire method is `CreateTaskPushNotificationConfig`
-    /// (ADR 0053).
-    ///
-    /// # Errors
-    ///
-    /// As [`create_push_config`](Self::create_push_config).
-    #[deprecated(
-        since = "0.16.0",
-        note = "use `create_push_config`; removed no earlier than 0.17.0"
-    )]
-    pub async fn set_push_config(
-        &self,
-        config: TaskPushNotificationConfig,
-    ) -> ClientResult<TaskPushNotificationConfig> {
-        self.create_push_config(config).await
-    }
-
     /// Retrieves a push notification configuration by task ID and config ID.
     ///
     /// Calls `GetTaskPushNotificationConfig`.

@@ -13,6 +13,7 @@
 //! nothing.
 
 /// Why a ceiling of 0 is refused: the message `Server` refuses with too.
+#[cfg(any(feature = "grpc", test))]
 pub use crate::serve::start::ZERO_CONNECTIONS;
 
 /// The permits a limiter for at most `max` connections holds. `None` is
@@ -25,6 +26,7 @@ pub fn permits(max: Option<usize>) -> usize {
 }
 
 /// The refusal for a ceiling of 0, as the error a `serve` method returns.
+#[cfg(any(feature = "grpc", test))]
 pub fn refuse_zero(max: Option<usize>) -> std::io::Result<()> {
     if max == Some(0) {
         return Err(std::io::Error::new(

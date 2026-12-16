@@ -12,7 +12,7 @@
 /// as an externally tagged `ProtoJSON` member (`{"messageUpdate": { ... }}`).
 ///
 /// The [`Debug`] implementation redacts message contents and `metadata`.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskMessageUpdateEvent {
@@ -49,7 +49,7 @@ pub struct TaskMessageUpdateEvent {
 /// of separate `state`/`message` fields, and the `final` field is gone.
 ///
 /// The [`Debug`] implementation redacts status message contents and `metadata`.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskStatusUpdateEvent {
@@ -89,7 +89,7 @@ pub struct TaskStatusUpdateEvent {
 /// as an externally tagged `ProtoJSON` member (`{"artifactUpdate": { ... }}`).
 ///
 /// The [`Debug`] implementation redacts artifact contents and `metadata`.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TaskArtifactUpdateEvent {
@@ -136,7 +136,7 @@ pub struct TaskArtifactUpdateEvent {
 ///
 /// The [`Debug`] implementation redacts payloads, part contents, and metadata
 /// across all variants so streaming traffic cannot leak prompts or PII into logs.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)]
@@ -181,7 +181,7 @@ crate::oneof::oneof_deserialize!(
 ///
 /// The [`Debug`] implementation redacts `metadata` so arbitrary error payloads
 /// cannot leak into logs via `{:?}`.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct StreamError {

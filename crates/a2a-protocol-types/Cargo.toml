@@ -8,7 +8,10 @@ description = "Agent2Agent (A2A) protocol v1.0 — pure data types, serde only, 
 readme      = "README.md"
 
 edition.workspace      = true
-rust-version.workspace = true
+# Pure data types decoupled from the workspace's 1.94 MSRV (which is driven
+# by `sqlx 0.9` in storage crates). Edition 2024 + `let_chains` + `time`
+# establish 1.88 as the minimum verified toolchain.
+rust-version           = "1.88"
 license.workspace      = true
 authors.workspace      = true
 repository.workspace   = true

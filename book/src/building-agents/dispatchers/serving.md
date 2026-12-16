@@ -53,10 +53,7 @@ connections unbounded; TLS and the rest are in
 dispatchers take the same `ServeConfig` through `with_serve_config` and have a
 `serve_with_shutdown` of their own: one shape per listener kind (ADR 0052).
 
-The free `serve` and `serve_with_addr`, and the gRPC and WebSocket
-dispatchers' `serve`, `serve_with_addr` and `serve_with_listener`, are
-deprecated since 0.16.0 and removed no earlier than 0.17.0: none of them can
-be stopped. To serve on a free port in the background, bind first and keep
+To serve on a free port in the background, bind first and keep
 the task: a server that refuses to start (a production configuration it
 cannot meet) says so only in the `ServeReport` the task returns, so read it
 when the task ends:

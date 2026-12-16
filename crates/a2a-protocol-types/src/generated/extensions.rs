@@ -6,7 +6,7 @@
 // crates/a2a-protocol-types/codegen.toml and regenerate (ADR 0016).
 
 /// A declaration of a protocol extension supported by an Agent.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AgentExtension {
@@ -25,7 +25,7 @@ pub struct AgentExtension {
 
 /// `AgentCardSignature` represents a JWS signature of an `AgentCard`.
 /// This follows the JSON format of an RFC 7515 JSON Web Signature (JWS).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AgentCardSignature {

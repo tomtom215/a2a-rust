@@ -131,11 +131,10 @@ expanded with `with_supported_versions` (for example to accept
 idle bound, the shutdown's graces, drain and `drain_delay`, and `production`
 (a card that does not declare the WebSocket binding, or `ws://` beyond
 loopback, refuses to start). `header_read_timeout` and the `Host` check do not
-apply: `with_handshake_timeout` and the `Origin` check do their work here. The
-dispatcher's own `with_max_connections`, `with_completion_grace`,
-`with_task_grace` and `with_drain_timeout`, and its `serve` and
-`serve_with_addr`, are deprecated since 0.16.0 and removed no earlier than
-0.17.0 ([ADR 0052](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0052-one-serve-shape-per-listener.md)).
+apply: `with_handshake_timeout` and the `Origin` check do their work here.
+Configure listener bounds via `with_serve_config` and serve with
+`serve_with_shutdown`
+([ADR 0052](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0052-one-serve-shape-per-listener.md)).
 
 Transient `accept()` errors (per-connection aborts, fd-table exhaustion)
 never terminate the accept loop — it retries with the same backoff policy

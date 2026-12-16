@@ -20,7 +20,7 @@
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{A2aError, A2aResult};
+use crate::error::{A2aError, A2aResult, ValidationError};
 use crate::task::{ContextId, TaskId};
 
 /// JSON base64 serde boundary for [`PartContent::Raw`].
@@ -131,14 +131,34 @@ pub(crate) mod raw_base64 {
 ///
 /// Wraps a `String` for compile-time type safety — a [`MessageId`] cannot be
 /// accidentally passed where a [`TaskId`] is expected.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct MessageId(pub String);
 
 impl MessageId {
     /// Creates a new [`MessageId`] from any string-like value.
+    ///
+    /// Note: This accepts empty strings. Prefer [`MessageId::try_new`] which
+    /// rejects empty/whitespace-only strings.
     #[must_use]
     pub fn new(s: impl Into<String>) -> Self {
         Self(s.into())
+    }
+
+    /// Creates a new [`MessageId`], rejecting empty or whitespace-only strings.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValidationError`] if the input is empty or contains only whitespace.
+    pub fn try_new(s: impl Into<String>) -> Result<Self, ValidationError> {
+        let s = s.into();
+        if s.trim().is_empty() {
+            Err(ValidationError::from_static(
+                "message_id",
+                "MessageId must not be empty or whitespace-only",
+            ))
+        } else {
+            Ok(Self(s))
+        }
     }
 }
 
@@ -838,10 +858,13 @@ impl FileContent {
     ///
     /// # Errors
     ///
-    /// Returns an error string if both `bytes` and `uri` are `None`.
-    pub const fn validate(&self) -> Result<(), &'static str> {
+    /// Returns a [`ValidationError`] if both `bytes` and `uri` are `None`.
+    pub const fn validate(&self) -> Result<(), ValidationError> {
         if self.bytes.is_none() && self.uri.is_none() {
-            Err("FileContent must have at least one of 'bytes' or 'uri' set")
+            Err(ValidationError::from_static(
+                "file_content",
+                "FileContent must have at least one of 'bytes' or 'uri' set",
+            ))
         } else {
             Ok(())
         }
@@ -1281,7 +1304,8 @@ mod tests {
             uri: None,
         };
         let err = fc.validate().expect_err("must error with neither set");
-        assert!(err.contains("bytes") && err.contains("uri"));
+        let msg = err.to_string();
+        assert!(msg.contains("bytes") && msg.contains("uri"), "got: {msg}");
     }
 
     #[test]

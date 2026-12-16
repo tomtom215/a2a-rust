@@ -15,7 +15,7 @@
 //! `Message`, `AgentCard`, `AgentSkill` and `AgentInterface` had theirs
 //! already, in their own modules; the rest are here.
 
-use crate::agent_card::{AgentCapabilities, AgentInterface, AgentProvider};
+use crate::agent_card::{AgentCapabilities, AgentProvider};
 use crate::artifact::{Artifact, ArtifactId};
 use crate::events::{
     StreamError, TaskArtifactUpdateEvent, TaskMessageUpdateEvent, TaskStatusUpdateEvent,
@@ -156,15 +156,23 @@ impl Artifact {
         self
     }
 
-    /// An artifact with the given id and parts, whatever the parts are: unlike
-    /// [`Artifact::new`] it does not assert that there is at least one, so a
-    /// test of [`Artifact::validate`] can build the artifact it expects to be
-    /// refused.
+    /// An artifact with the given id and parts without asserting that `parts`
+    /// is non-empty, useful when decoding unvalidated wire data or constructing
+    /// deliberately invalid artifacts in tests of [`Artifact::validate`].
     #[must_use]
     pub fn unchecked(id: impl Into<ArtifactId>, parts: Vec<crate::message::Part>) -> Self {
-        let mut artifact = Self::new(id, vec![crate::message::Part::text(String::new())]);
-        artifact.parts = parts;
-        artifact
+        Self {
+            id: id.into(),
+            name: None,
+            description: None,
+            parts,
+            extensions: None,
+            metadata: None,
+            start_generation: None,
+            end_generation: None,
+            role: None,
+            updated_at: None,
+        }
     }
 }
 
@@ -441,16 +449,6 @@ impl AgentCapabilities {
     #[must_use]
     pub fn with_extensions(mut self, extensions: Vec<AgentExtension>) -> Self {
         self.extensions = Some(extensions);
-        self
-    }
-}
-
-impl AgentInterface {
-    /// Sets the protocol version the interface speaks, where
-    /// [`AgentInterface::new`] writes the version this crate implements.
-    #[must_use]
-    pub fn with_protocol_version(mut self, version: impl Into<String>) -> Self {
-        self.protocol_version = version.into();
         self
     }
 }

@@ -27,7 +27,7 @@
 /// all. The other direction, a2a-go reading the spec form this SDK emits,
 /// needs a fix in a2a-go. `Deserialize` is written by hand, beside this type,
 /// to accept them.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct StringList {
@@ -40,7 +40,7 @@ pub struct StringList {
 }
 
 /// Defines the security requirements for an agent.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct SecurityRequirement {
@@ -77,7 +77,7 @@ pub struct SecurityRequirement {
 /// peer feeding the card straight to `ParseDict(…, ignore_unknown_fields=True)`
 /// silently got schemes with **empty contents** — it saw the agent declare
 /// authentication it could not use. See `docs/official-tck-findings.md` §7.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SecurityScheme {
     /// API key-based authentication.
@@ -95,7 +95,7 @@ pub enum SecurityScheme {
 }
 
 /// Defines a security scheme using an API key.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ApiKeySecurityScheme {
@@ -114,7 +114,7 @@ pub struct ApiKeySecurityScheme {
 }
 
 /// Defines a security scheme using HTTP authentication.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct HttpAuthSecurityScheme {
@@ -132,7 +132,7 @@ pub struct HttpAuthSecurityScheme {
 }
 
 /// Defines a security scheme using OAuth 2.0.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct OAuth2SecurityScheme {
@@ -148,7 +148,7 @@ pub struct OAuth2SecurityScheme {
 }
 
 /// Defines a security scheme using `OpenID` Connect.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct OpenIdConnectSecurityScheme {
@@ -161,7 +161,7 @@ pub struct OpenIdConnectSecurityScheme {
 }
 
 /// Defines a security scheme using `mTLS` authentication.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct MutualTlsSecurityScheme {
@@ -174,7 +174,7 @@ pub struct MutualTlsSecurityScheme {
 ///
 /// Per the proto definition, this is a `oneof flow` — exactly one flow type
 /// can be specified. Serialized as an externally tagged enum in JSON.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub enum OAuthFlows {
@@ -232,7 +232,7 @@ crate::oneof::oneof_deserialize!(
 );
 
 /// Defines configuration details for the OAuth 2.0 Authorization Code flow.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AuthorizationCodeFlow {
@@ -258,7 +258,7 @@ pub struct AuthorizationCodeFlow {
 }
 
 /// Defines configuration details for the OAuth 2.0 Client Credentials flow.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ClientCredentialsFlow {
@@ -277,7 +277,7 @@ pub struct ClientCredentialsFlow {
 }
 
 /// Deprecated: Use Authorization Code + PKCE instead.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct ImplicitFlow {
@@ -299,7 +299,7 @@ pub struct ImplicitFlow {
 }
 
 /// Deprecated: Use Authorization Code + PKCE or Device Code.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct PasswordOAuthFlow {
@@ -324,7 +324,7 @@ pub struct PasswordOAuthFlow {
 ///
 /// This flow is designed for input-constrained devices such as `IoT` devices,
 /// and CLI tools where the user authenticates on a separate device.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct DeviceCodeFlow {

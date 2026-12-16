@@ -138,11 +138,11 @@ pub mod skills {
 /// - **Server**: `AgentExecutor`, `RequestHandler`, `RequestHandlerBuilder`,
 ///   `RequestContext`, `EventQueueWriter`, `JsonRpcDispatcher`, `RestDispatcher`,
 ///   `Dispatcher`, `Server`, `ServeConfig`, `shutdown_signal`, and the auth and
-///   rate-limit interceptors (and the deprecated `serve` and `serve_with_addr`)
+///   rate-limit interceptors
 /// - **Executor ergonomics**: `agent_executor!`, `boxed_future`, `EventEmitter`,
 ///   `ArtifactChunk`
-/// - **Errors**: `A2aError`, `A2aResult`, `ClientError`, `ClientResult`,
-///   `ServerError`, `ServerResult`
+/// - **Errors**: `A2aError`, `A2aResult`, `ValidationError`, `ClientError`,
+///   `ClientResult`, `ServerError`, `ServerResult`
 /// - **Telemetry** (feature `otlp`): `Telemetry`; **Axum** (feature `axum`):
 ///   `RestRouter` (and `A2aRouter`, the same type)
 ///
@@ -165,7 +165,7 @@ pub mod prelude {
     };
 
     // ── Errors ───────────────────────────────────────────────────────────
-    pub use a2a_protocol_types::{A2aError, A2aResult};
+    pub use a2a_protocol_types::{A2aError, A2aResult, ValidationError};
 
     // ── Extensions ───────────────────────────────────────────────────────
     pub use a2a_protocol_extensions::failure::TaskFailureExt;
@@ -196,11 +196,6 @@ pub mod prelude {
         RequestHandler, RequestHandlerBuilder, RestDispatcher, ServeConfig, Server, ServerError,
         ServerResult, StaticAgentRouter, StreamAction, StreamFilter, boxed_future, shutdown_signal,
     };
-
-    // `serve` and `serve_with_addr` are deprecated since 0.16.0 (ADR 0052):
-    // re-exported until they are removed, no earlier than 0.17.0.
-    #[allow(deprecated)]
-    pub use a2a_protocol_server::{serve, serve_with_addr};
 
     // `agent_executor!` generates the whole `AgentExecutor` impl, so it is the
     // shortest path from "I have a struct" to "I have an agent". It is

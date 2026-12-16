@@ -464,7 +464,7 @@ pub fn artifact_from_v03_json(value: &Value) -> CompatResult<Artifact> {
     for p in parts_val {
         parts.push(part_from_v03_json(p)?);
     }
-    let mut artifact = Artifact::new(ArtifactId::new(artifact_id), parts);
+    let mut artifact = Artifact::unchecked(ArtifactId::new(artifact_id), parts);
     artifact.name = obj.get("name").and_then(Value::as_str).map(str::to_owned);
     artifact.description = obj
         .get("description")
