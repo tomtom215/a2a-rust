@@ -385,6 +385,7 @@ const fn error_code_str(code: a2a_protocol_types::error::ErrorCode) -> &'static 
         C::ExtendedAgentCardNotConfigured => "-32007",
         C::ExtensionSupportRequired => "-32008",
         C::VersionNotSupported => "-32009",
+        C::TaskGenerationMismatch => "-32010",
         _ => "_OTHER",
     }
 }

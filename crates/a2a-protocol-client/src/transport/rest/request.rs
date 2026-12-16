@@ -378,7 +378,7 @@ impl RestTransport {
         if !is_v0 {
             builder = builder.header(
                 a2a_protocol_types::A2A_VERSION_HEADER,
-                a2a_protocol_types::A2A_VERSION,
+                self.inner.protocol_version.as_str(),
             );
         }
         builder = builder.header(header::ACCEPT, accept);
@@ -537,6 +537,12 @@ impl RestTransport {
                 if let Some(hl) = p.history_length {
                     push_query_pair(&mut qs, "historyLength", &hl.to_string());
                 }
+                if let Some(cg) = p.current_generation {
+                    push_query_pair(&mut qs, "currentGeneration", &cg.to_string());
+                }
+                if let Some(view) = p.view {
+                    push_query_pair(&mut qs, "view", &view.to_string());
+                }
                 let uri = self.typed_uri(p.tenant.as_deref(), &format!("/tasks/{id}"), false, &qs);
                 (HttpMethod::Get, uri, None)
             }
@@ -566,6 +572,9 @@ impl RestTransport {
                         "includeArtifacts",
                         if inc { "true" } else { "false" },
                     );
+                }
+                if let Some(view) = p.view {
+                    push_query_pair(&mut qs, "view", &view.to_string());
                 }
                 let uri = self.typed_uri(p.tenant.as_deref(), "/tasks", false, &qs);
                 (HttpMethod::Get, uri, None)
@@ -600,21 +609,28 @@ impl RestTransport {
                 struct SubscribeBody<'a> {
                     #[serde(skip_serializing_if = "Option::is_none")]
                     tenant: Option<&'a str>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    last_seen_generation: Option<i64>,
                 }
 
                 let id = require_non_empty_path_param("id", &p.id)?;
                 let verb = method_override.unwrap_or(HttpMethod::Post);
                 let is_post = verb == HttpMethod::Post;
+                let mut qs = String::new();
+                if !is_post && let Some(lsg) = p.last_seen_generation {
+                    push_query_pair(&mut qs, "lastSeenGeneration", &lsg.to_string());
+                }
                 let uri = self.typed_uri(
                     p.tenant.as_deref(),
                     &format!("/tasks/{id}:subscribe"),
                     is_post,
-                    "",
+                    &qs,
                 );
                 let body = if is_post {
                     Some(
                         serde_json::to_vec(&SubscribeBody {
                             tenant: p.tenant.as_deref(),
+                            last_seen_generation: p.last_seen_generation,
                         })
                         .map_err(ClientError::Serialization)?,
                     )
@@ -636,6 +652,8 @@ impl RestTransport {
                     token: Option<&'a str>,
                     #[serde(skip_serializing_if = "Option::is_none")]
                     authentication: Option<&'a a2a_protocol_types::push::AuthenticationInfo>,
+                    #[serde(skip_serializing_if = "Option::is_none")]
+                    protocol_version: Option<&'a str>,
                 }
 
                 let raw_task_id = p.task_id.as_deref().ok_or_else(|| {
@@ -654,6 +672,7 @@ impl RestTransport {
                     url: &p.url,
                     token: p.token.as_deref(),
                     authentication: p.authentication.as_ref(),
+                    protocol_version: p.protocol_version.as_deref(),
                 })
                 .map_err(ClientError::Serialization)?;
                 (HttpMethod::Post, uri, Some(body))
@@ -744,7 +763,7 @@ impl RestTransport {
         builder = builder
             .header(
                 a2a_protocol_types::A2A_VERSION_HEADER,
-                a2a_protocol_types::A2A_VERSION,
+                self.inner.protocol_version.as_str(),
             )
             .header(header::ACCEPT, accept);
 

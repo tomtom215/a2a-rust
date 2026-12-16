@@ -483,8 +483,9 @@ pub fn verify_content_with_policy<C: Content + Clone>(
 /// `protected.BASE64URL(JCS(content))`, with `content`'s provenance already
 /// stripped of its signature.
 fn signing_input<C: Content>(content: &C, protected: &str) -> A2aResult<String> {
-    let value = serde_json::to_value(content)
+    let mut value = serde_json::to_value(content)
         .map_err(|e| A2aError::internal(format!("content serialization: {e}")))?;
+    content.strip_envelope_fields(&mut value);
     Ok(format!(
         "{protected}.{}",
         URL_SAFE_NO_PAD.encode(canonicalize(&value)?)

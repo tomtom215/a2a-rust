@@ -229,7 +229,12 @@ fn without_run_specific_values(mut value: serde_json::Value) -> serde_json::Valu
                 for (key, inner) in map.iter_mut() {
                     let run_specific = matches!(
                         key.as_str(),
-                        "taskId" | "contextId" | "timestamp" | "messageId"
+                        "taskId"
+                            | "contextId"
+                            | "timestamp"
+                            | "createdAt"
+                            | "updatedAt"
+                            | "messageId"
                     ) || (top && key == "id");
                     if run_specific {
                         *inner = serde_json::Value::String("*".into());

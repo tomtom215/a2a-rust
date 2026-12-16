@@ -57,6 +57,14 @@ pub fn check_event(event: &StreamResponse) -> A2aResult<()> {
         // appended chunk is an `Artifact` too.
         StreamResponse::ArtifactUpdate(update) => check_artifact(&update.artifact),
         StreamResponse::Task(task) => check_task_content(task),
+        StreamResponse::MessageUpdate(update) => check_message(&update.message, "messageUpdate"),
+        StreamResponse::Error(err) => {
+            if err.code.is_empty() {
+                Err(A2aError::invalid_params("streamError: code is required"))
+            } else {
+                Ok(())
+            }
+        }
     }
 }
 
@@ -75,8 +83,11 @@ pub fn check_received_event(event: &StreamResponse) -> A2aResult<()> {
         StreamResponse::ArtifactUpdate(update) => {
             check_event_ids(&update.task_id, &update.context_id, "artifactUpdate")?;
         }
+        StreamResponse::MessageUpdate(update) => {
+            check_event_ids(&update.task_id, &update.context_id, "messageUpdate")?;
+        }
         StreamResponse::Task(task) => check_task_id(task)?,
-        StreamResponse::Message(_) => {}
+        StreamResponse::Message(_) | StreamResponse::Error(_) => {}
     }
     check_event(event)
 }
@@ -204,6 +215,18 @@ fn check_task_content(task: &Task) -> A2aResult<()> {
     }
     for message in task.history.iter().flatten() {
         check_message(message, "history message")?;
+    }
+    for entry in task.timeline.iter().flatten() {
+        match &entry.entry {
+            Some(crate::task::TimelineEntryContent::Message(message)) => {
+                check_message(message, "timeline message")?;
+            }
+            Some(crate::task::TimelineEntryContent::Status(status)) => {
+                check_status(status)?;
+            }
+            // Fail open on unrecognized future timeline entry kinds (ADR-002).
+            None => {}
+        }
     }
     Ok(())
 }

@@ -341,11 +341,14 @@ fn run_all_cases() -> Registry {
     use a2a_protocol_types::{
         agent_card::{AgentCapabilities, AgentCard, AgentInterface, AgentSkill},
         artifact::Artifact,
-        events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent},
+        events::{
+            StreamError, StreamResponse, TaskArtifactUpdateEvent, TaskMessageUpdateEvent,
+            TaskStatusUpdateEvent,
+        },
         message::{Message, Part},
         params::{
             DeletePushConfigParams, GetPushConfigParams, ListPushConfigsParams, ListTasksParams,
-            SendMessageConfiguration, TaskQueryParams,
+            MessageSendParams, SendMessageConfiguration, TaskIdParams, TaskQueryParams,
         },
         push::TaskPushNotificationConfig,
         responses::{ListPushConfigsResponse, TaskListResponse},
@@ -414,6 +417,7 @@ fn run_all_cases() -> Registry {
         &caps,
         json!(true),
     );
+    r.check::<AgentCapabilities>("AgentCapabilities", "user_artifacts", &caps, json!(true));
 
     let iface = json!({"url": "https://a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"});
     r.check::<AgentInterface>("AgentInterface", "protocol_binding", &iface, json!("GRPC"));
@@ -431,9 +435,19 @@ fn run_all_cases() -> Registry {
 
     // ── artifact / task / message ────────────────────────────────────────────
     r.check::<Artifact>("Artifact", "artifact_id", &artifact_json(), json!("a-2"));
+    r.check::<Artifact>("Artifact", "start_generation", &artifact_json(), json!(2));
+    r.check::<Artifact>("Artifact", "end_generation", &artifact_json(), json!(4));
+    r.check::<Artifact>(
+        "Artifact",
+        "updated_at",
+        &artifact_json(),
+        json!("2026-01-01T00:00:00Z"),
+    );
 
     let task = json!({"id": "t-1", "contextId": "c-1", "status": task_status_json()});
     r.check::<Task>("Task", "context_id", &task, json!("c-2"));
+    r.check::<Task>("Task", "updated_at", &task, json!("2026-01-01T00:00:01Z"));
+    r.check::<Task>("Task", "created_at", &task, json!("2026-01-01T00:00:00Z"));
 
     let msg = message_json();
     r.check::<Message>("Message", "message_id", &msg, json!("m-2"));
@@ -483,6 +497,19 @@ fn run_all_cases() -> Registry {
         json!(true),
     );
 
+    let msg_evt = json!({"taskId": "t-1", "contextId": "c-1", "message": message_json()});
+    r.check::<TaskMessageUpdateEvent>("TaskMessageUpdateEvent", "task_id", &msg_evt, json!("t-2"));
+    r.check::<TaskMessageUpdateEvent>(
+        "TaskMessageUpdateEvent",
+        "context_id",
+        &msg_evt,
+        json!("c-2"),
+    );
+
+    let stream_err = json!({"code": "INVALID_ARGUMENT"});
+    r.check::<StreamError>("StreamError", "task_id", &stream_err, json!("t-2"));
+    r.check::<StreamError>("StreamError", "reference_id", &stream_err, json!("m-1"));
+
     // `StreamResponse` is an externally tagged enum: the schema's oneof arm
     // name *is* the JSON key, so the alias lives on the variant.
     r.check::<StreamResponse>(
@@ -496,6 +523,12 @@ fn run_all_cases() -> Registry {
         "artifact_update",
         &json!({}),
         artifact_evt.clone(),
+    );
+    r.check::<StreamResponse>(
+        "StreamResponse",
+        "message_update",
+        &json!({}),
+        msg_evt.clone(),
     );
 
     // ── request parameters ───────────────────────────────────────────────────
@@ -524,12 +557,44 @@ fn run_all_cases() -> Registry {
         &cfg,
         json!(true),
     );
+    r.check::<SendMessageConfiguration>(
+        "SendMessageConfiguration",
+        "if_generation_match",
+        &cfg,
+        json!(7),
+    );
+    r.check::<SendMessageConfiguration>(
+        "SendMessageConfiguration",
+        "task_view",
+        &cfg,
+        json!("TASK_VIEW_SUMMARY"),
+    );
+
+    r.check::<MessageSendParams>(
+        "SendMessageRequest",
+        "artifact_updates",
+        &json!({"message": message_json()}),
+        json!([artifact_evt]),
+    );
 
     r.check::<TaskQueryParams>(
         "GetTaskRequest",
         "history_length",
         &json!({"id": "t-1"}),
         json!(1),
+    );
+    r.check::<TaskQueryParams>(
+        "GetTaskRequest",
+        "current_generation",
+        &json!({"id": "t-1"}),
+        json!(4),
+    );
+
+    r.check::<TaskIdParams>(
+        "SubscribeToTaskRequest",
+        "last_seen_generation",
+        &json!({"id": "t-1"}),
+        json!(3),
     );
 
     let list = json!({});
@@ -584,6 +649,12 @@ fn run_all_cases() -> Registry {
         "task_id",
         &json!({"url": "https://hook"}),
         json!("t-1"),
+    );
+    r.check::<TaskPushNotificationConfig>(
+        "TaskPushNotificationConfig",
+        "protocol_version",
+        &json!({"url": "https://hook"}),
+        json!("1.1"),
     );
 
     // ── responses ────────────────────────────────────────────────────────────
@@ -880,8 +951,8 @@ fn proto_parser_extracts_known_fields() {
 
     assert_eq!(
         schema.len(),
-        44,
-        "a2a.proto declares {} messages, not the 44 this suite was written against — \
+        48,
+        "a2a.proto declares {} messages, not the 48 this suite was written against — \
          the schema changed; re-derive the case list",
         schema.len()
     );
@@ -899,7 +970,8 @@ fn proto_parser_extracts_known_fields() {
             "page_token",
             "history_length",
             "status_timestamp_after",
-            "include_artifacts"
+            "include_artifacts",
+            "view"
         ],
         "ListTasksRequest fields parsed wrong"
     );
@@ -932,8 +1004,8 @@ fn proto_parser_extracts_known_fields() {
         .filter(|f| f.contains('_'))
         .count();
     assert_eq!(
-        multiword, 73,
-        "a2a.proto has {multiword} multi-word fields, not the 73 this suite was written against — \
+        multiword, 90,
+        "a2a.proto has {multiword} multi-word fields, not the 90 this suite was written against — \
          the schema changed; re-derive the case list"
     );
 }

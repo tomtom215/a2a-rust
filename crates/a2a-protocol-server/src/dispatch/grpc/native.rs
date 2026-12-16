@@ -351,6 +351,17 @@ impl A2aService for A2aServiceImpl {
             .await
     }
 
+    type SendLiveMessageStream = NativeStream;
+
+    async fn send_live_message(
+        &self,
+        _request: Request<tonic::Streaming<apb::StreamRequest>>,
+    ) -> Result<Response<Self::SendLiveMessageStream>, Status> {
+        Err(Status::unimplemented(
+            "SendLiveMessage is not yet supported",
+        ))
+    }
+
     // ── Task lifecycle ───────────────────────────────────────────────────
 
     async fn get_task(
@@ -730,6 +741,7 @@ mod tests {
             }),
             configuration: None,
             metadata: None,
+            artifact_updates: Vec::new(),
         }
     }
 
@@ -773,9 +785,8 @@ mod tests {
 
         let task = svc
             .get_task(Request::new(apb::GetTaskRequest {
-                tenant: String::new(),
                 id: id.clone(),
-                history_length: None,
+                ..Default::default()
             }))
             .await
             .expect("get_task should find the seeded task")
@@ -789,9 +800,8 @@ mod tests {
         let svc = service();
         let status = svc
             .get_task(Request::new(apb::GetTaskRequest {
-                tenant: String::new(),
                 id: "no-such-task".into(),
-                history_length: None,
+                ..Default::default()
             }))
             .await
             .expect_err("an unknown id must not resolve");
@@ -821,9 +831,8 @@ mod tests {
         );
         let status = svc
             .get_task(Request::new(apb::GetTaskRequest {
-                tenant: String::new(),
                 id: "any".into(),
-                history_length: None,
+                ..Default::default()
             }))
             .await
             .expect_err("a versionless RPC must be rejected under the default config");
@@ -857,9 +866,8 @@ mod tests {
         );
         let get = |version: &str| {
             let mut request = Request::new(apb::GetTaskRequest {
-                tenant: String::new(),
                 id: "no-such-task".into(),
-                history_length: None,
+                ..Default::default()
             });
             request
                 .metadata_mut()
@@ -961,6 +969,7 @@ mod tests {
             url: url.to_owned(),
             token: String::new(),
             authentication: None,
+            protocol_version: String::new(),
         }))
         .await
         .expect("create_task_push_notification_config should succeed")

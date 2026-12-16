@@ -108,6 +108,9 @@ pub(super) struct Processor<'a> {
     /// Optional explicit [`EventBus`](crate::store::EventBus) to publish
     /// wakeup hints after event-log appends.
     event_bus: Option<&'a dyn crate::store::EventBus>,
+    /// Optional generation notifier waking long-polling `GetTask` waiters on
+    /// persisted state transitions.
+    generation_notifier: Option<&'a crate::handler::generation_notify::GenerationNotifier>,
 }
 
 impl<'a> Processor<'a> {
@@ -136,6 +139,7 @@ impl<'a> Processor<'a> {
             shutdown: CancellationToken::new(),
             seen: 0,
             event_bus: None,
+            generation_notifier: None,
         }
     }
 
@@ -146,6 +150,16 @@ impl<'a> Processor<'a> {
         bus: Option<&'a dyn crate::store::EventBus>,
     ) -> Self {
         self.event_bus = bus;
+        self
+    }
+
+    /// Attaches a [`GenerationNotifier`] to wake long-polling `GetTask` waiters
+    /// after persisted updates.
+    pub(in super::super) const fn with_generation_notifier(
+        mut self,
+        notifier: Option<&'a crate::handler::generation_notify::GenerationNotifier>,
+    ) -> Self {
+        self.generation_notifier = notifier;
         self
     }
 
@@ -337,8 +351,19 @@ impl<'a> Processor<'a> {
                 self.diverge();
             }
             Outcome::Persisted | Outcome::NotPersisted => {
-                if outcome == Outcome::Persisted && pushes_terminal {
-                    self.pushed_terminal = true;
+                if outcome == Outcome::Persisted {
+                    if let Some(notifier) = self.generation_notifier {
+                        notifier.notify(self.task_id);
+                    }
+                    crate::handler::event_processing::notify_generation_bus(
+                        self.event_bus,
+                        self.deps.task_store,
+                        self.task_id,
+                    )
+                    .await;
+                    if pushes_terminal {
+                        self.pushed_terminal = true;
+                    }
                 }
                 if let Some(event) = terminal {
                     // Idempotent: a ticket `on_persisted` already answered is

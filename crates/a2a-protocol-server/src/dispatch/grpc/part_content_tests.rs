@@ -82,6 +82,7 @@ fn request_with(message_id: &str, part: apb::Part) -> apb::SendMessageRequest {
         }),
         configuration: None,
         metadata: None,
+        artifact_updates: Vec::new(),
     }
 }
 

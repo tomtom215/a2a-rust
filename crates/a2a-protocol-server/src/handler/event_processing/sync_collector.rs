@@ -157,6 +157,9 @@ pub struct SyncCollector {
     >,
     /// Where each event is marked stored, for a subscriber's snapshot.
     applied: Option<Arc<crate::streaming::event_queue::applied::AppliedMark>>,
+    /// Wakes long-polling `GetTask` waiters when this collector persists a
+    /// generation advance.
+    generation_notifier: Arc<crate::handler::generation_notify::GenerationNotifier>,
 }
 
 impl RequestHandler {
@@ -174,6 +177,7 @@ impl RequestHandler {
             metrics: Arc::clone(&self.metrics),
             cancellation_tokens: Arc::clone(&self.cancellation_tokens),
             applied: None,
+            generation_notifier: Arc::clone(&self.generation_notifier),
         }
     }
 
@@ -601,7 +605,7 @@ impl SyncCollector {
                 let _ = reservation.settle(fate).await;
                 folded
             }
-            None => folded.await,
+            None => Box::pin(folded).await,
         };
         if update && !stored && store_failed(&folded) {
             if ends {
@@ -652,6 +656,7 @@ impl SyncCollector {
         .await;
         match super::ending::ending_written(&*self.task_store, &state.task, saved).await {
             super::ending::Written::Stored => {
+                self.notify_generation_persisted(task_id).await;
                 state.saw_task_shaped_event = true;
                 self.end_here(task_id, &ending, None, state).await;
             }
@@ -777,10 +782,9 @@ impl SyncCollector {
             to = %next,
             "invalid state transition rejected; marking the task failed"
         );
-        state.task.status = crate::handler::event_processing::end_status::failed_status(
+        let ending = crate::handler::event_processing::failure_event(
+            &mut state.task,
             &crate::handler::event_processing::end_status::FailReason::Unexplained,
-            &state.task.id,
-            &state.task.context_id,
         );
         super::persisting(
             self.limits.store_write_retry,
@@ -789,12 +793,8 @@ impl SyncCollector {
             || self.task_store.save_status_delta(&state.task),
         )
         .await?;
+        self.notify_generation_persisted(task_id).await;
         state.saw_task_shaped_event = true;
-        let ending = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
-            task_id.clone(),
-            state.task.context_id.clone(),
-            state.task.status.clone(),
-        ));
         self.end_here(task_id, &ending, None, state).await;
         Err(refused)
     }
@@ -962,6 +962,7 @@ impl SyncCollector {
                     }
                     return Err(err.into());
                 }
+                self.notify_generation_persisted(task_id).await;
                 // Saved, so the webhooks hear it too and the log records it
                 // (audit D-03).
                 self.end_here(task_id, &failed, None, state).await;
@@ -1043,6 +1044,13 @@ impl SyncCollector {
         }
     }
 
+    /// Wakes both local and cross-replica long-polling waiters after a task
+    /// generation mutation has been durably persisted.
+    async fn notify_generation_persisted(&self, task_id: &TaskId) {
+        self.generation_notifier.notify(task_id);
+        super::notify_generation_bus(self.event_bus.as_deref(), &*self.task_store, task_id).await;
+    }
+
     /// Folds one event into the collected task and stores it using the shared
     /// [`TaskReducer`]: the body of [`process_event`](Self::process_event),
     /// which decides when it is logged.
@@ -1065,10 +1073,9 @@ impl SyncCollector {
                     .await
             }
             Err(e) => {
-                state.task.status = crate::handler::event_processing::end_status::failed_status(
+                let ending = super::failure_event(
+                    &mut state.task,
                     &crate::handler::event_processing::end_status::FailReason::Unexplained,
-                    &state.task.id,
-                    &state.task.context_id,
                 );
                 if let Err(err) = super::persisting(
                     self.limits.store_write_retry,
@@ -1087,14 +1094,10 @@ impl SyncCollector {
                     }
                     return Err(err.into());
                 }
+                self.notify_generation_persisted(task_id).await;
                 state.saw_task_shaped_event = true;
                 // Stored, so logged and announced as an ending like any other
                 // (ENG-07's trace, D11: until 2026-11-29 neither).
-                let ending = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
-                    task_id.clone(),
-                    state.task.context_id.clone(),
-                    state.task.status.clone(),
-                ));
                 self.end_here(task_id, &ending, None, state).await;
                 Err(ServerError::Protocol(e))
             }
@@ -1157,6 +1160,7 @@ impl SyncCollector {
                         return Err(ServerError::from(e));
                     }
                     undo = None;
+                    self.notify_generation_persisted(task_id).await;
                     if capture_direct_message
                         && state.first_message.is_none()
                         && let StreamResponse::Message(msg) = source_event

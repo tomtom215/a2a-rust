@@ -89,12 +89,17 @@ pub fn emit(m: &Message, mc: &MessageConfig, config: &Config) -> Result<String, 
                     None,
                     1,
                 )?);
-                let flatten = if serde {
-                    vec!["flatten".to_owned()]
+                let ty = if oc.optional {
+                    format!("Option<crate::{path}>")
                 } else {
-                    Vec::new()
+                    format!("crate::{path}")
                 };
-                field(&mut out, oneof, &format!("crate::{path}"), flatten, &[]);
+                if serde {
+                    // Serde forbids combining `flatten` with `skip_serializing_if`,
+                    // and flattening `Option<T>` already omits `None` on serialize.
+                    let _ = writeln!(out, "    #[serde(flatten)]");
+                }
+                let _ = writeln!(out, "    pub {oneof}: {ty},");
             }
             continue;
         }

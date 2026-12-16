@@ -127,7 +127,28 @@ fn status_without_challenge(err: &ServerError) -> Status {
     let code = grpc_code(err, a2a_err.code);
     let reason = a2a_err.code.a2a_reason();
     let retry_after = a2a_err.retry_after();
-    let data = a2a_err.data.as_ref().and_then(super::details::data_detail);
+    let mut error_info_metadata = HashMap::<String, String>::new();
+    let mut consumed_as_error_info = false;
+    if let (Some(expected_reason), Some(data)) = (reason, a2a_err.data.as_ref())
+        && data.get("@type").and_then(serde_json::Value::as_str)
+            == Some("type.googleapis.com/google.rpc.ErrorInfo")
+        && data.get("reason").and_then(serde_json::Value::as_str) == Some(expected_reason)
+        && data.get("domain").and_then(serde_json::Value::as_str)
+            == Some(a2a_protocol_types::error::A2A_ERROR_DOMAIN)
+    {
+        consumed_as_error_info = true;
+        if let Some(meta) = data.get("metadata").and_then(serde_json::Value::as_object) {
+            for (k, v) in meta {
+                if let Some(s) = v.as_str() {
+                    error_info_metadata.insert(k.clone(), s.to_owned());
+                }
+            }
+        }
+    }
+    let data = (!consumed_as_error_info)
+        .then_some(a2a_err.data.as_ref())
+        .flatten()
+        .and_then(super::details::data_detail);
     if reason.is_none() && retry_after.is_none() && data.is_none() {
         return Status::new(code, a2a_err.message);
     }
@@ -136,7 +157,7 @@ fn status_without_challenge(err: &ServerError) -> Status {
         details.set_error_info(
             reason,
             a2a_protocol_types::error::A2A_ERROR_DOMAIN,
-            HashMap::<String, String>::new(),
+            error_info_metadata,
         );
     }
     if retry_after.is_some() {
@@ -188,6 +209,7 @@ fn grpc_code(err: &ServerError, a2a_code: a2a_protocol_types::error::ErrorCode) 
     // the table; this only turns its name into a `tonic::Code`.
     match a2a_code.grpc_status() {
         "NOT_FOUND" => tonic::Code::NotFound,
+        "ABORTED" => tonic::Code::Aborted,
         "FAILED_PRECONDITION" => tonic::Code::FailedPrecondition,
         "INVALID_ARGUMENT" => tonic::Code::InvalidArgument,
         "UNIMPLEMENTED" => tonic::Code::Unimplemented,

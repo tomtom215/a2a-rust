@@ -29,6 +29,32 @@ use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, MessageRole};
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState};
 
+fn normalize_timestamp(ts: &mut Option<String>, field: &str) -> A2aResult<()> {
+    match ts.as_deref() {
+        None => *ts = Some(a2a_protocol_types::utc_now_iso8601()),
+        Some(raw) => {
+            let millis =
+                a2a_protocol_types::parse_iso8601_to_unix_millis(raw).ok_or_else(|| {
+                    A2aError::internal(format!(
+                        "{field} {raw:?} is not an ISO 8601 date-time (spec §5.6.1)"
+                    ))
+                })?;
+            let canonical = raw.as_bytes().get(10) == Some(&b'T') && raw.ends_with('Z');
+            if !canonical {
+                *ts = Some(a2a_protocol_types::unix_millis_to_iso8601(millis));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn normalize_optional_timestamp(ts: &mut Option<String>, field: &str) -> A2aResult<()> {
+    if ts.is_some() {
+        normalize_timestamp(ts, field)?;
+    }
+    Ok(())
+}
+
 /// Gives the status of a status update or a task snapshot a UTC timestamp:
 /// now when the executor left it empty, the same instant in UTC when it
 /// carries another offset. Its status message, and an agent message in a
@@ -40,9 +66,27 @@ use a2a_protocol_types::task::{ContextId, TaskId, TaskState};
 pub(super) fn stamp_status(event: &mut StreamResponse) -> A2aResult<()> {
     let (status, task_id, context_id) = match event {
         StreamResponse::StatusUpdate(update) => {
+            normalize_optional_timestamp(&mut update.timestamp, "status update timestamp")?;
+            if update.status.timestamp.is_none() && update.timestamp.is_some() {
+                update.status.timestamp.clone_from(&update.timestamp);
+            }
             (&mut update.status, &update.task_id, &update.context_id)
         }
+        StreamResponse::ArtifactUpdate(update) => {
+            normalize_optional_timestamp(&mut update.artifact.updated_at, "artifact updatedAt")?;
+            return Ok(());
+        }
+        StreamResponse::MessageUpdate(update) => {
+            stamp_ids(&mut update.message, &update.task_id, &update.context_id);
+            normalize_timestamp(&mut update.timestamp, "message update timestamp")?;
+            return Ok(());
+        }
         StreamResponse::Task(task) => {
+            normalize_optional_timestamp(&mut task.updated_at, "task updatedAt")?;
+            normalize_optional_timestamp(&mut task.created_at, "task createdAt")?;
+            if task.status.timestamp.is_none() && task.updated_at.is_some() {
+                task.status.timestamp.clone_from(&task.updated_at);
+            }
             for message in task.history.iter_mut().flatten() {
                 stamp_ids(message, &task.id, &task.context_id);
             }
@@ -63,25 +107,7 @@ pub(super) fn stamp_status(event: &mut StreamResponse) -> A2aResult<()> {
             "AUTH_REQUIRED with no status message explaining the authorization (spec §7.6.1)"
         );
     }
-    match status.timestamp.as_deref() {
-        None => status.timestamp = Some(a2a_protocol_types::utc_now_iso8601()),
-        Some(ts) => {
-            let millis = a2a_protocol_types::parse_iso8601_to_unix_millis(ts).ok_or_else(|| {
-                A2aError::internal(format!(
-                    "status timestamp {ts:?} is not an ISO 8601 date-time (spec §5.6.1)"
-                ))
-            })?;
-            // Kept as written only in the canonical shape, `T` and `Z` in
-            // upper case and no offset; any other form the parser reads is
-            // the same instant written canonically, so every binding serves
-            // one string.
-            let canonical = ts.as_bytes().get(10) == Some(&b'T') && ts.ends_with('Z');
-            if !canonical {
-                status.timestamp = Some(a2a_protocol_types::unix_millis_to_iso8601(millis));
-            }
-        }
-    }
-    Ok(())
+    normalize_timestamp(&mut status.timestamp, "status timestamp")
 }
 
 /// Gives an agent message the task's ids where it carries none. a2a.proto,

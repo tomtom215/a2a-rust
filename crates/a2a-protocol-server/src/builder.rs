@@ -2064,6 +2064,9 @@ impl RequestHandlerBuilder {
                 crate::handler::LoadReporting::Off
             },
             saturated: std::sync::atomic::AtomicBool::new(false),
+            generation_notifier: Arc::new(
+                crate::handler::generation_notify::GenerationNotifier::new(),
+            ),
         };
         // Started now when a runtime is running, which is the usual case (a
         // handler is built in `#[tokio::main]`): until 2026-11-01 it started

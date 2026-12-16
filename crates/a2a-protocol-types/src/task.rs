@@ -199,7 +199,189 @@ impl std::fmt::Debug for Task {
             .field("artifacts", &self.artifacts)
             .field("history", &self.history)
             .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
+            .field("generation", &self.generation)
+            .field("timeline", &self.timeline)
+            .field("updated_at", &self.updated_at)
+            .field("created_at", &self.created_at)
             .finish()
+    }
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for TaskView {
+    fn default() -> Self {
+        Self::Unspecified
+    }
+}
+
+impl std::fmt::Display for TaskView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Self::Unspecified => "TASK_VIEW_UNSPECIFIED",
+            Self::Full => "TASK_VIEW_FULL",
+            Self::Summary => "TASK_VIEW_SUMMARY",
+        };
+        f.write_str(s)
+    }
+}
+
+impl std::str::FromStr for TaskView {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "TASK_VIEW_UNSPECIFIED" => Ok(Self::Unspecified),
+            "TASK_VIEW_FULL" => Ok(Self::Full),
+            "TASK_VIEW_SUMMARY" => Ok(Self::Summary),
+            other => Err(format!(
+                "invalid TaskView {other:?}: expected TASK_VIEW_UNSPECIFIED, TASK_VIEW_FULL, or TASK_VIEW_SUMMARY"
+            )),
+        }
+    }
+}
+
+impl std::fmt::Debug for TimelineEntryContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Message(m) => f.debug_tuple("Message").field(m).finish(),
+            Self::Status(s) => f.debug_tuple("Status").field(s).finish(),
+        }
+    }
+}
+
+impl std::fmt::Debug for TimelineEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TimelineEntry")
+            .field("entry", &self.entry)
+            .field("generation", &self.generation)
+            .field("timestamp", &self.timestamp)
+            .finish()
+    }
+}
+
+impl TimelineEntry {
+    /// Creates a timeline entry carrying a [`Message`](crate::message::Message).
+    #[must_use]
+    pub fn message(
+        message: crate::message::Message,
+        generation: i64,
+        timestamp: impl Into<String>,
+    ) -> Self {
+        Self {
+            entry: Some(TimelineEntryContent::Message(message)),
+            generation: Some(generation),
+            timestamp: Some(timestamp.into()),
+        }
+    }
+
+    /// Creates a timeline entry carrying a [`TaskStatus`].
+    #[must_use]
+    pub fn status(status: TaskStatus, generation: i64, timestamp: impl Into<String>) -> Self {
+        Self {
+            entry: Some(TimelineEntryContent::Status(status)),
+            generation: Some(generation),
+            timestamp: Some(timestamp.into()),
+        }
+    }
+
+    /// Creates a timeline entry whose content kind is absent/unrecognized,
+    /// preserving its `generation` and `timestamp` (forward compatibility).
+    #[must_use]
+    pub fn unknown(generation: Option<i64>, timestamp: Option<String>) -> Self {
+        Self {
+            entry: None,
+            generation,
+            timestamp,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TimelineEntry {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct OptProtoI64(Option<i64>);
+
+        impl<'de> Deserialize<'de> for OptProtoI64 {
+            fn deserialize<D2>(deserializer: D2) -> Result<Self, D2::Error>
+            where
+                D2: serde::Deserializer<'de>,
+            {
+                crate::serde_helpers::deserialize_opt_proto_i64(deserializer).map(Self)
+            }
+        }
+
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = TimelineEntry;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a TimelineEntry JSON object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut entry: Option<TimelineEntryContent> = None;
+                let mut generation: Option<Option<i64>> = None;
+                let mut timestamp: Option<Option<String>> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "message" => {
+                            let val: Option<crate::message::Message> = map.next_value()?;
+                            if let Some(m) = val {
+                                if entry.is_some() {
+                                    return Err(serde::de::Error::custom(
+                                        "TimelineEntry must contain at most one entry member",
+                                    ));
+                                }
+                                entry = Some(TimelineEntryContent::Message(m));
+                            }
+                        }
+                        "status" => {
+                            let val: Option<TaskStatus> = map.next_value()?;
+                            if let Some(s) = val {
+                                if entry.is_some() {
+                                    return Err(serde::de::Error::custom(
+                                        "TimelineEntry must contain at most one entry member",
+                                    ));
+                                }
+                                entry = Some(TimelineEntryContent::Status(s));
+                            }
+                        }
+                        "generation" => {
+                            if generation.is_some() {
+                                return Err(serde::de::Error::duplicate_field("generation"));
+                            }
+                            generation = Some(map.next_value::<OptProtoI64>()?.0);
+                        }
+                        "timestamp" => {
+                            if timestamp.is_some() {
+                                return Err(serde::de::Error::duplicate_field("timestamp"));
+                            }
+                            timestamp = Some(map.next_value()?);
+                        }
+                        _ => {
+                            // Fail open on unrecognized future entry kinds while
+                            // preserving `generation` and `timestamp` (ADR-002).
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                Ok(TimelineEntry {
+                    entry,
+                    generation: generation.flatten(),
+                    timestamp: timestamp.flatten(),
+                })
+            }
+        }
+
+        deserializer.deserialize_map(Visitor)
     }
 }
 
@@ -392,6 +574,31 @@ impl Task {
             history: None,
             artifacts: None,
             metadata: None,
+            generation: None,
+            timeline: None,
+            updated_at: None,
+            created_at: None,
+        }
+    }
+
+    /// Returns the task's `generation` value, or `0` when unset.
+    #[must_use]
+    pub const fn generation_value(&self) -> i64 {
+        match self.generation {
+            Some(g) => g,
+            None => 0,
+        }
+    }
+
+    /// Applies [`TaskView::Summary`] projection in place, stripping
+    /// `artifacts`, `history`, and `timeline`.
+    ///
+    /// Other views leave the task unchanged.
+    pub fn apply_view(&mut self, view: TaskView) {
+        if view == TaskView::Summary {
+            self.artifacts = None;
+            self.history = None;
+            self.timeline = None;
         }
     }
 
@@ -447,14 +654,7 @@ mod tests {
     use super::*;
 
     fn make_task() -> Task {
-        Task {
-            id: TaskId::new("task-1"),
-            context_id: ContextId::new("ctx-1"),
-            status: TaskStatus::new(TaskState::Working),
-            history: None,
-            artifacts: None,
-            metadata: None,
-        }
+        Task::new("task-1", "ctx-1", TaskStatus::new(TaskState::Working))
     }
 
     #[test]
@@ -572,14 +772,7 @@ mod tests {
         assert_eq!(back, ContextId::new(""));
 
         // A task with empty IDs should still roundtrip.
-        let task = Task {
-            id: TaskId::new(""),
-            context_id: ContextId::new(""),
-            status: TaskStatus::new(TaskState::Submitted),
-            history: None,
-            artifacts: None,
-            metadata: None,
-        };
+        let task = Task::new("", "", TaskStatus::new(TaskState::Submitted));
         let json = serde_json::to_string(&task).expect("serialize task with empty ids");
         let back: Task = serde_json::from_str(&json).expect("deserialize task with empty ids");
         assert_eq!(back.id, TaskId::new(""));

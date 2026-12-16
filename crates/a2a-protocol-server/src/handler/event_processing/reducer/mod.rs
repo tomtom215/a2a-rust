@@ -14,9 +14,11 @@ use std::time::Duration;
 
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::A2aResult;
-use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
-use a2a_protocol_types::message::Message;
-use a2a_protocol_types::task::{Task, TaskState, TaskStatus};
+use a2a_protocol_types::events::{
+    StreamResponse, TaskArtifactUpdateEvent, TaskMessageUpdateEvent, TaskStatusUpdateEvent,
+};
+use a2a_protocol_types::message::{Message, MessageRole};
+use a2a_protocol_types::task::{Task, TaskState, TaskStatus, TimelineEntry};
 
 use crate::limits::HandlerLimits;
 use crate::metrics::persistence_operation;
@@ -200,6 +202,7 @@ impl TaskReducer {
         match event {
             StreamResponse::StatusUpdate(update) => Self::apply_status(task, update),
             StreamResponse::ArtifactUpdate(update) => self.apply_artifact(task, update),
+            StreamResponse::MessageUpdate(update) => Self::apply_message_update(task, update),
             StreamResponse::Task(snapshot) => Self::apply_snapshot(task, snapshot),
             StreamResponse::Message(msg) => Self::apply_message(task, msg),
             _ => (Effects::new(), Undo::None),
@@ -208,7 +211,8 @@ impl TaskReducer {
 
     /// Applies a mid-task `Message` folded into a `StatusUpdate` by the event
     /// queue writer (spec §3.1.2): appends to `history` without checking state
-    /// transitions, and updates `status.message`/`timestamp` while open.
+    /// transitions, and updates `status.message`/`timestamp`, `generation`,
+    /// `updated_at`, and `timeline` while open.
     pub fn apply_folded_message_with_undo(
         task: &mut Task,
         update: &TaskStatusUpdateEvent,
@@ -218,9 +222,27 @@ impl TaskReducer {
         };
         let open = !task.status.state.is_terminal();
         let prev_status = task.status.clone();
+        let prev_generation = task.generation;
+        let prev_updated_at = task.updated_at.clone();
+        let prev_timeline_len = task.timeline.as_ref().map(Vec::len);
         if open {
+            let next_gen = update
+                .generation
+                .unwrap_or_else(|| task.generation_value().saturating_add(1));
+            let ts = update
+                .timestamp
+                .clone()
+                .or_else(|| update.status.timestamp.clone())
+                .unwrap_or_else(|| {
+                    a2a_protocol_types::monotonic_utc_now_iso8601(task.updated_at.as_deref())
+                });
             task.status.message = Some(message.clone());
-            task.status.timestamp.clone_from(&update.status.timestamp);
+            task.status.timestamp = Some(ts.clone());
+            task.generation = Some(next_gen);
+            task.updated_at = Some(ts.clone());
+            task.timeline
+                .get_or_insert_with(Vec::new)
+                .push(TimelineEntry::status(task.status.clone(), next_gen, ts));
         }
         let had_history = task.history.is_some();
         let history = task.history.get_or_insert_with(Vec::new);
@@ -241,6 +263,9 @@ impl TaskReducer {
                 prev_status,
                 had_history,
                 dropped,
+                prev_generation,
+                prev_updated_at,
+                prev_timeline_len,
             },
         )
     }
@@ -268,10 +293,28 @@ impl TaskReducer {
                 Undo::None,
             );
         }
+        let prev_generation = task.generation;
+        let prev_updated_at = task.updated_at.clone();
+        let prev_timeline_len = task.timeline.as_ref().map(Vec::len);
+        let next_gen = update
+            .generation
+            .unwrap_or_else(|| task.generation_value().saturating_add(1));
+        let ts = update
+            .timestamp
+            .clone()
+            .or_else(|| update.status.timestamp.clone())
+            .unwrap_or_else(|| {
+                a2a_protocol_types::monotonic_utc_now_iso8601(task.updated_at.as_deref())
+            });
         let mut next_status = TaskStatus::new(next);
         next_status.message.clone_from(&update.status.message);
-        next_status.timestamp.clone_from(&update.status.timestamp);
-        let prev_status = std::mem::replace(&mut task.status, next_status);
+        next_status.timestamp = Some(ts.clone());
+        let prev_status = std::mem::replace(&mut task.status, next_status.clone());
+        task.generation = Some(next_gen);
+        task.updated_at = Some(ts.clone());
+        task.timeline
+            .get_or_insert_with(Vec::new)
+            .push(TimelineEntry::status(next_status, next_gen, ts));
         (
             Effects::of4(
                 Effect::Persist(PersistOp::StatusDelta {
@@ -281,7 +324,12 @@ impl TaskReducer {
                 Effect::MarkTaskShaped,
                 Effect::NotifyPush,
             ),
-            Undo::Status(prev_status),
+            Undo::Status {
+                prev_status,
+                prev_generation,
+                prev_updated_at,
+                prev_timeline_len,
+            },
         )
     }
 
@@ -292,22 +340,65 @@ impl TaskReducer {
                 Undo::None,
             );
         }
+        let prev_task_generation = task.generation;
+        let prev_task_updated_at = task.updated_at.clone();
+        let next_gen = update
+            .generation
+            .unwrap_or_else(|| task.generation_value().saturating_add(1));
+        let ts = update.artifact.updated_at.clone().unwrap_or_else(|| {
+            a2a_protocol_types::monotonic_utc_now_iso8601(task.updated_at.as_deref())
+        });
         let artifacts = task.artifacts.get_or_insert_with(Vec::new);
-        if let Some(index) = artifacts.iter().position(|a| a.id == update.artifact.id) {
-            return if update.append == Some(true) {
-                self.apply_artifact_append(artifacts, index, update)
+        let (effects, undo) =
+            if let Some(index) = artifacts.iter().position(|a| a.id == update.artifact.id) {
+                if update.append == Some(true) {
+                    self.apply_artifact_append(
+                        artifacts,
+                        index,
+                        update,
+                        next_gen,
+                        &ts,
+                        prev_task_generation,
+                        prev_task_updated_at,
+                    )
+                } else {
+                    Self::apply_artifact_replace(
+                        artifacts,
+                        index,
+                        update,
+                        next_gen,
+                        &ts,
+                        prev_task_generation,
+                        prev_task_updated_at,
+                    )
+                }
             } else {
-                Self::apply_artifact_replace(artifacts, index, update)
+                self.apply_artifact_push(
+                    artifacts,
+                    update,
+                    next_gen,
+                    &ts,
+                    prev_task_generation,
+                    prev_task_updated_at,
+                )
             };
+        if !matches!(undo, Undo::None) {
+            task.generation = Some(next_gen);
+            task.updated_at = Some(ts);
         }
-        self.apply_artifact_push(artifacts, update)
+        (effects, undo)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_artifact_append(
         &self,
         artifacts: &mut [Artifact],
         index: usize,
         update: &TaskArtifactUpdateEvent,
+        next_gen: i64,
+        ts: &str,
+        prev_task_generation: Option<i64>,
+        prev_task_updated_at: Option<String>,
     ) -> (Effects, Undo) {
         let existing = &mut artifacts[index];
         if super::append_exceeds_parts_cap(
@@ -322,8 +413,24 @@ impl TaskReducer {
         }
         let prev_parts_len = existing.parts.len();
         let prev_metadata = existing.metadata.clone();
+        let prev_start_generation = existing.start_generation;
+        let prev_end_generation = existing.end_generation;
+        let prev_role = existing.role;
+        let prev_art_updated_at = existing.updated_at.clone();
         let count = update.artifact.parts.len();
         let metadata_changed = super::merge_append(existing, &update.artifact);
+        if existing.start_generation.is_none() {
+            existing.start_generation = update.artifact.start_generation.or(Some(next_gen));
+        }
+        existing.end_generation = Some(update.artifact.end_generation.unwrap_or(next_gen));
+        if existing.role.is_none() || existing.role == Some(MessageRole::Unspecified) {
+            existing.role = update
+                .artifact
+                .role
+                .filter(|r| *r != MessageRole::Unspecified)
+                .or(Some(MessageRole::Agent));
+        }
+        existing.updated_at = Some(ts.to_owned());
         let persist = if metadata_changed {
             PersistOp::FullTask {
                 operation: persistence_operation::ARTIFACT_APPEND,
@@ -344,16 +451,39 @@ impl TaskReducer {
                 artifact_id: update.artifact.id.clone(),
                 prev_parts_len,
                 prev_metadata,
+                prev_start_generation,
+                prev_end_generation,
+                prev_role,
+                prev_art_updated_at,
+                prev_task_generation,
+                prev_task_updated_at,
             },
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_artifact_replace(
         artifacts: &mut [Artifact],
         index: usize,
         update: &TaskArtifactUpdateEvent,
+        next_gen: i64,
+        ts: &str,
+        prev_task_generation: Option<i64>,
+        prev_task_updated_at: Option<String>,
     ) -> (Effects, Undo) {
-        let previous = std::mem::replace(&mut artifacts[index], update.artifact.clone());
+        let mut replacement = update.artifact.clone();
+        let prev_start = artifacts[index].start_generation;
+        let prev_role = artifacts[index].role;
+        replacement.start_generation = prev_start
+            .or(replacement.start_generation)
+            .or(Some(next_gen));
+        replacement.end_generation = Some(replacement.end_generation.unwrap_or(next_gen));
+        replacement.role = prev_role
+            .filter(|r| *r != MessageRole::Unspecified)
+            .or_else(|| replacement.role.filter(|r| *r != MessageRole::Unspecified))
+            .or(Some(MessageRole::Agent));
+        replacement.updated_at = Some(ts.to_owned());
+        let previous = std::mem::replace(&mut artifacts[index], replacement);
         (
             Effects::of3(
                 Effect::Persist(PersistOp::FullTask {
@@ -362,7 +492,12 @@ impl TaskReducer {
                 Effect::MarkTaskShaped,
                 Effect::NotifyPush,
             ),
-            Undo::ArtifactReplace { index, previous },
+            Undo::ArtifactReplace {
+                index,
+                previous,
+                prev_task_generation,
+                prev_task_updated_at,
+            },
         )
     }
 
@@ -370,6 +505,10 @@ impl TaskReducer {
         &self,
         artifacts: &mut Vec<Artifact>,
         update: &TaskArtifactUpdateEvent,
+        next_gen: i64,
+        ts: &str,
+        prev_task_generation: Option<i64>,
+        prev_task_updated_at: Option<String>,
     ) -> (Effects, Undo) {
         if artifacts.len() >= self.limits.max_artifacts_per_task {
             return (
@@ -377,7 +516,16 @@ impl TaskReducer {
                 Undo::None,
             );
         }
-        artifacts.push(update.artifact.clone());
+        let mut art = update.artifact.clone();
+        art.start_generation = Some(art.start_generation.unwrap_or(next_gen));
+        art.end_generation = Some(art.end_generation.unwrap_or(next_gen));
+        art.role = Some(
+            art.role
+                .filter(|r| *r != MessageRole::Unspecified)
+                .unwrap_or(MessageRole::Agent),
+        );
+        art.updated_at = Some(ts.to_owned());
+        artifacts.push(art);
         let index = artifacts.len() - 1;
         (
             Effects::of3(
@@ -388,7 +536,60 @@ impl TaskReducer {
                 Effect::MarkTaskShaped,
                 Effect::NotifyPush,
             ),
-            Undo::ArtifactPush { index },
+            Undo::ArtifactPush {
+                index,
+                prev_task_generation,
+                prev_task_updated_at,
+            },
+        )
+    }
+
+    fn apply_message_update(task: &mut Task, update: &TaskMessageUpdateEvent) -> (Effects, Undo) {
+        if update
+            .generation
+            .is_some_and(|g| g <= task.generation_value())
+        {
+            return (Effects::new(), Undo::None);
+        }
+        let prev_generation = task.generation;
+        let prev_updated_at = task.updated_at.clone();
+        let prev_timeline_len = task.timeline.as_ref().map(Vec::len);
+        let had_history = task.history.is_some();
+        let next_gen = update
+            .generation
+            .unwrap_or_else(|| task.generation_value().saturating_add(1));
+        let ts = update.timestamp.clone().unwrap_or_else(|| {
+            a2a_protocol_types::monotonic_utc_now_iso8601(task.updated_at.as_deref())
+        });
+        let history = task.history.get_or_insert_with(Vec::new);
+        history.push(update.message.clone());
+        let dropped = crate::store::task_store::TASK_HISTORY_LIMIT.trim_returning(history);
+        task.generation = Some(next_gen);
+        task.updated_at = Some(ts.clone());
+        let entry = if update.message.role == MessageRole::Agent {
+            let mut st = TaskStatus::new(task.status.state);
+            st.message = Some(update.message.clone());
+            st.timestamp = Some(ts.clone());
+            TimelineEntry::status(st, next_gen, ts)
+        } else {
+            TimelineEntry::message(update.message.clone(), next_gen, ts)
+        };
+        task.timeline.get_or_insert_with(Vec::new).push(entry);
+        (
+            Effects::of3(
+                Effect::Persist(PersistOp::FullTask {
+                    operation: persistence_operation::HISTORY_APPEND,
+                }),
+                Effect::MarkTaskShaped,
+                Effect::NotifyPush,
+            ),
+            Undo::HistoryAppend {
+                had_history,
+                dropped,
+                prev_generation,
+                prev_updated_at,
+                prev_timeline_len,
+            },
         )
     }
 
@@ -414,7 +615,21 @@ impl TaskReducer {
                 );
             }
         }
-        let prev = std::mem::replace(task, snapshot.clone());
+        let mut replacement = snapshot.clone();
+        if replacement.created_at.is_none() {
+            replacement.created_at.clone_from(&task.created_at);
+        }
+        if replacement.generation.is_none() {
+            replacement.generation = Some(task.generation_value().saturating_add(1));
+        }
+        if replacement.updated_at.is_none() {
+            replacement.updated_at = replacement.status.timestamp.clone().or_else(|| {
+                Some(a2a_protocol_types::monotonic_utc_now_iso8601(
+                    task.updated_at.as_deref(),
+                ))
+            });
+        }
+        let prev = std::mem::replace(task, replacement);
         (
             Effects::of3(
                 Effect::Persist(PersistOp::FullTask {
@@ -428,10 +643,26 @@ impl TaskReducer {
     }
 
     fn apply_message(task: &mut Task, msg: &Message) -> (Effects, Undo) {
+        let prev_generation = task.generation;
+        let prev_updated_at = task.updated_at.clone();
+        let prev_timeline_len = task.timeline.as_ref().map(Vec::len);
         let had_history = task.history.is_some();
+        let next_gen = task.generation_value().saturating_add(1);
+        let ts = a2a_protocol_types::monotonic_utc_now_iso8601(task.updated_at.as_deref());
         let history = task.history.get_or_insert_with(Vec::new);
         history.push(msg.clone());
         let dropped = crate::store::task_store::TASK_HISTORY_LIMIT.trim_returning(history);
+        task.generation = Some(next_gen);
+        task.updated_at = Some(ts.clone());
+        let entry = if msg.role == MessageRole::Agent {
+            let mut st = TaskStatus::new(task.status.state);
+            st.message = Some(msg.clone());
+            st.timestamp = Some(ts.clone());
+            TimelineEntry::status(st, next_gen, ts)
+        } else {
+            TimelineEntry::message(msg.clone(), next_gen, ts)
+        };
+        task.timeline.get_or_insert_with(Vec::new).push(entry);
         (
             Effects::of2(
                 Effect::RecordDirectMessage,
@@ -442,6 +673,9 @@ impl TaskReducer {
             Undo::HistoryAppend {
                 had_history,
                 dropped,
+                prev_generation,
+                prev_updated_at,
+                prev_timeline_len,
             },
         )
     }

@@ -16,11 +16,11 @@
 
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::responses::SendMessageResponse;
-use a2a_protocol_types::task::Task;
+use a2a_protocol_types::task::{Task, TaskView};
 
 use super::super::{RequestHandler, SendMessageResult};
 use super::Started;
-use super::decisions::shape_response_history;
+use super::decisions::shape_response_task;
 use super::mode::SendMode;
 use crate::error::ServerResult;
 use crate::streaming::InMemoryQueueReader;
@@ -34,8 +34,13 @@ impl RequestHandler {
     /// defaults to `None`, which omits history from the response entirely, so
     /// the overwhelmingly common send pays nothing for it. A caller that does
     /// ask is asking for the conversation, and the conversation has to be read.
-    async fn hydrate_response_history(&self, task: &mut Task, history_length: Option<u32>) {
-        if history_length.is_none() {
+    async fn hydrate_response_history(
+        &self,
+        task: &mut Task,
+        history_length: Option<u32>,
+        task_view: Option<TaskView>,
+    ) {
+        if history_length.is_none() || task_view == Some(TaskView::Summary) {
             return;
         }
         // A miss or an error leaves what the send path built: this turn's
@@ -64,7 +69,8 @@ impl RequestHandler {
     ) -> ServerResult<SendMessageResult> {
         let mut snapshot = task;
         let response_history_length = mode.response_history_length;
-        shape_response_history(&mut snapshot, response_history_length);
+        let task_view = mode.task_view;
+        shape_response_task(&mut snapshot, response_history_length, task_view);
         if !streaming {
             return Ok(SendMessageResult::Response(SendMessageResponse::Task(
                 snapshot,
@@ -80,7 +86,7 @@ impl RequestHandler {
             .subscription(
                 &task_id,
                 snapshot,
-                move |task| shape_response_history(task, response_history_length),
+                move |task| shape_response_task(task, response_history_length, task_view),
                 None,
             )
             .await?;
@@ -96,7 +102,7 @@ impl RequestHandler {
         mode: SendMode,
     ) -> SendMessageResult {
         let mut snapshot = task;
-        shape_response_history(&mut snapshot, mode.response_history_length);
+        shape_response_task(&mut snapshot, mode.response_history_length, mode.task_view);
         if streaming {
             SendMessageResult::Stream(InMemoryQueueReader::snapshot_then_end(
                 StreamResponse::Task(snapshot),
@@ -113,10 +119,12 @@ impl RequestHandler {
         &self,
         task: Task,
         streaming: bool,
-        response_history_length: Option<u32>,
+        mode: SendMode,
     ) -> ServerResult<SendMessageResult> {
         let mut snapshot = task;
-        shape_response_history(&mut snapshot, response_history_length);
+        let response_history_length = mode.response_history_length;
+        let task_view = mode.task_view;
+        shape_response_task(&mut snapshot, response_history_length, task_view);
 
         if !streaming {
             return Ok(SendMessageResult::Response(SendMessageResponse::Task(
@@ -142,7 +150,7 @@ impl RequestHandler {
             self.subscription(
                 &task_id,
                 snapshot,
-                move |task| shape_response_history(task, response_history_length),
+                move |task| shape_response_task(task, response_history_length, task_view),
                 None,
             )
             .await?
@@ -166,8 +174,10 @@ impl RequestHandler {
         &self,
         started: Started,
         streaming: bool,
-        response_history_length: Option<u32>,
+        mode: SendMode,
     ) -> SendMessageResult {
+        let response_history_length = mode.response_history_length;
+        let task_view = mode.task_view;
         let Started {
             task,
             reader,
@@ -205,9 +215,9 @@ impl RequestHandler {
         );
 
         let mut snapshot = task;
-        self.hydrate_response_history(&mut snapshot, response_history_length)
+        self.hydrate_response_history(&mut snapshot, response_history_length, task_view)
             .await;
-        shape_response_history(&mut snapshot, response_history_length);
+        shape_response_task(&mut snapshot, response_history_length, task_view);
         if streaming {
             // SPEC §3.1.2: a task-lifecycle stream MUST begin with the Task,
             // and a message-only stream MUST be exactly one Message. Which one
@@ -217,7 +227,7 @@ impl RequestHandler {
             let mut reader = reader
                 .with_catch_up(self.lag_catch_up_hook(snapshot.id.clone()))
                 .with_final_snapshot(self.final_snapshot_hook(snapshot.id.clone(), move |task| {
-                    shape_response_history(task, response_history_length);
+                    shape_response_task(task, response_history_length, task_view);
                 }))
                 // F14: a stream whose executor ended without finishing the
                 // task (it panicked) ends with the task's stored terminal
@@ -240,8 +250,10 @@ impl RequestHandler {
     pub(super) async fn respond_blocking(
         &self,
         started: Started,
-        response_history_length: Option<u32>,
+        mode: SendMode,
     ) -> ServerResult<SendMessageResult> {
+        let response_history_length = mode.response_history_length;
+        let task_view = mode.task_view;
         let Started {
             task,
             reader,
@@ -331,9 +343,9 @@ impl RequestHandler {
         }
 
         let mut final_task = collected.task;
-        self.hydrate_response_history(&mut final_task, response_history_length)
+        self.hydrate_response_history(&mut final_task, response_history_length, task_view)
             .await;
-        shape_response_history(&mut final_task, response_history_length);
+        shape_response_task(&mut final_task, response_history_length, task_view);
         Ok(SendMessageResult::Response(SendMessageResponse::Task(
             final_task,
         )))

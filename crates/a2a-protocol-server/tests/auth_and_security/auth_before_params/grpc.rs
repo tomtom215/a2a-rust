@@ -87,6 +87,7 @@ async fn calls(channel: &Channel, token: Option<&str>) -> Vec<(&'static str, ton
             unary::<_, pb::Task>(
                 channel,
                 "GetTask",
+                #[allow(deprecated)]
                 pb::GetTaskRequest {
                     id: "t1".into(),
                     history_length: Some(-1),

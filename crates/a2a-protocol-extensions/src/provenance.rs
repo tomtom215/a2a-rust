@@ -103,9 +103,24 @@ pub trait Content: Serialize + private::Sealed {
 }
 
 mod private {
-    pub trait Sealed {}
+    pub trait Sealed {
+        /// Removes server-assigned task-timeline bookkeeping fields that are
+        /// outside the signed content payload (so forwarded artifacts and
+        /// cross-binding timestamp formatting never invalidate content
+        /// signatures).
+        fn strip_envelope_fields(&self, _value: &mut serde_json::Value) {}
+    }
     impl Sealed for a2a_protocol_types::message::Message {}
-    impl Sealed for a2a_protocol_types::artifact::Artifact {}
+    impl Sealed for a2a_protocol_types::artifact::Artifact {
+        fn strip_envelope_fields(&self, value: &mut serde_json::Value) {
+            if let Some(obj) = value.as_object_mut() {
+                obj.remove("startGeneration");
+                obj.remove("endGeneration");
+                obj.remove("role");
+                obj.remove("updatedAt");
+            }
+        }
+    }
 }
 
 macro_rules! content {

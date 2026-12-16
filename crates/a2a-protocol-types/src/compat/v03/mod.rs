@@ -688,6 +688,10 @@ pub fn stream_response_to_v03_json(event: &StreamResponse) -> Value {
             }
             Value::Object(obj)
         }
+        // v1.1-only stream variants are filtered out before reaching v0.3
+        // streams; degrade gracefully if invoked directly.
+        StreamResponse::MessageUpdate(ev) => message_to_v03_json(&ev.message),
+        StreamResponse::Error(err) => serde_json::to_value(err).unwrap_or(Value::Null),
     }
 }
 

@@ -35,6 +35,7 @@
 //! | 13 | Add retention, idempotency expiration, and turn-claim expiry indexes on `tasks`, `idempotency_keys`, and `a2a_task_claims` |
 //! | 14 | Add caller expression index on `a2a_task_claims` for caller-scoped turn-claim lookups |
 //! | 15 | Unify partitioned task tables (`tenant_tasks`, `tenant_idempotency_keys`, `tenant_task_events`, `a2a_tenant_task_messages`) and backfill default-partition rows |
+//! | 16 | Add `generation` column and `(tenant_id, created_at DESC, id DESC)` index to `tenant_tasks` |
 //!
 //! This table listed 1 to 3 while seven existed — the failure mode of a list
 //! maintained by hand beside one maintained by the compiler. The test below
@@ -289,6 +290,17 @@ INSERT OR IGNORE INTO tenant_task_events (tenant_id, task_id, seq, payload, crea
     SELECT '', task_id, seq, payload, created_at FROM task_events;
 INSERT OR IGNORE INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json)
     SELECT '', task_id, seq, byte_len, cum_bytes, message_json FROM a2a_task_messages;",
+    },
+    Migration {
+        version: 16,
+        description: "Add generation column and (tenant_id, created_at DESC, id DESC) index to tenant_tasks",
+        sql: "\
+ALTER TABLE tenant_tasks ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+UPDATE tenant_tasks
+   SET generation = COALESCE(CAST(json_extract(data, '$.generation') AS INTEGER), 0)
+ WHERE json_extract(data, '$.generation') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tenant_tasks_created_at
+    ON tenant_tasks(tenant_id, created_at DESC, id DESC);",
     },
 ];
 

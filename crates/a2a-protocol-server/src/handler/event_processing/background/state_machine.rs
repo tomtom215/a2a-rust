@@ -104,10 +104,12 @@ async fn fail_invalid_transition(
         "invalid state transition rejected (background); marking task as failed"
     );
     let prev_status = last_task.status.clone();
-    last_task.status = crate::handler::event_processing::end_status::failed_status(
+    let prev_generation = last_task.generation;
+    let prev_updated_at = last_task.updated_at.clone();
+    let prev_timeline_len = last_task.timeline.as_ref().map(Vec::len);
+    let _ = crate::handler::event_processing::failure_event(
+        last_task,
         &crate::handler::event_processing::end_status::FailReason::Unexplained,
-        &last_task.id,
-        &last_task.context_id,
     );
     if let Err(e) = crate::handler::event_processing::persisting(
         retry,
@@ -126,7 +128,13 @@ async fn fail_invalid_transition(
             "background processor: failed to persist failed state after invalid transition; reverting"
         );
         metrics.on_persistence_error(persistence_operation::FAILED_STATE, e.metric_label());
-        last_task.status = prev_status;
+        Undo::Status {
+            prev_status,
+            prev_generation,
+            prev_updated_at,
+            prev_timeline_len,
+        }
+        .revert(last_task);
         return Outcome::StoreFailed;
     }
     Outcome::Persisted
@@ -194,10 +202,12 @@ async fn persist_error_failure(
     #[cfg(not(feature = "tracing"))]
     let _ = task_id;
     let prev_status = last_task.status.clone();
-    last_task.status = crate::handler::event_processing::end_status::failed_status(
+    let prev_generation = last_task.generation;
+    let prev_updated_at = last_task.updated_at.clone();
+    let prev_timeline_len = last_task.timeline.as_ref().map(Vec::len);
+    let _ = crate::handler::event_processing::failure_event(
+        last_task,
         &crate::handler::event_processing::end_status::FailReason::Unexplained,
-        &last_task.id,
-        &last_task.context_id,
     );
     if let Err(save_err) = crate::handler::event_processing::persisting(
         deps.limits.store_write_retry,
@@ -217,7 +227,13 @@ async fn persist_error_failure(
         );
         deps.metrics
             .on_persistence_error(persistence_operation::FAILED_STATE, save_err.metric_label());
-        last_task.status = prev_status;
+        Undo::Status {
+            prev_status,
+            prev_generation,
+            prev_updated_at,
+            prev_timeline_len,
+        }
+        .revert(last_task);
         return Outcome::StoreFailed;
     }
     Outcome::Persisted

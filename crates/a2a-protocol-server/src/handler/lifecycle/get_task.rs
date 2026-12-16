@@ -93,6 +93,14 @@ impl RequestHandler {
         params: &TaskQueryParams,
     ) -> ServerResult<Task> {
         let task_id = task_id_param(&params.id, self.limits.max_id_length)?;
+        if let Some(seen) = params.current_generation
+            && seen < 0
+        {
+            return Err(ServerError::InvalidField {
+                field: "currentGeneration".into(),
+                message: format!("currentGeneration must be non-negative, got {seen}"),
+            });
+        }
         if let Some(group_task) = self.try_renew_lease_group(call_ctx, &task_id.0).await? {
             return Ok(group_task);
         }
@@ -109,10 +117,81 @@ impl RequestHandler {
         {
             return Ok(super::super::lease::renewal_only(task));
         }
-        if let Some(history_length) = params.history_length {
-            task.history = truncate_history(task.history, history_length);
+        if let Some(seen) = params.current_generation
+            && !task.status.state.is_terminal()
+            && task.generation_value() <= seen
+            && !self.limits.long_poll_timeout.is_zero()
+        {
+            task = self.long_poll_task(&task_id, seen).await?;
+        }
+        match params.view {
+            Some(a2a_protocol_types::task::TaskView::Summary) => {
+                task.apply_view(a2a_protocol_types::task::TaskView::Summary);
+            }
+            _ => {
+                if let Some(history_length) = params.history_length {
+                    task.history = truncate_history(task.history, history_length);
+                }
+            }
         }
         Ok(task)
+    }
+
+    async fn long_poll_task(
+        &self,
+        task_id: &a2a_protocol_types::task::TaskId,
+        seen: i64,
+    ) -> ServerResult<Task> {
+        let deadline = crate::deadline::tokio_from_now(self.limits.long_poll_timeout);
+        let shutdown = self.in_flight.shutdown_token();
+        let waiter = self.generation_notifier.register(task_id);
+        loop {
+            let notified = waiter.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let watch = self
+                .event_bus
+                .as_deref()
+                .and_then(|bus| {
+                    bus.watch(&crate::store::tenant::TenantContext::partition(), task_id)
+                })
+                .or_else(|| self.task_store.watch_event_log(task_id));
+
+            let task = self
+                .task_store
+                .get(task_id)
+                .await?
+                .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
+            if task.status.state.is_terminal() || task.generation_value() > seen {
+                return Ok(task);
+            }
+            if tokio::time::Instant::now() >= deadline || shutdown.is_cancelled() {
+                return Ok(task);
+            }
+
+            tokio::select! {
+                biased;
+                () = &mut notified => {}
+                () = async {
+                    match watch {
+                        Some(w) => {
+                            let _ = w.await;
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                () = tokio::time::sleep_until(deadline) => {
+                    return Ok(self
+                        .task_store
+                        .get(task_id)
+                        .await?
+                        .unwrap_or(task));
+                }
+                () = shutdown.cancelled() => {
+                    return Ok(task);
+                }
+            }
+        }
     }
 }
 

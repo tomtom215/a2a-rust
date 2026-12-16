@@ -163,7 +163,8 @@ impl SqliteTaskStore {
                 state      TEXT NOT NULL,
                 data       TEXT NOT NULL,
                 updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
+                generation INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (tenant_id, id)
             )",
         )
@@ -204,6 +205,7 @@ impl SqliteTaskStore {
         // The log position each write stores (`TaskStore::get_with_position`,
         // audit register R69), added to a table an earlier version created.
         add_applied_seq(&pool, "tenant_tasks").await?;
+        add_generation(&pool, "tenant_tasks").await?;
         Self::ensure_indexes_and_claims(&pool).await?;
         Self::ensure_caller_partitions_catalog(&pool).await?;
         Self::backfill_legacy_tables(&pool).await?;
@@ -224,6 +226,7 @@ impl SqliteTaskStore {
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_state ON tenant_tasks(tenant_id, state)",
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_ctx_state ON tenant_tasks(tenant_id, context_id, state)",
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_created_at ON tenant_tasks(tenant_id, created_at DESC, id DESC)",
             "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_retention ON tenant_tasks(state, updated_at)
              WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')",
             "CREATE INDEX IF NOT EXISTS idx_tenant_idempotency_keys_created_at ON tenant_idempotency_keys(created_at)",
@@ -373,12 +376,47 @@ pub(crate) async fn add_applied_seq(
 }
 
 async fn has_applied_seq(pool: &SqlitePool, table: &'static str) -> Result<bool, sqlx::Error> {
+    has_column(pool, table, "applied_seq").await
+}
+
+/// Adds `generation` to `table` when missing and backfills from `data`.
+pub(crate) async fn add_generation(
+    pool: &SqlitePool,
+    table: &'static str,
+) -> Result<(), sqlx::Error> {
+    if has_column(pool, table, "generation").await? {
+        return Ok(());
+    }
+    match sqlx::query(sqlx::AssertSqlSafe(format!(
+        "ALTER TABLE {table} ADD COLUMN generation INTEGER NOT NULL DEFAULT 0"
+    )))
+    .execute(pool)
+    .await
+    {
+        Ok(_) => {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {table}
+                    SET generation = COALESCE(CAST(json_extract(data, '$.generation') AS INTEGER), 0)
+                  WHERE json_extract(data, '$.generation') IS NOT NULL"
+            )))
+            .execute(pool)
+            .await?;
+            Ok(())
+        }
+        Err(_) if has_column(pool, table, "generation").await? => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+async fn has_column(
+    pool: &SqlitePool,
+    table: &'static str,
+    column: &'static str,
+) -> Result<bool, sqlx::Error> {
     let columns = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
         .fetch_all(pool)
         .await?;
-    Ok(columns
-        .iter()
-        .any(|c| c.get::<String, _>("name") == "applied_seq"))
+    Ok(columns.iter().any(|c| c.get::<String, _>("name") == column))
 }
 
 #[allow(clippy::manual_async_fn)]
@@ -411,17 +449,46 @@ impl SqliteTaskStore {
     ) -> A2aResult<()> {
         let id = task.id.0.as_str();
         let state = task.status.state.to_string();
-        let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
+        let updated_ts = super::status_timestamp_sqlite(
+            task.updated_at
+                .as_deref()
+                .or(task.status.timestamp.as_deref()),
+        );
+        let created_ts = super::status_timestamp_sqlite(task.created_at.as_deref());
+        let generation = task.generation_value();
+        let expected_gen = crate::store::applied::current_generation_match();
         let fence = crate::store::claim::current_fence();
+        if let Some(expected) = expected_gen {
+            let stored: Option<(i64,)> = sqlx::query_as(
+                "SELECT generation FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2",
+            )
+            .bind(tenant)
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
+            match stored {
+                Some((current,)) if current != expected => {
+                    return Err(A2aError::task_generation_mismatch(
+                        &task.id, expected, current,
+                    ));
+                }
+                None => return Err(A2aError::task_not_found(&task.id)),
+                Some(_) => {}
+            }
+        }
         let written = sqlx::query(TENANT_SAVE_SQL)
             .bind(tenant)
             .bind(id)
             .bind(task.context_id.0.as_str())
             .bind(&state)
             .bind(data)
-            .bind(&status_ts)
+            .bind(&updated_ts)
             .bind(crate::store::applied::current_for_sql())
             .bind(&fence)
+            .bind(&created_ts)
+            .bind(generation)
+            .bind(expected_gen)
             .execute(&mut **tx)
             .await
             .map_err(|e| to_a2a_error(&e))?
@@ -430,16 +497,24 @@ impl SqliteTaskStore {
             if crate::store::claim::sqlite::lost_in(tx, fence.as_deref(), id).await? {
                 return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
             }
-            let stored: Option<(String,)> =
-                sqlx::query_as("SELECT state FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2")
-                    .bind(tenant)
-                    .bind(id)
-                    .fetch_optional(&mut **tx)
-                    .await
-                    .map_err(|e| to_a2a_error(&e))?;
+            let stored: Option<(String, i64)> = sqlx::query_as(
+                "SELECT state, generation FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2",
+            )
+            .bind(tenant)
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|e| to_a2a_error(&e))?;
+            if let (Some(expected), Some((_, current))) = (expected_gen, stored.as_ref())
+                && *current != expected
+            {
+                return Err(A2aError::task_generation_mismatch(
+                    &task.id, expected, *current,
+                ));
+            }
             return Err(crate::store::terminal::refusal(
                 task,
-                stored.map(|(s,)| s).as_deref(),
+                stored.map(|(s, _)| s).as_deref(),
             ));
         }
         Ok(())
@@ -447,18 +522,20 @@ impl SqliteTaskStore {
 }
 
 /// Upsert used by both `save` and `save_appending_history`, guarded by the
-/// terminal-state rule and the turn claim fence.
+/// optimistic-concurrency generation check, terminal-state rule, and turn claim
+/// fence.
 const TENANT_SAVE_SQL: &str = concat!(
     crate::store::terminal::sql_write_allowed!(
-        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, applied_seq)
-         VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')), ?7)
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, created_at, applied_seq, generation)
+         VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')), COALESCE(?9, strftime('%Y-%m-%d %H:%M:%f','now')), ?7, ?10)
          ON CONFLICT(tenant_id, id) DO UPDATE SET
              context_id = excluded.context_id,
              state = excluded.state,
              data = excluded.data,
              updated_at = excluded.updated_at,
-             applied_seq = COALESCE(excluded.applied_seq, tenant_tasks.applied_seq)
-         WHERE ",
+             applied_seq = COALESCE(excluded.applied_seq, tenant_tasks.applied_seq),
+             generation = excluded.generation
+         WHERE (?11 IS NULL OR tenant_tasks.generation = ?11) AND ",
         "tenant_tasks.state",
         "excluded.state",
         " AND "
@@ -546,6 +623,29 @@ impl TaskRepository for SqliteTaskStore {
             let legacy =
                 super::task_messages::sqlite::read_legacy_history_in_tx(&mut tx, Some(&tenant), id)
                     .await?;
+            if let Some(expected) = crate::store::applied::current_generation_match() {
+                let stored: Option<(i64,)> = sqlx::query_as(
+                    "SELECT generation FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2",
+                )
+                .bind(&tenant)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| to_a2a_error(&e))?;
+                match stored {
+                    Some((current,)) if current != expected => {
+                        tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
+                        return Err(A2aError::task_generation_mismatch(
+                            &task.id, expected, current,
+                        ));
+                    }
+                    None => {
+                        tx.rollback().await.map_err(|e| to_a2a_error(&e))?;
+                        return Err(A2aError::task_not_found(&task.id));
+                    }
+                    Some(_) => {}
+                }
+            }
             if let Some(cas) = crate::store::applied::current_continuation_cas() {
                 let stored_row: Option<(String, Option<i64>)> = sqlx::query_as(
                     "SELECT state, applied_seq FROM tenant_tasks WHERE tenant_id = ?1 AND id = ?2",
@@ -758,16 +858,20 @@ impl TaskRepository for SqliteTaskStore {
                     .map_err(|e| to_a2a_error(&e))?;
                 u32::try_from(n).unwrap_or(u32::MAX)
             };
-            // Composite (updated_at, id) row-value cursor: status-timestamp
-            // descending (spec §3.1.4), disambiguated by id when timestamps
-            // tie. A token not produced by us decodes to None → InvalidParams.
+            let order_col = match crate::store::applied::current_list_order() {
+                crate::store::applied::ListOrder::UpdatedAt => "updated_at",
+                crate::store::applied::ListOrder::CreatedAt => "created_at",
+            };
+            // Composite (order_col, id) row-value cursor: descending,
+            // disambiguated by id when timestamps tie. A token not produced
+            // by us decodes to None → InvalidParams.
             if let Some(ref token) = params.page_token {
-                let Some((cursor_ua, cursor_id)) = super::cursor::decode(token) else {
+                let Some((cursor_ts, cursor_id)) = super::cursor::decode(token) else {
                     return Err(super::pagination::unrecognised_token());
                 };
                 let p = bind_values.len();
-                conditions.push(format!("(updated_at, id) < (?{}, ?{})", p + 1, p + 2));
-                bind_values.push(cursor_ua.to_string());
+                conditions.push(format!("({order_col}, id) < (?{}, ?{})", p + 1, p + 2));
+                bind_values.push(cursor_ts.to_string());
                 bind_values.push(cursor_id.to_string());
             }
 
@@ -780,8 +884,8 @@ impl TaskRepository for SqliteTaskStore {
 
             let limit = super::pagination::fetch_limit(page_size);
             let sql = format!(
-                "SELECT updated_at, data FROM tenant_tasks {where_clause} \
-                 ORDER BY updated_at DESC, id DESC LIMIT {limit}"
+                "SELECT {order_col}, data FROM tenant_tasks {where_clause} \
+                 ORDER BY {order_col} DESC, id DESC LIMIT {limit}"
             );
 
             // sqlx 0.9 asks each runtime-built statement to be vouched for: the
@@ -843,22 +947,30 @@ impl TaskRepository for SqliteTaskStore {
             let context_id = task.context_id.0.as_str();
             let state = task.status.state.to_string();
             let (data, history_msgs) = super::task_messages::serialize_task_for_save_string(task)?;
-            let status_ts = super::status_timestamp_sqlite(task.status.timestamp.as_deref());
+            let updated_ts = super::status_timestamp_sqlite(
+                task.updated_at
+                    .as_deref()
+                    .or(task.status.timestamp.as_deref()),
+            );
+            let created_ts = super::status_timestamp_sqlite(task.created_at.as_deref());
+            let generation = task.generation_value();
 
             if let Some(msgs) = history_msgs {
                 let mut tx = crate::sqlite_pool::begin_immediate(&self.pool)
                     .await
                     .map_err(|e| to_a2a_error(&e))?;
                 let inserted = sqlx::query(
-                    "INSERT OR IGNORE INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')))",
+                    "INSERT OR IGNORE INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, created_at, generation)
+                     VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')), COALESCE(?7, strftime('%Y-%m-%d %H:%M:%f','now')), ?8)",
                 )
                 .bind(&tenant)
                 .bind(id)
                 .bind(context_id)
                 .bind(&state)
                 .bind(&data)
-                .bind(&status_ts)
+                .bind(&updated_ts)
+                .bind(&created_ts)
+                .bind(generation)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| to_a2a_error(&e))?
@@ -878,15 +990,17 @@ impl TaskRepository for SqliteTaskStore {
             }
 
             let result = sqlx::query(
-                "INSERT OR IGNORE INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')))",
+                "INSERT OR IGNORE INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, created_at, generation)
+                 VALUES (?1, ?2, ?3, ?4, ?5, COALESCE(?6, strftime('%Y-%m-%d %H:%M:%f','now')), COALESCE(?7, strftime('%Y-%m-%d %H:%M:%f','now')), ?8)",
             )
             .bind(&tenant)
             .bind(id)
             .bind(context_id)
             .bind(&state)
             .bind(&data)
-            .bind(&status_ts)
+            .bind(&updated_ts)
+            .bind(&created_ts)
+            .bind(generation)
             .execute(&self.pool)
             .await
             .map_err(|e| to_a2a_error(&e))?;

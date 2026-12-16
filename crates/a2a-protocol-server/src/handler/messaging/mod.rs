@@ -155,95 +155,102 @@ impl RequestHandler {
             Ok(tenant) => tenant,
             Err(err) => return call.finish(Err(err)).await,
         };
-        crate::store::tenant::TenantContext::scope_request(tenant, async {
-            let result = async {
-                self.admit_post_tenant(&mut call, &call_ctx).await?;
-                // SPEC §3.3.4: reject clients that do not declare support for
-                // extensions the agent card marks required.
-                self.ensure_required_extensions(&call_ctx)?;
-                self.ensure_review_answers_an_approval(&call_ctx, &params.message)?;
-                if self.plugins.has_content_hooks() {
-                    Box::pin(
-                        self.plugins
-                            .inspect_inbound_message(&call_ctx, &mut params.message),
-                    )
-                    .await?;
-                }
-
-                let (mode, committed) = self
-                    .validate_and_commit(params, streaming, &call_ctx)
-                    .await?;
-
-                // `after` runs in `call.finish`, once the response exists, not
-                // before: the executor is already running by now, and until the response path has attached
-                // the background processor (or run the blocking collection) nothing
-                // persists its events. Running `after` first meant an `after` error
-                // dropped the send there, and a task the agent went on to complete
-                // stayed `submitted` in the store (N28).
-                let response = match committed {
-                    // Boxed: a replay is the cold path, and inlining it here grows
-                    // the future every ordinary send carries.
-                    Committed::Replay(task) => {
-                        #[cfg(feature = "tracing")]
-                        crate::rpc_span::record_task(&task.id.0, Some(&task.context_id.0));
-                        Box::pin(self.respond_replay(
-                            *task,
-                            streaming,
-                            mode.response_history_length,
-                        ))
-                        .await
-                    }
-                    Committed::Waiting(task) => {
-                        Box::pin(self.respond_waiting(*task, streaming, mode)).await
-                    }
-                    Committed::Steered(task) => Ok(Self::respond_steered(*task, streaming, mode)),
-                    Committed::Started(started) => {
-                        if mode.use_background {
-                            Ok(self
-                                .respond_in_background(
-                                    *started,
-                                    streaming,
-                                    mode.response_history_length,
-                                )
-                                .await)
-                        } else {
-                            self.respond_blocking(*started, mode.response_history_length)
-                                .await
-                        }
-                    }
-                }
-                // Committed: an error from here on follows work, and carries no
-                // proof of a refusal before it (R-012).
-                .map_err(crate::error::ServerError::after_acceptance)?;
-                let response = match response {
-                    SendMessageResult::Stream(reader) => {
-                        let stream_filter = self.plugins.stream_filter_for(
-                            &call_ctx,
-                            call_ctx
-                                .task_id()
-                                .map(a2a_protocol_types::task::TaskId::new),
-                            self.interceptors.exposes_internal_errors(),
-                        );
-                        SendMessageResult::Stream(
-                            reader
-                                .with_protocol_version(call_ctx.protocol_version())
-                                .with_stream_filter(stream_filter),
+        Box::pin(crate::store::tenant::TenantContext::scope_request(
+            tenant,
+            async {
+                let result = async {
+                    self.admit_post_tenant(&mut call, &call_ctx).await?;
+                    // SPEC §3.3.4: reject clients that do not declare support for
+                    // extensions the agent card marks required.
+                    self.ensure_required_extensions(&call_ctx)?;
+                    self.ensure_review_answers_an_approval(&call_ctx, &params.message)?;
+                    if self.plugins.has_content_hooks() {
+                        Box::pin(
+                            self.plugins
+                                .inspect_inbound_message(&call_ctx, &mut params.message),
                         )
+                        .await?;
                     }
-                    SendMessageResult::Response(mut resp) => {
-                        if self.plugins.has_content_hooks() {
-                            Box::pin(self.inspect_outbound_send_response(&call_ctx, &mut resp))
-                                .await
-                                .map_err(crate::error::ServerError::after_acceptance)?;
+
+                    let (mode, committed) = self
+                        .validate_and_commit(params, streaming, &call_ctx)
+                        .await?;
+
+                    // `after` runs in `call.finish`, once the response exists, not
+                    // before: the executor is already running by now, and until the response path has attached
+                    // the background processor (or run the blocking collection) nothing
+                    // persists its events. Running `after` first meant an `after` error
+                    // dropped the send there, and a task the agent went on to complete
+                    // stayed `submitted` in the store (N28).
+                    let committed_task_id = match &committed {
+                        Committed::Replay(task)
+                        | Committed::Waiting(task)
+                        | Committed::Steered(task) => task.id.clone(),
+                        Committed::Started(started) => started.task.id.clone(),
+                    };
+                    let response = match committed {
+                        // Boxed: a replay is the cold path, and inlining it here grows
+                        // the future every ordinary send carries.
+                        Committed::Replay(task) => {
+                            #[cfg(feature = "tracing")]
+                            crate::rpc_span::record_task(&task.id.0, Some(&task.context_id.0));
+                            Box::pin(self.respond_replay(*task, streaming, mode)).await
                         }
-                        SendMessageResult::Response(resp)
+                        Committed::Waiting(task) => {
+                            Box::pin(self.respond_waiting(*task, streaming, mode)).await
+                        }
+                        Committed::Steered(task) => {
+                            Ok(Self::respond_steered(*task, streaming, mode))
+                        }
+                        Committed::Started(started) => {
+                            if mode.use_background {
+                                Ok(self.respond_in_background(*started, streaming, mode).await)
+                            } else {
+                                self.respond_blocking(*started, mode).await
+                            }
+                        }
                     }
-                };
-                Ok(response)
-            }
-            .await;
-            call.finish(result).await
-        })
+                    // Committed: an error from here on follows work, and carries no
+                    // proof of a refusal before it (R-012).
+                    .map_err(crate::error::ServerError::after_acceptance)?;
+                    let response = match response {
+                        SendMessageResult::Stream(reader) => {
+                            let stream_filter = self.plugins.stream_filter_for(
+                                &call_ctx,
+                                call_ctx
+                                    .task_id()
+                                    .map(a2a_protocol_types::task::TaskId::new),
+                                self.interceptors.exposes_internal_errors(),
+                            );
+                            let version = call_ctx.protocol_version();
+                            let reader = reader
+                                .with_protocol_version(version)
+                                .with_stream_filter(stream_filter);
+                            let reader = if version.supports_message_updates() {
+                                reader.with_v11_subscriber(
+                                    self.generation_notifier
+                                        .register_v11_subscriber(&committed_task_id),
+                                )
+                            } else {
+                                reader
+                            };
+                            SendMessageResult::Stream(reader)
+                        }
+                        SendMessageResult::Response(mut resp) => {
+                            if self.plugins.has_content_hooks() {
+                                Box::pin(self.inspect_outbound_send_response(&call_ctx, &mut resp))
+                                    .await
+                                    .map_err(crate::error::ServerError::after_acceptance)?;
+                            }
+                            SendMessageResult::Response(resp)
+                        }
+                    };
+                    Ok(response)
+                }
+                .await;
+                call.finish(result).await
+            },
+        ))
         .await
     }
 

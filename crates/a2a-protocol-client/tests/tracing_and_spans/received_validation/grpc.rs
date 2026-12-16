@@ -76,9 +76,10 @@ async fn a_streamed_event_missing_a_required_value_ends_the_grpc_stream() {
                 status: Some(pb::TaskStatus {
                     state: pb::TaskState::Working as i32,
                     message: None,
-                    timestamp: None,
+                    ..Default::default()
                 }),
                 metadata: None,
+                ..Default::default()
             },
         )),
     };

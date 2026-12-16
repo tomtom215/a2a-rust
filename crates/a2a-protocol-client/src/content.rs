@@ -138,6 +138,9 @@ impl ContentKeys {
             StreamResponse::ArtifactUpdate(update) => {
                 self.check(&update.artifact, "artifact", true)
             }
+            StreamResponse::MessageUpdate(update) => {
+                self.check(&update.message, "message update", false)
+            }
             StreamResponse::Task(task) => self.task(task),
             _ => Ok(()),
         }
@@ -153,6 +156,19 @@ impl ContentKeys {
         }
         for message in task.history.iter().flatten() {
             self.check(message, "history message", false)?;
+        }
+        for entry in task.timeline.iter().flatten() {
+            match entry.entry.as_ref() {
+                Some(a2a_protocol_types::task::TimelineEntryContent::Message(message)) => {
+                    self.check(message, "timeline message", false)?;
+                }
+                Some(a2a_protocol_types::task::TimelineEntryContent::Status(status)) => {
+                    if let Some(message) = &status.message {
+                        self.check(message, "timeline status message", false)?;
+                    }
+                }
+                None | Some(_) => {}
+            }
         }
         Ok(())
     }

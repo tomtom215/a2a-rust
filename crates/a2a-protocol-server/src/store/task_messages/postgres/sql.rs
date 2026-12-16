@@ -52,16 +52,18 @@ pub(super) const PLAIN_SAVE_CTE: &str = concat!(
 pub(super) const TENANT_SAVE_CTE: &str = concat!(
     "WITH upserted AS (",
     sql_write_allowed!(
-        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, applied_seq) \
-         SELECT $1, $2, $3, $4, $5, COALESCE(($6)::timestamptz, now()), $7 \
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, created_at, updated_at, applied_seq, generation) \
+         SELECT $1, $2, $3, $4, $5, COALESCE(($16)::timestamptz, now()), COALESCE(($6)::timestamptz, now()), $7, $17 \
          WHERE set_config('a2a.claims', 'on', true) = 'on' \
+           AND ($18::bigint IS NULL OR EXISTS (SELECT 1 FROM tenant_tasks t0 WHERE t0.tenant_id = $1 AND t0.id = $2)) \
          ON CONFLICT(tenant_id, id) DO UPDATE SET \
              context_id = EXCLUDED.context_id, \
              state = EXCLUDED.state, \
              data = EXCLUDED.data, \
              updated_at = EXCLUDED.updated_at, \
-             applied_seq = COALESCE(EXCLUDED.applied_seq, tenant_tasks.applied_seq) \
-         WHERE ",
+             applied_seq = COALESCE(EXCLUDED.applied_seq, tenant_tasks.applied_seq), \
+             generation = EXCLUDED.generation \
+         WHERE ($18::bigint IS NULL OR tenant_tasks.generation = $18) AND ",
         "tenant_tasks.state",
         "EXCLUDED.state",
         " AND "
@@ -113,8 +115,8 @@ pub(super) const PLAIN_INSERT_IF_ABSENT_CTE: &str = concat!(
 /// `a2a_tenant_task_messages`.
 pub(super) const TENANT_INSERT_IF_ABSENT_CTE: &str = concat!(
     "WITH inserted_task AS ( \
-         INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at) \
-         SELECT $1, $2, $3, $4, $5, COALESCE(($6)::timestamptz, now()) \
+         INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, created_at, updated_at, generation) \
+         SELECT $1, $2, $3, $4, $5, COALESCE(($11)::timestamptz, now()), COALESCE(($6)::timestamptz, now()), $12 \
          WHERE ",
     crate::store::claim::upgrade::claims_writer!(),
     " ON CONFLICT(tenant_id, id) DO NOTHING RETURNING id \
@@ -214,17 +216,19 @@ pub(super) const TENANT_APPEND_CTE: &str = concat!(
      ), \
      upserted AS (",
     sql_write_allowed!(
-        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at, applied_seq) \
-         SELECT $1, $2, $3, $4, $5, COALESCE(($6)::timestamptz, now()), $7 \
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, created_at, updated_at, applied_seq, generation) \
+         SELECT $1, $2, $3, $4, $5, COALESCE(($16)::timestamptz, now()), COALESCE(($6)::timestamptz, now()), $7, $17 \
          WHERE set_config('a2a.claims', 'on', true) = 'on' \
            AND NOT EXISTS (SELECT 1 FROM legacy WHERE legacy_history IS NOT NULL) \
+           AND ($18::bigint IS NULL OR EXISTS (SELECT 1 FROM tenant_tasks t0 WHERE t0.tenant_id = $1 AND t0.id = $2)) \
          ON CONFLICT(tenant_id, id) DO UPDATE SET \
              context_id = EXCLUDED.context_id, \
              state = EXCLUDED.state, \
              data = EXCLUDED.data, \
              updated_at = EXCLUDED.updated_at, \
-             applied_seq = COALESCE(EXCLUDED.applied_seq, tenant_tasks.applied_seq) \
-         WHERE ",
+             applied_seq = COALESCE(EXCLUDED.applied_seq, tenant_tasks.applied_seq), \
+             generation = EXCLUDED.generation \
+         WHERE ($18::bigint IS NULL OR tenant_tasks.generation = $18) AND ",
         "tenant_tasks.state",
         "EXCLUDED.state",
         " AND "
@@ -268,5 +272,13 @@ pub(super) const TENANT_APPEND_CTE: &str = concat!(
                              ELSE false END) \
             ) \
      ) \
-     SELECT (SELECT COUNT(*) FROM upserted), (SELECT legacy_history FROM legacy LIMIT 1)"
+     SELECT (SELECT COUNT(*) FROM upserted), \
+            (SELECT legacy_history FROM legacy LIMIT 1) \
+       FROM (SELECT 1) _row \
+       LEFT JOIN LATERAL ( \
+           SELECT pg_notify($19, $20) \
+            WHERE EXISTS (SELECT 1 FROM upserted) \
+              AND $19::text IS NOT NULL \
+              AND $20::text IS NOT NULL \
+       ) _n ON TRUE"
 );

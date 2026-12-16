@@ -188,7 +188,7 @@ pub use otel_baggage::{BaggagePolicy, Propagators};
 #[cfg(feature = "tls-rustls")]
 pub use pool::{HttpPool, HttpPoolBuilder};
 pub use retry::{RetryBudget, RetryPolicy};
-pub use streaming::EventStream;
+pub use streaming::{EventStream, GenerationObservation, GenerationTracker};
 #[cfg(feature = "tls-rustls")]
 pub use tls::{PostQuantumTlsPolicy, TlsConfigBuilder, TlsNegotiationReport, TlsPolicyError};
 pub use token_provider::{

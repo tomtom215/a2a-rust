@@ -63,7 +63,7 @@ pub type Field = (&'static str, Presence, Shape);
 use Presence::{Implicit, Optional, Required};
 use Shape::{Message, MessageList, MessageMap, Scalar, Struct};
 
-/// Every message reachable from `AgentCard`, as A2A v1.0.1's `a2a.proto`
+/// Every message reachable from `AgentCard`, as the vendored `a2a.proto`
 /// declares it. Oneof members are `Implicit` messages: protobuf tracks their
 /// presence, which is the behaviour `Shape::Message` gives them.
 pub const SCHEMA: &[(&str, &[Field])] = &[
@@ -117,6 +117,7 @@ pub const SCHEMA: &[(&str, &[Field])] = &[
             ("pushNotifications", Optional, Scalar),
             ("extensions", Implicit, MessageList("AgentExtension")),
             ("extendedAgentCard", Optional, Scalar),
+            ("userArtifacts", Optional, Scalar),
         ],
     ),
     (

@@ -46,7 +46,7 @@
 
 use std::fmt;
 
-/// One of the eleven A2A v1.0 service methods (spec §3.1).
+/// One of the A2A service methods (spec §3.1).
 ///
 /// The wire name is the `PascalCase` form used as the JSON-RPC `method` and as
 /// the final path segment of the gRPC full method name.
@@ -55,6 +55,7 @@ use std::fmt;
 /// use a2a_protocol_types::method::Method;
 ///
 /// assert_eq!(Method::ALL.len(), 11);
+/// assert_eq!(Method::ALL_PROTO.len(), 12);
 /// assert_eq!(Method::SendMessage.wire_name(), "SendMessage");
 /// assert_eq!(Method::from_wire_name("GetTask"), Some(Method::GetTask));
 /// assert_eq!(Method::from_wire_name("message/send"), None); // v0.3 spelling
@@ -66,6 +67,8 @@ pub enum Method {
     SendMessage,
     /// Send a message and stream events as they occur (spec §3.1.2).
     SendStreamingMessage,
+    /// Establish a bidirectional live stream (A2A v1.1).
+    SendLiveMessage,
     /// Fetch a task by id (spec §3.1.3).
     GetTask,
     /// List tasks, with optional filters and pagination (spec §3.1.4).
@@ -87,19 +90,34 @@ pub enum Method {
 }
 
 impl Method {
-    /// Every method, in spec order.
+    /// Every request/response and server-streaming A2A method, in spec order.
     ///
-    /// Mirrors `service A2AService` in `proto/a2a_v1/a2a.proto` and is checked
-    /// against it by this module's `all_matches_the_ratified_proto` test — see
-    /// the module docs for why the denominator is the proto and not this slice.
-    ///
-    /// Exhaustiveness is separately enforced by [`Method::wire_name`]'s
-    /// `match`: adding a variant without adding it here fails
-    /// `all_variants_are_listed` rather than silently shrinking every coverage
-    /// denominator that iterates this slice.
+    /// Covers all eleven core methods served uniformly across JSON-RPC,
+    /// HTTP+JSON, gRPC, and WebSocket. See [`Method::ALL_PROTO`] for the full
+    /// set of RPCs declared in `proto/a2a_v1/a2a.proto` (including the v1.1
+    /// bidirectional [`Method::SendLiveMessage`] RPC).
     pub const ALL: &'static [Self] = &[
         Self::SendMessage,
         Self::SendStreamingMessage,
+        Self::GetTask,
+        Self::ListTasks,
+        Self::CancelTask,
+        Self::SubscribeToTask,
+        Self::CreateTaskPushNotificationConfig,
+        Self::GetTaskPushNotificationConfig,
+        Self::ListTaskPushNotificationConfigs,
+        Self::DeleteTaskPushNotificationConfig,
+        Self::GetExtendedAgentCard,
+    ];
+
+    /// Every RPC declared in `service A2AService` of `proto/a2a_v1/a2a.proto`,
+    /// in spec order (including the v1.1 bidirectional [`Method::SendLiveMessage`]).
+    ///
+    /// Checked against the vendored proto by `all_matches_the_ratified_proto`.
+    pub const ALL_PROTO: &'static [Self] = &[
+        Self::SendMessage,
+        Self::SendStreamingMessage,
+        Self::SendLiveMessage,
         Self::GetTask,
         Self::ListTasks,
         Self::CancelTask,
@@ -117,6 +135,7 @@ impl Method {
         match self {
             Self::SendMessage => "SendMessage",
             Self::SendStreamingMessage => "SendStreamingMessage",
+            Self::SendLiveMessage => "SendLiveMessage",
             Self::GetTask => "GetTask",
             Self::ListTasks => "ListTasks",
             Self::CancelTask => "CancelTask",
@@ -136,14 +155,20 @@ impl Method {
     /// half-migrate without noticing.
     #[must_use]
     pub fn from_wire_name(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|m| m.wire_name() == name)
+        Self::ALL_PROTO
+            .iter()
+            .copied()
+            .find(|m| m.wire_name() == name)
     }
 
-    /// `true` for the two methods whose response is a stream of events rather
+    /// `true` for the methods whose response is a stream of events rather
     /// than a single value.
     #[must_use]
     pub const fn is_streaming(self) -> bool {
-        matches!(self, Self::SendStreamingMessage | Self::SubscribeToTask)
+        matches!(
+            self,
+            Self::SendStreamingMessage | Self::SendLiveMessage | Self::SubscribeToTask
+        )
     }
 
     /// `true` when the agent card must advertise `pushNotifications` for this
@@ -208,18 +233,19 @@ mod tests {
     /// to be in `ALL` too.
     #[test]
     fn all_variants_are_listed() {
-        let listed: BTreeSet<&str> = Method::ALL.iter().map(|m| m.wire_name()).collect();
+        let listed: BTreeSet<&str> = Method::ALL_PROTO.iter().map(|m| m.wire_name()).collect();
         assert_eq!(
             listed.len(),
-            Method::ALL.len(),
-            "ALL contains a duplicate: {:?}",
-            Method::ALL
+            Method::ALL_PROTO.len(),
+            "ALL_PROTO contains a duplicate: {:?}",
+            Method::ALL_PROTO
         );
-        for m in Method::ALL {
+        for m in Method::ALL_PROTO {
             // Exhaustive match: a new variant breaks the build here first.
             let expected = match m {
                 Method::SendMessage => "SendMessage",
                 Method::SendStreamingMessage => "SendStreamingMessage",
+                Method::SendLiveMessage => "SendLiveMessage",
                 Method::GetTask => "GetTask",
                 Method::ListTasks => "ListTasks",
                 Method::CancelTask => "CancelTask",
@@ -232,16 +258,18 @@ mod tests {
             };
             assert!(
                 listed.contains(expected),
-                "{expected} is a Method variant but is missing from Method::ALL"
+                "{expected} is a Method variant but is missing from Method::ALL_PROTO"
             );
         }
     }
 
-    /// The spec defines eleven service methods. A change to this number is a
-    /// protocol change, not a refactor, so it is pinned.
+    /// The core request/server-streaming surface defines eleven methods, and
+    /// `ALL_PROTO` adds v1.1 `SendLiveMessage` (twelve total). A change to
+    /// either count is a protocol change, not a refactor, so both are pinned.
     #[test]
-    fn there_are_exactly_eleven_methods() {
+    fn there_are_exactly_twelve_methods() {
         assert_eq!(Method::ALL.len(), 11);
+        assert_eq!(Method::ALL_PROTO.len(), 12);
     }
 
     /// Reads the `rpc` names out of `service A2AService` in the vendored
@@ -312,7 +340,7 @@ mod tests {
     #[test]
     fn all_matches_the_ratified_proto() {
         let from_proto = rpc_names_from_proto();
-        let from_enum: BTreeSet<String> = Method::ALL
+        let from_enum: BTreeSet<String> = Method::ALL_PROTO
             .iter()
             .map(|m| m.wire_name().to_owned())
             .collect();
@@ -337,7 +365,7 @@ mod tests {
 
     #[test]
     fn wire_name_roundtrips() {
-        for m in Method::ALL {
+        for m in Method::ALL_PROTO {
             assert_eq!(Method::from_wire_name(m.wire_name()), Some(*m));
         }
     }
@@ -373,14 +401,17 @@ mod tests {
     /// because the examples gate whole call paths on them.
     #[test]
     fn capability_predicates_match_the_spec() {
-        let streaming: Vec<_> = Method::ALL
+        let streaming: Vec<_> = Method::ALL_PROTO
             .iter()
             .filter(|m| m.is_streaming())
             .map(|m| m.wire_name())
             .collect();
-        assert_eq!(streaming, ["SendStreamingMessage", "SubscribeToTask"]);
+        assert_eq!(
+            streaming,
+            ["SendStreamingMessage", "SendLiveMessage", "SubscribeToTask"]
+        );
 
-        let push: Vec<_> = Method::ALL
+        let push: Vec<_> = Method::ALL_PROTO
             .iter()
             .filter(|m| m.requires_push_capability())
             .map(|m| m.wire_name())
@@ -395,34 +426,27 @@ mod tests {
             ]
         );
 
-        let extended: Vec<_> = Method::ALL
+        let extended: Vec<_> = Method::ALL_PROTO
             .iter()
             .filter(|m| m.requires_extended_card_capability())
             .map(|m| m.wire_name())
             .collect();
         assert_eq!(extended, ["GetExtendedAgentCard"]);
 
-        // The streaming capability, asserted as an exact set rather than only
-        // through the bound below. `cargo mutants` replaced
-        // `requires_streaming_capability` with `false` and nothing failed: the
-        // `n <= 1` assertion is an *upper* bound, so a method that stops
-        // requiring a capability satisfies it just as well. A server that
-        // consulted this would then offer streaming methods against a card
-        // that never advertised streaming.
-        let streaming_capability: Vec<_> = Method::ALL
+        let streaming_capability: Vec<_> = Method::ALL_PROTO
             .iter()
             .filter(|m| m.requires_streaming_capability())
             .map(|m| m.wire_name())
             .collect();
         assert_eq!(
             streaming_capability,
-            ["SendStreamingMessage", "SubscribeToTask"],
+            ["SendStreamingMessage", "SendLiveMessage", "SubscribeToTask"],
             "exactly the streaming methods must require the streaming capability"
         );
 
         // No method needs two capabilities at once; the examples rely on this
         // when deciding which card to drive a method against.
-        for m in Method::ALL {
+        for m in Method::ALL_PROTO {
             let n = u8::from(m.requires_push_capability())
                 + u8::from(m.requires_streaming_capability())
                 + u8::from(m.requires_extended_card_capability());

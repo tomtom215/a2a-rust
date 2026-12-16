@@ -97,6 +97,11 @@ pub struct OneofConfig {
     /// which skips unknown keys and refuses two members.
     #[serde(default)]
     pub deserialize_macro: bool,
+    /// Wrap the struct field in `Option<...>` so a message with other fields
+    /// can deserialize unknown future oneof variants as `None` while retaining
+    /// sibling fields (fail-open).
+    #[serde(default)]
+    pub optional: bool,
     #[serde(default)]
     pub variants: BTreeMap<String, VariantConfig>,
 }

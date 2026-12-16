@@ -119,12 +119,12 @@ async fn malformed_payloads_two_members_and_non_json_are_still_errors() {
 }
 
 #[tokio::test]
-async fn v1_1_message_update_is_skipped_and_advances_last_event_id() {
+async fn unknown_future_event_is_skipped_and_advances_last_event_id() {
     for envelope in [false, true] {
         let (tx, rx) = mpsc::channel(8);
-        let msg_update = r#"{"messageUpdate":{"taskId":"t1","contextId":"c1","messageId":"m1","parts":[{"text":"hi"}]}}"#;
+        let future_event = r#"{"futureEvent":{"taskId":"t1","contextId":"c1","detail":"later"}}"#;
         let done = status("TASK_STATE_COMPLETED");
-        for (id, payload) in [("10", msg_update), ("11", done.as_str())] {
+        for (id, payload) in [("10", future_event), ("11", done.as_str())] {
             let body = if envelope {
                 format!(r#"{{"jsonrpc":"2.0","id":1,"result":{payload}}}"#)
             } else {
@@ -145,12 +145,48 @@ async fn v1_1_message_update_is_skipped_and_advances_last_event_id() {
 }
 
 #[tokio::test]
+async fn v1_1_message_update_is_decoded_and_advances_last_event_id() {
+    for envelope in [false, true] {
+        let (tx, rx) = mpsc::channel(8);
+        let msg_update = r#"{"messageUpdate":{"taskId":"t1","contextId":"c1","message":{"messageId":"m1","role":"ROLE_USER","parts":[{"text":"hi"}]},"generation":"2","timestamp":"2026-01-01T00:00:02Z"}}"#;
+        let done = status("TASK_STATE_COMPLETED");
+        for (id, payload) in [("10", msg_update), ("11", done.as_str())] {
+            let body = if envelope {
+                format!(r#"{{"jsonrpc":"2.0","id":1,"result":{payload}}}"#)
+            } else {
+                payload.to_owned()
+            };
+            tx.send(Ok(Bytes::from(format!("id: {id}\ndata: {body}\n\n"))))
+                .await
+                .unwrap();
+        }
+        drop(tx);
+        let mut stream = EventStream::new(rx).with_jsonrpc_envelope(envelope);
+        let first = stream.next().await.expect("messageUpdate event");
+        match first {
+            Ok(StreamResponse::MessageUpdate(ev)) => {
+                assert_eq!(ev.task_id.0, "t1");
+                assert_eq!(ev.generation, Some(2));
+                assert_eq!(ev.message.id.0, "m1");
+            }
+            other => panic!("envelope {envelope}: expected MessageUpdate, got {other:?}"),
+        }
+        assert_eq!(stream.last_event_id(), Some("10"), "envelope {envelope}");
+        let second = stream.next().await.expect("completed event");
+        assert!(is_completed(&second), "envelope {envelope}: {second:?}");
+        assert_eq!(stream.skipped_frames(), 0, "envelope {envelope}");
+        assert_eq!(stream.last_event_id(), Some("11"), "envelope {envelope}");
+        assert!(stream.next().await.is_none());
+    }
+}
+
+#[tokio::test]
 async fn malformed_jsonrpc_envelopes_carrying_unknown_payload_are_not_skipped() {
     let bad_envelopes = [
-        r#"{"jsonrpc":"1.0","id":1,"result":{"messageUpdate":{"taskId":"t1"}}}"#,
-        r#"{"id":1,"result":{"messageUpdate":{"taskId":"t1"}}}"#,
-        r#"{"jsonrpc":"2.0","id":1,"result":{"messageUpdate":{"taskId":"t1"}},"error":{"code":-32000,"message":"both"}}"#,
-        r#"{"jsonrpc":"2.0","result":{"messageUpdate":{"taskId":"t1"}}}"#,
+        r#"{"jsonrpc":"1.0","id":1,"result":{"futureEvent":{"taskId":"t1"}}}"#,
+        r#"{"id":1,"result":{"futureEvent":{"taskId":"t1"}}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"result":{"futureEvent":{"taskId":"t1"}},"error":{"code":-32000,"message":"both"}}"#,
+        r#"{"jsonrpc":"2.0","result":{"futureEvent":{"taskId":"t1"}}}"#,
     ];
     for raw in bad_envelopes {
         let (tx, rx) = mpsc::channel(4);

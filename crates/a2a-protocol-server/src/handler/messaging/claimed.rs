@@ -147,8 +147,19 @@ impl RequestHandler {
             SendKey::Claimed(key) => Some(key),
             SendKey::Absent => None,
         };
+        let if_generation_match = params
+            .configuration
+            .as_ref()
+            .and_then(|c| c.if_generation_match);
         match self
-            .read_under_claim(task_id, claim, stored, message, call_ctx)
+            .read_under_claim(
+                task_id,
+                claim,
+                stored,
+                message,
+                if_generation_match,
+                call_ctx,
+            )
             .await
         {
             Ok(Claimed::Turn(mut turn)) => {
@@ -170,6 +181,7 @@ impl RequestHandler {
         claim: Option<TurnClaim>,
         stored: Option<Task>,
         message: &Message,
+        if_generation_match: Option<i64>,
         call_ctx: &CallContext,
     ) -> ServerResult<Claimed> {
         let Some(claim) = claim else {
@@ -184,6 +196,17 @@ impl RequestHandler {
             .get_with_position(task_id)
             .await?
             .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
+        if let Some(expected) = if_generation_match
+            && fresh.generation_value() != expected
+        {
+            return Err(ServerError::Protocol(
+                a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                    &fresh.id,
+                    expected,
+                    fresh.generation_value(),
+                ),
+            ));
+        }
         if fresh.status.state.is_terminal() {
             return Err(ServerError::UnsupportedOperation(format!(
                 "task {} is in terminal state '{}' and cannot accept new messages",

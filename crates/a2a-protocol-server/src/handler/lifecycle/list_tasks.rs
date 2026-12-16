@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
-use a2a_protocol_types::task::TaskState;
+use a2a_protocol_types::task::{TaskState, TaskView};
 
 use crate::error::{ServerError, ServerResult};
 
@@ -60,30 +60,53 @@ impl RequestHandler {
                         self.ensure_required_extensions(&call_ctx)?;
                         refuse_unlistable(&params)?;
                         super::super::ids::refuse_control_chars_in_filter(&params)?;
-                        let mut result = self.task_store.list(&params).await?;
+                        let list_order = if call_ctx.protocol_version()
+                            >= a2a_protocol_types::ProtocolVersion::V1_1
+                        {
+                            crate::store::applied::ListOrder::CreatedAt
+                        } else {
+                            crate::store::applied::ListOrder::UpdatedAt
+                        };
+                        let mut result = crate::store::applied::scope_list_order(
+                            list_order,
+                            self.task_store.list(&params),
+                        )
+                        .await?;
 
-                        // Apply historyLength: truncate each task's history to the
-                        // requested number of most recent messages. 0 means "no history".
-                        if let Some(hl) = history_length {
-                            for task in &mut result.tasks {
-                                task.history = truncate_history(task.history.take(), hl);
-                            }
-                        }
-
-                        // Per Section 3.1.4: when includeArtifacts is true, always
-                        // emit the `artifacts` array (using `[]` when a task has no
-                        // artifacts); when false or omitted (default), omit the
-                        // `artifacts` field entirely from each Task.
-                        if include_artifacts.unwrap_or(false) {
-                            for task in &mut result.tasks {
-                                if task.artifacts.is_none() {
-                                    task.artifacts = Some(Vec::new());
+                        match params.view {
+                            Some(TaskView::Summary) => {
+                                for task in &mut result.tasks {
+                                    task.apply_view(TaskView::Summary);
                                 }
                             }
-                        } else {
-                            for task in &mut result.tasks {
-                                task.artifacts = None;
+                            Some(TaskView::Full) => {
+                                // When `view` is explicitly specified, deprecated
+                                // `includeArtifacts` is ignored.
+                                if let Some(hl) = history_length {
+                                    for task in &mut result.tasks {
+                                        task.history = truncate_history(task.history.take(), hl);
+                                    }
+                                }
                             }
+                            None | Some(TaskView::Unspecified) => {
+                                // Compatibility mode when `view` is omitted: omit
+                                // `timeline`, honor `historyLength` and
+                                // `includeArtifacts` (default false).
+                                for task in &mut result.tasks {
+                                    task.timeline = None;
+                                    if let Some(hl) = history_length {
+                                        task.history = truncate_history(task.history.take(), hl);
+                                    }
+                                    if include_artifacts.unwrap_or(false) {
+                                        if task.artifacts.is_none() {
+                                            task.artifacts = Some(Vec::new());
+                                        }
+                                    } else {
+                                        task.artifacts = None;
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
 
                         if self.plugins.has_content_hooks() {

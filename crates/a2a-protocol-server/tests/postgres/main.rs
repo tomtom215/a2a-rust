@@ -37,3 +37,4 @@ mod stale_write_position;
 mod transient_store_errors;
 mod turn_claims;
 mod unclaimed_continuation_cas;
+mod v1_1_generation_and_migration;

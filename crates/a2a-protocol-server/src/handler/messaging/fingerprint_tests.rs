@@ -120,7 +120,8 @@ fn an_absent_configuration_is_an_empty_one() {
 fn the_names_left_out_are_the_configurations_own() {
     let shaped = SendMessageConfiguration::new()
         .with_history_length(0)
-        .with_return_immediately(true);
+        .with_return_immediately(true)
+        .with_task_view(a2a_protocol_types::task::TaskView::Summary);
     let Value::Object(fields) = serde_json::to_value(shaped).expect("serializes") else {
         panic!("a configuration serializes as an object");
     };

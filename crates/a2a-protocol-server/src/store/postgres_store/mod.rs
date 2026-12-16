@@ -290,12 +290,14 @@ END $$";
                 data       JSONB NOT NULL,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                generation BIGINT NOT NULL DEFAULT 0,
                 PRIMARY KEY (tenant_id, id)
             )",
                 // The log position each write stores
                 // (`TaskStore::get_with_position`, audit register R69), added
                 // to a table an earlier version created.
                 crate::store::pg_schema::ADD_APPLIED_SEQ_TO_TENANT_TASKS,
+                crate::store::pg_schema::ADD_GENERATION_TO_TENANT_TASKS,
                 // Keyed `(tenant_id, key)` like `tenant_tasks` is keyed
                 // `(tenant_id, id)`. Without the tenant in the primary key, one
                 // tenant's key would collide with another's and the second
@@ -323,6 +325,8 @@ END $$";
                 // Supports per-tenant most-recently-updated-first ordering and
                 // the composite (updated_at, id) cursor used by list().
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_updated_at ON tenant_tasks(tenant_id, updated_at DESC, id DESC)",
+                // Supports per-tenant immutable creation-time cursor pagination (A2A v1.1).
+                "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_created_at ON tenant_tasks(tenant_id, created_at DESC, id DESC)",
                 // Supports batched terminal retention sweeps without affecting running-task reaper plans.
                 "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_retention ON tenant_tasks(state, updated_at)
                  WHERE state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED')",

@@ -73,6 +73,7 @@ impl TryFrom<pb::AgentCapabilities> for AgentCapabilities {
             streaming: value.streaming,
             push_notifications: value.push_notifications,
             extended_agent_card: value.extended_agent_card,
+            user_artifacts: value.user_artifacts,
             extensions: if value.extensions.is_empty() {
                 None
             } else {
@@ -102,6 +103,7 @@ impl TryFrom<AgentCapabilities> for pb::AgentCapabilities {
                 .map(TryInto::try_into)
                 .collect::<Result<_, _>>()?,
             extended_agent_card: value.extended_agent_card,
+            user_artifacts: value.user_artifacts,
         })
     }
 }
@@ -609,12 +611,7 @@ mod tests {
                 output_modes: None,
                 security_requirements: None,
             }],
-            capabilities: AgentCapabilities {
-                streaming: Some(true),
-                push_notifications: None,
-                extended_agent_card: None,
-                extensions: None,
-            },
+            capabilities: AgentCapabilities::none().with_streaming(true),
             provider: Some(AgentProvider {
                 organization: "Example".into(),
                 url: "https://example.com".into(),

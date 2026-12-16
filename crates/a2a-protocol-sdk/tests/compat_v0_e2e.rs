@@ -2118,8 +2118,7 @@ async fn v03_review_hardening_regressions() {
             .unary(
                 tonic::Request::new(apb::GetTaskRequest {
                     id: task_a.id.0.clone(),
-                    history_length: None,
-                    tenant: String::new(),
+                    ..Default::default()
                 }),
                 get_task_path.clone(),
                 codec.clone(),
@@ -2132,8 +2131,7 @@ async fn v03_review_hardening_regressions() {
         grpc.ready().await.unwrap();
         let mut req03 = tonic::Request::new(apb::GetTaskRequest {
             id: task_a.id.0.clone(),
-            history_length: None,
-            tenant: String::new(),
+            ..Default::default()
         });
         req03
             .metadata_mut()
@@ -2169,8 +2167,7 @@ async fn v03_review_hardening_regressions() {
         sgrpc.ready().await.unwrap();
         let mut req10 = tonic::Request::new(apb::GetTaskRequest {
             id: task_a.id.0.clone(),
-            history_length: None,
-            tenant: String::new(),
+            ..Default::default()
         });
         req10
             .metadata_mut()

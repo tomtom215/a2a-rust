@@ -556,6 +556,8 @@ mod conv {
                         .push_notification
                         .map(TaskPushNotificationConfig::try_from)
                         .transpose()?,
+                    if_generation_match: None,
+                    task_view: None,
                 };
                 params.configuration = Some(out);
             }
@@ -837,7 +839,7 @@ mod conv {
     impl TryFrom<a2a_v1::StreamResponse> for StreamResponse {
         type Error = ConvertError;
 
-        fn try_from(resp: a2a_v1::StreamResponse) -> Result<Self, Self::Error> {
+        fn try_from(resp: a2a_v1::StreamResponse) -> Result<Self, ConvertError> {
             match resp.payload {
                 Some(a2a_v1::stream_response::Payload::Task(t)) => {
                     Ok(StreamResponse::Task(t.try_into()?))
@@ -908,6 +910,12 @@ mod conv {
                             metadata: opt_json_to_struct(ev.metadata)?,
                         },
                     )
+                }
+                StreamResponse::MessageUpdate(_) | StreamResponse::Error(_) => {
+                    return Err(ConvertError::new(
+                        "streamResponse.payload",
+                        "v1.1 stream event is not representable in A2A v0.3",
+                    ));
                 }
             };
             Ok(Self {

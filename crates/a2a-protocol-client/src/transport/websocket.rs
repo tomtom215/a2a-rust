@@ -265,6 +265,9 @@ pub struct WebSocketTransportConfig {
     /// [`ClientError::TooManyPendingRequests`] rather than queued invisibly;
     /// it is retryable, and a later attempt finds room once responses arrive.
     pub max_pending_requests: usize,
+    /// Protocol version advertised in the `A2A-Version` upgrade header.
+    /// Default: [`ProtocolVersion::V1_0`](a2a_protocol_types::ProtocolVersion::V1_0).
+    pub protocol_version: a2a_protocol_types::ProtocolVersion,
     /// Whether credential-bearing upgrade headers are allowed over plaintext
     /// `ws://` to non-loopback hosts. Default: `false` (fail-closed).
     allow_plaintext_credentials: bool,
@@ -302,6 +305,9 @@ impl std::fmt::Debug for WebSocketTransportConfig {
             .field("connect_timeout", &self.connect_timeout)
             .field("max_message_size", &self.max_message_size)
             .field("max_pending_requests", &self.max_pending_requests);
+        if self.protocol_version != a2a_protocol_types::ProtocolVersion::V1_0 {
+            f.field("protocol_version", &self.protocol_version);
+        }
         if self.allow_plaintext_credentials {
             f.field("allow_plaintext_credentials", &true);
         }
@@ -322,6 +328,7 @@ impl Default for WebSocketTransportConfig {
             extensions: Vec::new(),
             max_message_size: crate::transport::DEFAULT_MAX_RESPONSE_SIZE,
             max_pending_requests: DEFAULT_MAX_PENDING_REQUESTS,
+            protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
             allow_plaintext_credentials: false,
             #[cfg(feature = "tls-rustls")]
             tls: None,
@@ -345,6 +352,17 @@ impl WebSocketTransportConfig {
     #[must_use]
     pub const fn with_max_pending_requests(mut self, max: usize) -> Self {
         self.max_pending_requests = max;
+        self
+    }
+
+    /// Sets the `A2A-Version` protocol version sent on the WebSocket upgrade
+    /// handshake.
+    #[must_use]
+    pub const fn with_protocol_version(
+        mut self,
+        version: a2a_protocol_types::ProtocolVersion,
+    ) -> Self {
+        self.protocol_version = version;
         self
     }
 
@@ -668,7 +686,7 @@ async fn open(endpoint: &str, config: &WebSocketTransportConfig) -> ClientResult
         ws_request.headers_mut().insert(
             a2a_protocol_types::A2A_VERSION_HEADER,
             tokio_tungstenite::tungstenite::http::HeaderValue::from_static(
-                a2a_protocol_types::A2A_VERSION,
+                config.protocol_version.as_str(),
             ),
         );
         // §3.2.6, also before extra_headers for the same reason.

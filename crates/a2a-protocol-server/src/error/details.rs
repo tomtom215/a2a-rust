@@ -7,6 +7,9 @@
 //! are one concern of the error, below both (R-037).
 //! `dispatch::rest::rest_error_details` is re-exported where it was.
 
+/// `@type` of a `google.rpc.ErrorInfo` detail.
+const ERROR_INFO_TYPE: &str = "type.googleapis.com/google.rpc.ErrorInfo";
+
 /// `@type` of a `google.protobuf.Struct` error detail.
 pub const STRUCT_DETAIL_TYPE: &str = "type.googleapis.com/google.protobuf.Struct";
 
@@ -29,6 +32,19 @@ pub fn error_details(err: &a2a_protocol_types::error::A2aError) -> Vec<serde_jso
     };
     if let Some(data) = &err.data {
         if data.get("@type").is_some_and(serde_json::Value::is_string) {
+            if data.get("@type").and_then(serde_json::Value::as_str) == Some(ERROR_INFO_TYPE)
+                && let Some(reason) = err.code.a2a_reason()
+                && data.get("reason").and_then(serde_json::Value::as_str) == Some(reason)
+                && data.get("domain").and_then(serde_json::Value::as_str)
+                    == Some(a2a_protocol_types::error::A2A_ERROR_DOMAIN)
+                && let Some(slot) = details.iter_mut().find(|d| {
+                    d.get("@type").and_then(serde_json::Value::as_str) == Some(ERROR_INFO_TYPE)
+                        && d.get("reason").and_then(serde_json::Value::as_str) == Some(reason)
+                })
+            {
+                *slot = data.clone();
+                return details;
+            }
             details.push(data.clone());
             return details;
         }

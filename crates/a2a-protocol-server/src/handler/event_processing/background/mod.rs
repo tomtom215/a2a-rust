@@ -76,6 +76,7 @@ impl RequestHandler {
         // `tracing` feature, which used to make every failure in this task
         // invisible in a default build.
         let metrics = Arc::clone(&self.metrics);
+        let generation_notifier = Arc::clone(&self.generation_notifier);
 
         // Capture the current tenant context so background store operations
         // are scoped to the correct tenant (task_local doesn't propagate
@@ -189,6 +190,7 @@ impl RequestHandler {
                     applied.as_deref(),
                 )
                 .with_event_bus(event_bus.as_deref())
+                .with_generation_notifier(Some(&*generation_notifier))
                 .watching(shutdown, &down_limits);
                 let mut executor_done = false;
                 let mut handle_fuse =

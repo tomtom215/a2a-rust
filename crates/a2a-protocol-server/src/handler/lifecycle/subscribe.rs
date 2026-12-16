@@ -734,10 +734,18 @@ impl RequestHandler {
                             self.subscription(&task_id, task, |_| {}, last_event_id(headers))
                                 .await
                                 .map(|reader| {
-                                    reader
+                                    let reader = reader
                                         .with_subscriber(slot)
                                         .with_protocol_version(version)
-                                        .with_stream_filter(stream_filter)
+                                        .with_stream_filter(stream_filter);
+                                    if version.supports_message_updates() {
+                                        reader.with_v11_subscriber(
+                                            self.generation_notifier
+                                                .register_v11_subscriber(&task_id),
+                                        )
+                                    } else {
+                                        reader
+                                    }
                                 })
                         }
                         .await;

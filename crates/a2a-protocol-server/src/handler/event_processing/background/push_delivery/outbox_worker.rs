@@ -251,7 +251,11 @@ fn rows_with_ids(
     let mut rows = Vec::with_capacity(events.len() * configs.len());
     for event in events {
         // Every store gives a config an id when it is set.
-        for config_id in configs.iter().filter_map(|c| c.id.clone()) {
+        for config_id in configs
+            .iter()
+            .filter(|c| super::event_allowed_for_config(event, c))
+            .filter_map(|c| c.id.clone())
+        {
             let delivery_id = match ids {
                 Ids::Derived => super::delivery_ids::derived(
                     &tenant,

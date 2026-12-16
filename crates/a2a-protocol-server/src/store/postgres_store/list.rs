@@ -77,21 +77,24 @@ impl PostgresTaskStore {
             .map_err(|e| to_a2a_error(&e))?;
             u32::try_from(n).unwrap_or(u32::MAX)
         };
-        // Composite (updated_at, id) row-value cursor: status-timestamp
-        // descending (spec §3.1.4) within the current tenant. The cursor
-        // timestamp is a UTC wall-clock string reconstructed via
-        // `::timestamp AT TIME ZONE 'UTC'`, independent of session time
-        // zone. A token not produced by us decodes to None → InvalidParams.
+        let order_col = match crate::store::applied::current_list_order() {
+            crate::store::applied::ListOrder::UpdatedAt => "updated_at",
+            crate::store::applied::ListOrder::CreatedAt => "created_at",
+        };
+        // Composite (order_col, id) row-value cursor within the current tenant.
+        // The cursor timestamp is a UTC wall-clock string reconstructed via
+        // `::timestamp AT TIME ZONE 'UTC'`, independent of session time zone.
+        // A token not produced by us decodes to None → InvalidParams.
         if let Some(ref token) = params.page_token {
-            let Some((cursor_ua, cursor_id)) = crate::store::cursor::decode(token) else {
+            let Some((cursor_ts, cursor_id)) = crate::store::cursor::decode(token) else {
                 return Err(crate::store::pagination::unrecognised_token());
             };
-            bind_values.push(cursor_ua.to_string());
-            let ua_idx = bind_values.len();
+            bind_values.push(cursor_ts.to_string());
+            let ts_idx = bind_values.len();
             bind_values.push(cursor_id.to_string());
             let id_idx = bind_values.len();
             conditions.push(format!(
-                "(updated_at, id) < ((${ua_idx})::timestamp AT TIME ZONE 'UTC', ${id_idx})"
+                "({order_col}, id) < ((${ts_idx})::timestamp AT TIME ZONE 'UTC', ${id_idx})"
             ));
         }
 
@@ -104,8 +107,8 @@ impl PostgresTaskStore {
 
         let limit = crate::store::pagination::fetch_limit(page_size);
         let sql = format!(
-            "SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS ua, \
-             data FROM tenant_tasks {where_clause} ORDER BY updated_at DESC, id DESC LIMIT {limit}"
+            "SELECT to_char({order_col} AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS ts, \
+             data FROM tenant_tasks {where_clause} ORDER BY {order_col} DESC, id DESC LIMIT {limit}"
         );
 
         // sqlx 0.9 asks each runtime-built statement to be vouched for: the

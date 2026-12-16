@@ -43,6 +43,7 @@ pub(super) fn check_required_fields(event: &StreamResponse) -> A2aResult<()> {
             .as_ref()
             .map_or(Ok(()), check_provenance),
         StreamResponse::ArtifactUpdate(update) => check_provenance(&update.artifact),
+        StreamResponse::MessageUpdate(update) => check_provenance(&update.message),
         StreamResponse::Task(task) => {
             if let Some(message) = &task.status.message {
                 check_provenance(message)?;
@@ -52,6 +53,19 @@ pub(super) fn check_required_fields(event: &StreamResponse) -> A2aResult<()> {
             }
             for message in task.history.iter().flatten() {
                 check_provenance(message)?;
+            }
+            for entry in task.timeline.iter().flatten() {
+                match entry.entry.as_ref() {
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Message(message)) => {
+                        check_provenance(message)?;
+                    }
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Status(status)) => {
+                        if let Some(message) = &status.message {
+                            check_provenance(message)?;
+                        }
+                    }
+                    None | Some(_) => {}
+                }
             }
             Ok(())
         }
@@ -89,6 +103,10 @@ pub(super) fn make_portable(event: &mut StreamResponse) -> A2aResult<()> {
             portable_metadata(update.metadata.as_ref(), "metadata")?;
             portable_artifact(&mut update.artifact, "artifact")
         }
+        StreamResponse::MessageUpdate(update) => {
+            portable_metadata(update.metadata.as_ref(), "metadata")?;
+            portable_message(&mut update.message, "message")
+        }
         StreamResponse::Task(task) => {
             portable_metadata(task.metadata.as_ref(), "metadata")?;
             portable_status(&mut task.status)?;
@@ -97,6 +115,17 @@ pub(super) fn make_portable(event: &mut StreamResponse) -> A2aResult<()> {
             }
             for (i, message) in task.history.iter_mut().flatten().enumerate() {
                 portable_message(message, &format!("history[{i}]"))?;
+            }
+            for (i, entry) in task.timeline.iter_mut().flatten().enumerate() {
+                match entry.entry.as_mut() {
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Message(message)) => {
+                        portable_message(message, &format!("timeline[{i}].message"))?;
+                    }
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Status(status)) => {
+                        portable_status(status)?;
+                    }
+                    None | Some(_) => {}
+                }
             }
             Ok(())
         }

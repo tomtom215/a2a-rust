@@ -28,6 +28,7 @@
 //! | 13 | Add `a2a_replica_heartbeats`, `heartbeat_managed`, and indexed `tasks.hand_off_until` for O(R) renewal and zero-TOAST parallel reaping (F-011) |
 //! | 14 | Add retention and idempotency expiration indexes on `tasks` and `idempotency_keys` |
 //! | 15 | Unify partitioned task tables (`tenant_tasks`, `tenant_idempotency_keys`, `tenant_task_events`, `a2a_tenant_task_messages`) and backfill default-partition rows |
+//! | 16 | Add `generation` column and `(tenant_id, created_at DESC, id DESC)` index to `tenant_tasks` |
 //!
 //! This table listed 1 and 2 while five existed. [`BUILTIN_PG_MIGRATIONS`] is
 //! the list; the test below fails if the two stop agreeing on how many there
@@ -261,6 +262,25 @@ INSERT INTO tenant_task_events (tenant_id, task_id, seq, payload, created_at)
 INSERT INTO a2a_tenant_task_messages (tenant_id, task_id, seq, byte_len, cum_bytes, message_json)
     SELECT '', task_id, seq, byte_len, cum_bytes, message_json FROM a2a_task_messages
     ON CONFLICT (tenant_id, task_id, seq) DO NOTHING;",
+    },
+    PgMigration {
+        version: 16,
+        description: "Add generation column and (tenant_id, created_at DESC, id DESC) index to tenant_tasks",
+        sql: "\
+DO $$ BEGIN \
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns \
+        WHERE table_schema = current_schema() AND table_name = 'tenant_tasks' \
+        AND column_name = 'generation') \
+    THEN \
+        ALTER TABLE tenant_tasks ADD COLUMN generation BIGINT NOT NULL DEFAULT 0; \
+        PERFORM set_config('a2a.claims', 'on', true); \
+        UPDATE tenant_tasks \
+           SET generation = COALESCE((data->>'generation')::bigint, 0) \
+         WHERE data ? 'generation'; \
+    END IF; \
+END $$;
+CREATE INDEX IF NOT EXISTS idx_tenant_tasks_created_at
+    ON tenant_tasks(tenant_id, created_at DESC, id DESC);",
     },
 ];
 

@@ -128,17 +128,10 @@ pub type AuthenticatedExtendedCardResponse = AgentCard;
 mod tests {
     use super::*;
     use crate::message::{Message, MessageId, MessageRole, Part};
-    use crate::task::{ContextId, TaskId, TaskState, TaskStatus};
+    use crate::task::{TaskId, TaskState, TaskStatus};
 
     fn make_task() -> Task {
-        Task {
-            id: TaskId::new("t1"),
-            context_id: ContextId::new("c1"),
-            status: TaskStatus::new(TaskState::Completed),
-            history: None,
-            artifacts: None,
-            metadata: None,
-        }
+        Task::new("t1", "c1", TaskStatus::new(TaskState::Completed))
     }
 
     fn make_message() -> Message {

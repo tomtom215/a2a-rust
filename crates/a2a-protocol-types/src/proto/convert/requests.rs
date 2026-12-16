@@ -5,7 +5,9 @@
 
 //! Conversions for the per-method request/response wrapper types.
 
-use super::messaging::task_state_from_i32;
+#![allow(deprecated)]
+
+use super::messaging::{task_state_from_i32, task_view_from_i32};
 use super::{
     ConvertError, empty_if_none, i32_from_u32, metadata_from_proto, metadata_to_proto,
     none_if_empty, none_if_false, rfc3339_to_timestamp, timestamp_to_rfc3339, u32_from_i32,
@@ -13,7 +15,7 @@ use super::{
 use crate::params::{
     CancelTaskParams, DeletePushConfigParams, GetExtendedAgentCardParams, GetPushConfigParams,
     ListPushConfigsParams, ListTasksParams, MessageSendParams, SendMessageConfiguration,
-    TaskIdParams, TaskQueryParams,
+    StreamRequest, StreamRequestPayload, TaskIdParams, TaskQueryParams,
 };
 use crate::proto as pb;
 use crate::push::{AuthenticationInfo, TaskPushNotificationConfig};
@@ -49,6 +51,7 @@ impl From<pb::TaskPushNotificationConfig> for TaskPushNotificationConfig {
             url: value.url,
             token: none_if_empty(value.token),
             authentication: value.authentication.map(Into::into),
+            protocol_version: none_if_empty(value.protocol_version),
         }
     }
 }
@@ -62,6 +65,7 @@ impl From<TaskPushNotificationConfig> for pb::TaskPushNotificationConfig {
             url: value.url,
             token: empty_if_none(value.token),
             authentication: value.authentication.map(Into::into),
+            protocol_version: empty_if_none(value.protocol_version),
         }
     }
 }
@@ -72,6 +76,14 @@ impl TryFrom<pb::SendMessageConfiguration> for SendMessageConfiguration {
     type Error = ConvertError;
 
     fn try_from(value: pb::SendMessageConfiguration) -> Result<Self, Self::Error> {
+        let task_view = if value.task_view == 0 {
+            None
+        } else {
+            Some(task_view_from_i32(
+                value.task_view,
+                "configuration.taskView",
+            )?)
+        };
         Ok(Self {
             accepted_output_modes: value.accepted_output_modes,
             task_push_notification_config: value.task_push_notification_config.map(Into::into),
@@ -80,6 +92,8 @@ impl TryFrom<pb::SendMessageConfiguration> for SendMessageConfiguration {
                 .map(|v| u32_from_i32(v, "configuration.historyLength"))
                 .transpose()?,
             return_immediately: none_if_false(value.return_immediately),
+            if_generation_match: value.if_generation_match,
+            task_view,
         })
     }
 }
@@ -96,6 +110,8 @@ impl TryFrom<SendMessageConfiguration> for pb::SendMessageConfiguration {
                 .map(|v| i32_from_u32(v, "configuration.historyLength"))
                 .transpose()?,
             return_immediately: value.return_immediately.unwrap_or(false),
+            if_generation_match: value.if_generation_match,
+            task_view: value.task_view.map_or(0, |v| pb::TaskView::from(v) as i32),
         })
     }
 }
@@ -104,6 +120,17 @@ impl TryFrom<pb::SendMessageRequest> for MessageSendParams {
     type Error = ConvertError;
 
     fn try_from(value: pb::SendMessageRequest) -> Result<Self, Self::Error> {
+        let artifact_updates = if value.artifact_updates.is_empty() {
+            None
+        } else {
+            Some(
+                value
+                    .artifact_updates
+                    .into_iter()
+                    .map(TryInto::try_into)
+                    .collect::<Result<_, _>>()?,
+            )
+        };
         Ok(Self {
             tenant: none_if_empty(value.tenant),
             message: value
@@ -112,6 +139,7 @@ impl TryFrom<pb::SendMessageRequest> for MessageSendParams {
                 .try_into()?,
             configuration: value.configuration.map(TryInto::try_into).transpose()?,
             metadata: metadata_from_proto(value.metadata, "sendMessageRequest.metadata")?,
+            artifact_updates,
         })
     }
 }
@@ -125,6 +153,52 @@ impl TryFrom<MessageSendParams> for pb::SendMessageRequest {
             message: Some(value.message.try_into()?),
             configuration: value.configuration.map(TryInto::try_into).transpose()?,
             metadata: metadata_to_proto(value.metadata, "sendMessageRequest.metadata")?,
+            artifact_updates: value
+                .artifact_updates
+                .unwrap_or_default()
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl TryFrom<pb::StreamRequest> for StreamRequest {
+    type Error = ConvertError;
+
+    fn try_from(value: pb::StreamRequest) -> Result<Self, Self::Error> {
+        let payload = match value.payload {
+            Some(pb::stream_request::Payload::Request(req)) => {
+                Some(StreamRequestPayload::Request(Box::new(req.try_into()?)))
+            }
+            Some(pb::stream_request::Payload::Subscribe(sub)) => {
+                Some(StreamRequestPayload::Subscribe(sub.into()))
+            }
+            None => None,
+        };
+        Ok(Self {
+            tenant: none_if_empty(value.tenant),
+            payload,
+        })
+    }
+}
+
+impl TryFrom<StreamRequest> for pb::StreamRequest {
+    type Error = ConvertError;
+
+    fn try_from(value: StreamRequest) -> Result<Self, Self::Error> {
+        let payload = match value.payload {
+            Some(StreamRequestPayload::Request(req)) => {
+                Some(pb::stream_request::Payload::Request((*req).try_into()?))
+            }
+            Some(StreamRequestPayload::Subscribe(sub)) => {
+                Some(pb::stream_request::Payload::Subscribe(sub.into()))
+            }
+            None => None,
+        };
+        Ok(Self {
+            tenant: empty_if_none(value.tenant),
+            payload,
         })
     }
 }
@@ -135,6 +209,11 @@ impl TryFrom<pb::GetTaskRequest> for TaskQueryParams {
     type Error = ConvertError;
 
     fn try_from(value: pb::GetTaskRequest) -> Result<Self, Self::Error> {
+        let view = if value.view == 0 {
+            None
+        } else {
+            Some(task_view_from_i32(value.view, "getTaskRequest.view")?)
+        };
         Ok(Self {
             tenant: none_if_empty(value.tenant),
             id: value.id,
@@ -142,6 +221,8 @@ impl TryFrom<pb::GetTaskRequest> for TaskQueryParams {
                 .history_length
                 .map(|v| u32_from_i32(v, "getTaskRequest.historyLength"))
                 .transpose()?,
+            current_generation: value.current_generation,
+            view,
         })
     }
 }
@@ -157,6 +238,8 @@ impl TryFrom<TaskQueryParams> for pb::GetTaskRequest {
                 .history_length
                 .map(|v| i32_from_u32(v, "getTaskRequest.historyLength"))
                 .transpose()?,
+            current_generation: value.current_generation,
+            view: value.view.map_or(0, |v| pb::TaskView::from(v) as i32),
         })
     }
 }
@@ -166,6 +249,7 @@ impl From<pb::SubscribeToTaskRequest> for TaskIdParams {
         Self {
             tenant: none_if_empty(value.tenant),
             id: value.id,
+            last_seen_generation: value.last_seen_generation,
         }
     }
 }
@@ -175,6 +259,7 @@ impl From<TaskIdParams> for pb::SubscribeToTaskRequest {
         Self {
             tenant: empty_if_none(value.tenant),
             id: value.id,
+            last_seen_generation: value.last_seen_generation,
         }
     }
 }
@@ -216,6 +301,11 @@ impl TryFrom<pb::ListTasksRequest> for ListTasksParams {
                 "listTasksRequest.status",
             )?)
         };
+        let view = if value.view == 0 {
+            None
+        } else {
+            Some(task_view_from_i32(value.view, "listTasksRequest.view")?)
+        };
         Ok(Self {
             tenant: none_if_empty(value.tenant),
             context_id: none_if_empty(value.context_id),
@@ -234,6 +324,7 @@ impl TryFrom<pb::ListTasksRequest> for ListTasksParams {
                 .history_length
                 .map(|v| u32_from_i32(v, "listTasksRequest.historyLength"))
                 .transpose()?,
+            view,
         })
     }
 }
@@ -260,6 +351,7 @@ impl TryFrom<ListTasksParams> for pb::ListTasksRequest {
                 .map(|s| rfc3339_to_timestamp(&s, "listTasksRequest.statusTimestampAfter"))
                 .transpose()?,
             include_artifacts: value.include_artifacts,
+            view: value.view.map_or(0, |v| pb::TaskView::from(v) as i32),
         })
     }
 }
@@ -455,17 +547,12 @@ mod tests {
 
     #[test]
     fn push_config_roundtrips_without_task_id() {
-        let cfg = TaskPushNotificationConfig {
-            tenant: None,
-            id: None,
-            task_id: None,
-            url: "https://hooks.example.com/notify".into(),
-            token: Some("tok".into()),
-            authentication: Some(AuthenticationInfo {
+        let cfg = TaskPushNotificationConfig::for_url("https://hooks.example.com/notify")
+            .with_token("tok")
+            .with_authentication(AuthenticationInfo {
                 scheme: "Bearer".into(),
                 credentials: Some("secret".into()),
-            }),
-        };
+            });
         let proto: pb::TaskPushNotificationConfig = cfg.clone().into();
         assert_eq!(proto.task_id, "");
         let back: TaskPushNotificationConfig = proto.into();
@@ -479,17 +566,16 @@ mod tests {
 
     #[test]
     fn send_message_request_roundtrips() {
-        let params = MessageSendParams {
-            tenant: Some("acme".into()),
-            message: sample_message(),
-            configuration: Some(SendMessageConfiguration {
-                accepted_output_modes: vec!["text/plain".into()],
-                task_push_notification_config: None,
-                history_length: Some(5),
-                return_immediately: Some(true),
-            }),
-            metadata: Some(serde_json::json!({"trace": "abc"})),
-        };
+        let params = MessageSendParams::new(sample_message())
+            .with_tenant("acme")
+            .with_configuration(
+                SendMessageConfiguration::new()
+                    .with_history_length(5)
+                    .with_return_immediately(true)
+                    .with_if_generation_match(3)
+                    .with_task_view(crate::task::TaskView::Summary),
+            )
+            .with_metadata(serde_json::json!({"trace": "abc"}));
         let proto: pb::SendMessageRequest = params.clone().try_into().unwrap();
         assert_eq!(proto.tenant, "acme");
         let back: MessageSendParams = proto.try_into().unwrap();
@@ -506,6 +592,7 @@ mod tests {
             message: None,
             configuration: None,
             metadata: None,
+            artifact_updates: vec![],
         };
         let err = MessageSendParams::try_from(proto).unwrap_err();
         assert_eq!(err.field, "sendMessageRequest.message");
@@ -518,6 +605,8 @@ mod tests {
             task_push_notification_config: None,
             history_length: Some(-3),
             return_immediately: false,
+            if_generation_match: None,
+            task_view: 0,
         };
         assert!(SendMessageConfiguration::try_from(proto).is_err());
     }
@@ -526,11 +615,10 @@ mod tests {
 
     #[test]
     fn get_task_request_roundtrips() {
-        let params = TaskQueryParams {
-            tenant: None,
-            id: "t-9".into(),
-            history_length: Some(0),
-        };
+        let params = TaskQueryParams::new("t-9")
+            .with_history_length(0)
+            .with_current_generation(4)
+            .with_view(crate::task::TaskView::Summary);
         let proto: pb::GetTaskRequest = params.clone().try_into().unwrap();
         // historyLength zero is a real value ("no messages"), distinct
         // from unset — proto3 optional int32 preserves that.
@@ -544,16 +632,14 @@ mod tests {
 
     #[test]
     fn list_tasks_request_roundtrips_filters() {
-        let params = ListTasksParams {
-            tenant: None,
-            context_id: Some("ctx".into()),
-            status: Some(TaskState::Working),
-            page_size: Some(20),
-            page_token: Some("tok".into()),
-            status_timestamp_after: Some("2026-01-01T00:00:00Z".into()),
-            include_artifacts: Some(true),
-            history_length: None,
-        };
+        let params = ListTasksParams::new()
+            .with_context_id("ctx")
+            .with_status(TaskState::Working)
+            .with_page_size(20)
+            .with_page_token("tok")
+            .with_status_timestamp_after("2026-01-01T00:00:00Z")
+            .with_include_artifacts(true)
+            .with_view(crate::task::TaskView::Summary);
         let proto: pb::ListTasksRequest = params.clone().try_into().unwrap();
         assert_eq!(proto.status, pb::TaskState::Working as i32);
         let back: ListTasksParams = proto.try_into().unwrap();
@@ -574,6 +660,7 @@ mod tests {
             history_length: None,
             status_timestamp_after: None,
             include_artifacts: None,
+            view: 0,
         };
         let params: ListTasksParams = proto.try_into().unwrap();
         assert_eq!(params.status, None);

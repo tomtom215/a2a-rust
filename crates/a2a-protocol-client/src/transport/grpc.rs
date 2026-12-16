@@ -674,7 +674,11 @@ impl GrpcTransport<Channel> {
         req: &mut tonic::Request<M>,
         extra_headers: &HashMap<String, String>,
     ) -> ClientResult<()> {
-        add_metadata(req, extra_headers)
+        add_metadata(
+            req,
+            extra_headers,
+            a2a_protocol_types::ProtocolVersion::V1_0,
+        )
     }
 
     fn status_to_error(status: &tonic::Status) -> ClientError {
@@ -752,7 +756,7 @@ impl<T> GrpcTransport<T> {
         if with_deadline {
             req.set_timeout(self.inner.config.timeout.saturating_add(DEADLINE_GRACE));
         }
-        add_metadata(&mut req, extra_headers)?;
+        add_metadata(&mut req, extra_headers, self.inner.config.protocol_version)?;
         Ok(req)
     }
 }
@@ -1413,11 +1417,13 @@ where
 fn add_metadata<M>(
     req: &mut tonic::Request<M>,
     extra_headers: &HashMap<String, String>,
+    protocol_version: a2a_protocol_types::ProtocolVersion,
 ) -> ClientResult<()> {
     let md = req.metadata_mut();
     md.insert(
         "a2a-version",
-        a2a_protocol_types::A2A_VERSION
+        protocol_version
+            .as_str()
             .parse()
             .unwrap_or_else(|_| tonic::metadata::MetadataValue::from_static("")),
     );
@@ -1713,6 +1719,15 @@ fn with_detail_data(
             "@type": "type.googleapis.com/google.rpc.BadRequest",
             "fieldViolations": violations,
         }));
+    } else if let Some(info) = status.get_details_error_info()
+        && !info.metadata.is_empty()
+    {
+        err.data = Some(serde_json::json!([{
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": info.reason,
+            "domain": info.domain,
+            "metadata": info.metadata,
+        }]));
     }
     err
 }
@@ -1752,6 +1767,7 @@ const fn grpc_code_to_error_code(code: tonic::Code) -> a2a_protocol_types::Error
     // wildcard — cargo-mutants flags redundant arms as "equivalent mutants".
     match code {
         tonic::Code::NotFound => a2a_protocol_types::ErrorCode::TaskNotFound,
+        tonic::Code::Aborted => a2a_protocol_types::ErrorCode::TaskGenerationMismatch,
         // Unauthenticated, PermissionDenied and ResourceExhausted never reach
         // this map: `status_to_error` reports them as HTTP-equivalent
         // statuses first.

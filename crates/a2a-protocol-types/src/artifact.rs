@@ -77,6 +77,10 @@ impl std::fmt::Debug for Artifact {
             .field("parts", &self.parts)
             .field("metadata", &self.metadata.as_ref().map(crate::RedactedJson))
             .field("extensions", &self.extensions)
+            .field("start_generation", &self.start_generation)
+            .field("end_generation", &self.end_generation)
+            .field("role", &self.role)
+            .field("updated_at", &self.updated_at)
             .finish()
     }
 }
@@ -101,6 +105,10 @@ impl Artifact {
             parts,
             extensions: None,
             metadata: None,
+            start_generation: None,
+            end_generation: None,
+            role: None,
+            updated_at: None,
         }
     }
 
@@ -263,6 +271,10 @@ mod tests {
             parts: vec![],
             extensions: None,
             metadata: None,
+            start_generation: None,
+            end_generation: None,
+            role: None,
+            updated_at: None,
         };
         let err = a.validate().unwrap_err();
         assert_eq!(

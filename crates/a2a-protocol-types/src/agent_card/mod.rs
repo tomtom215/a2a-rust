@@ -35,6 +35,7 @@ impl AgentCapabilities {
             push_notifications: None,
             extended_agent_card: None,
             extensions: None,
+            user_artifacts: None,
         }
     }
 
@@ -56,6 +57,13 @@ impl AgentCapabilities {
     #[must_use]
     pub const fn with_extended_agent_card(mut self, extended: bool) -> Self {
         self.extended_agent_card = Some(extended);
+        self
+    }
+
+    /// Sets whether the agent accepts client-written artifacts (`ROLE_USER`).
+    #[must_use]
+    pub const fn with_user_artifacts(mut self, user_artifacts: bool) -> Self {
+        self.user_artifacts = Some(user_artifacts);
         self
     }
 }

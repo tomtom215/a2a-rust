@@ -17,11 +17,13 @@
 
 use crate::agent_card::{AgentCapabilities, AgentInterface, AgentProvider};
 use crate::artifact::{Artifact, ArtifactId};
-use crate::events::{TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
+use crate::events::{
+    StreamError, TaskArtifactUpdateEvent, TaskMessageUpdateEvent, TaskStatusUpdateEvent,
+};
 use crate::extensions::AgentExtension;
-use crate::message::Message;
+use crate::message::{Message, MessageRole};
 use crate::push::{AuthenticationInfo, TaskPushNotificationConfig};
-use crate::task::{ContextId, Task, TaskId, TaskStatus};
+use crate::task::{ContextId, Task, TaskId, TaskStatus, TimelineEntry};
 
 impl TaskStatus {
     /// Sets the message that goes with the state (for `failed` or
@@ -63,6 +65,34 @@ impl Task {
         self.metadata = Some(metadata);
         self
     }
+
+    /// Sets the task's monotonically increasing `generation` counter.
+    #[must_use]
+    pub const fn with_generation(mut self, generation: i64) -> Self {
+        self.generation = Some(generation);
+        self
+    }
+
+    /// Sets the task's generation-ordered `timeline`.
+    #[must_use]
+    pub fn with_timeline(mut self, timeline: Vec<TimelineEntry>) -> Self {
+        self.timeline = Some(timeline);
+        self
+    }
+
+    /// Sets the task's immutable creation timestamp (ISO 8601 UTC).
+    #[must_use]
+    pub fn with_created_at(mut self, created_at: impl Into<String>) -> Self {
+        self.created_at = Some(created_at.into());
+        self
+    }
+
+    /// Sets the task's last-activity timestamp (ISO 8601 UTC).
+    #[must_use]
+    pub fn with_updated_at(mut self, updated_at: impl Into<String>) -> Self {
+        self.updated_at = Some(updated_at.into());
+        self
+    }
 }
 
 impl Artifact {
@@ -98,6 +128,34 @@ impl Artifact {
         self
     }
 
+    /// Sets the task `generation` at which this artifact first appeared.
+    #[must_use]
+    pub const fn with_start_generation(mut self, generation: i64) -> Self {
+        self.start_generation = Some(generation);
+        self
+    }
+
+    /// Sets the task `generation` of the latest update to this artifact.
+    #[must_use]
+    pub const fn with_end_generation(mut self, generation: i64) -> Self {
+        self.end_generation = Some(generation);
+        self
+    }
+
+    /// Sets the role that originally created this artifact.
+    #[must_use]
+    pub const fn with_role(mut self, role: MessageRole) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// Sets the ISO 8601 UTC timestamp when this artifact was last updated.
+    #[must_use]
+    pub fn with_updated_at(mut self, updated_at: impl Into<String>) -> Self {
+        self.updated_at = Some(updated_at.into());
+        self
+    }
+
     /// An artifact with the given id and parts, whatever the parts are: unlike
     /// [`Artifact::new`] it does not assert that there is at least one, so a
     /// test of [`Artifact::validate`] can build the artifact it expects to be
@@ -124,10 +182,109 @@ impl TaskStatusUpdateEvent {
             context_id: context_id.into(),
             status,
             metadata: None,
+            generation: None,
+            timestamp: None,
         }
     }
 
     /// Sets the event's metadata.
+    #[must_use]
+    pub fn with_metadata(mut self, metadata: serde_json::Value) -> Self {
+        self.metadata = Some(metadata);
+        self
+    }
+
+    /// Sets the task `generation` after this status update was applied.
+    #[must_use]
+    pub const fn with_generation(mut self, generation: i64) -> Self {
+        self.generation = Some(generation);
+        self
+    }
+
+    /// Sets the ISO 8601 UTC timestamp of this status update event.
+    #[must_use]
+    pub fn with_timestamp(mut self, timestamp: impl Into<String>) -> Self {
+        self.timestamp = Some(timestamp.into());
+        self
+    }
+}
+
+impl TaskMessageUpdateEvent {
+    /// An event reporting that `message` was appended to task `task_id` of
+    /// context `context_id`.
+    #[must_use]
+    pub fn new(
+        task_id: impl Into<TaskId>,
+        context_id: impl Into<ContextId>,
+        message: Message,
+    ) -> Self {
+        Self {
+            task_id: task_id.into(),
+            context_id: context_id.into(),
+            message,
+            metadata: None,
+            generation: None,
+            timestamp: None,
+        }
+    }
+
+    /// Sets the event's metadata.
+    #[must_use]
+    pub fn with_metadata(mut self, metadata: serde_json::Value) -> Self {
+        self.metadata = Some(metadata);
+        self
+    }
+
+    /// Sets the task `generation` after this message update was applied.
+    #[must_use]
+    pub const fn with_generation(mut self, generation: i64) -> Self {
+        self.generation = Some(generation);
+        self
+    }
+
+    /// Sets the ISO 8601 UTC timestamp of this message update event.
+    #[must_use]
+    pub fn with_timestamp(mut self, timestamp: impl Into<String>) -> Self {
+        self.timestamp = Some(timestamp.into());
+        self
+    }
+}
+
+impl StreamError {
+    /// Creates a non-fatal in-band stream error with the given machine-readable `code`.
+    #[must_use]
+    pub fn new(code: impl Into<String>) -> Self {
+        Self {
+            task_id: None,
+            code: code.into(),
+            message: None,
+            reference_id: None,
+            metadata: None,
+        }
+    }
+
+    /// Associates the stream error with `task_id`.
+    #[must_use]
+    pub fn with_task_id(mut self, task_id: impl Into<TaskId>) -> Self {
+        self.task_id = Some(task_id.into());
+        self
+    }
+
+    /// Sets the human-readable error description.
+    #[must_use]
+    pub fn with_message(mut self, message: impl Into<String>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
+    /// Correlates the rejection with the client message or artifact ID.
+    #[must_use]
+    pub fn with_reference_id(mut self, reference_id: impl Into<String>) -> Self {
+        self.reference_id = Some(reference_id.into());
+        self
+    }
+
+    /// Sets optional structured metadata for the rejection.
     #[must_use]
     pub fn with_metadata(mut self, metadata: serde_json::Value) -> Self {
         self.metadata = Some(metadata);
@@ -151,6 +308,7 @@ impl TaskArtifactUpdateEvent {
             append: None,
             last_chunk: None,
             metadata: None,
+            generation: None,
         }
     }
 
@@ -175,6 +333,13 @@ impl TaskArtifactUpdateEvent {
         self.metadata = Some(metadata);
         self
     }
+
+    /// Sets the task `generation` after this artifact update was applied.
+    #[must_use]
+    pub const fn with_generation(mut self, generation: i64) -> Self {
+        self.generation = Some(generation);
+        self
+    }
 }
 
 impl TaskPushNotificationConfig {
@@ -189,6 +354,7 @@ impl TaskPushNotificationConfig {
             url: url.into(),
             token: None,
             authentication: None,
+            protocol_version: None,
         }
     }
 
@@ -218,6 +384,13 @@ impl TaskPushNotificationConfig {
     #[must_use]
     pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
         self.tenant = Some(tenant.into());
+        self
+    }
+
+    /// Sets the A2A protocol version to use when delivering notifications.
+    #[must_use]
+    pub fn with_protocol_version(mut self, version: impl Into<String>) -> Self {
+        self.protocol_version = Some(version.into());
         self
     }
 }

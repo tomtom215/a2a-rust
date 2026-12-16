@@ -62,15 +62,41 @@ pub(super) fn build_initial_task(
     // store has nothing to append to and falls back to an insert — this one
     // message is already the whole correct history.
     let history = vec![message.clone()];
+    let (next_gen, created_at, now, timeline) = if let Some(prior) = continuation {
+        let next_gen = prior.generation_value().saturating_add(1);
+        let now = a2a_protocol_types::monotonic_utc_now_iso8601(
+            prior
+                .updated_at
+                .as_deref()
+                .or(prior.status.timestamp.as_deref()),
+        );
+        let mut tl = prior.timeline.clone().unwrap_or_default();
+        tl.push(a2a_protocol_types::task::TimelineEntry::message(
+            message.clone(),
+            next_gen,
+            now.clone(),
+        ));
+        (next_gen, prior.created_at.clone(), now, Some(tl))
+    } else {
+        let now = a2a_protocol_types::utc_now_iso8601();
+        let tl = vec![a2a_protocol_types::task::TimelineEntry::message(
+            message.clone(),
+            1,
+            now.clone(),
+        )];
+        (1, Some(now.clone()), now, Some(tl))
+    };
     {
-        let mut built = Task::new(
-            task_id.clone(),
-            ContextId::new(context_id),
-            TaskStatus::with_timestamp(TaskState::Submitted),
-        )
-        .with_history(history);
+        let mut status = TaskStatus::new(TaskState::Submitted);
+        status.timestamp = Some(now.clone());
+        let mut built =
+            Task::new(task_id.clone(), ContextId::new(context_id), status).with_history(history);
         built.artifacts = continuation.and_then(|s| s.artifacts.clone());
         built.metadata = continuation.and_then(|s| s.metadata.clone());
+        built.generation = Some(next_gen);
+        built.created_at = created_at;
+        built.updated_at = Some(now);
+        built.timeline = timeline;
         built
     }
 }
@@ -154,6 +180,7 @@ impl RequestHandler {
         read_at: Option<u64>,
         whole: bool,
         cas: Option<crate::store::applied::ContinuationCas>,
+        expected_generation: Option<i64>,
     ) -> ServerResult<()> {
         // `whole`: `task` is the row to store (`basis::based_on`), saved as
         // it is. Otherwise `task.history` holds only this turn's message (see
@@ -166,14 +193,18 @@ impl RequestHandler {
             self.task_store
                 .save_appending_history(task, &appended, TASK_HISTORY_LIMIT)
         };
-        let scoped = crate::store::applied::scope_continuation_cas(
-            cas,
-            crate::store::applied::scope_if(read_at, save),
+        let scoped = crate::store::applied::scope_generation_match(
+            expected_generation,
+            crate::store::applied::scope_continuation_cas(
+                cas,
+                crate::store::applied::scope_if(read_at, save),
+            ),
         );
         if let Err(e) = scoped.await {
             self.release_admission(&task.id).await;
             return Err(e.into());
         }
+        self.notify_generation_persisted(&task.id).await;
         Ok(())
     }
 
@@ -273,6 +304,7 @@ impl RequestHandler {
     /// # Errors
     ///
     /// The registration's refusal, or the store's error.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn save_turn(
         &self,
         task: &Task,
@@ -281,6 +313,7 @@ impl RequestHandler {
         continues: bool,
         whole: bool,
         cas: Option<crate::store::applied::ContinuationCas>,
+        expected_generation: Option<i64>,
     ) -> ServerResult<()> {
         let registered = if continues {
             self.register_inline_push_config(configuration, &task.id, false)
@@ -288,7 +321,10 @@ impl RequestHandler {
         } else {
             None
         };
-        if let Err(e) = self.persist_initial_task(task, read_at, whole, cas).await {
+        if let Err(e) = self
+            .persist_initial_task(task, read_at, whole, cas, expected_generation)
+            .await
+        {
             self.withdraw_inline_push_config(registered).await;
             return Err(e);
         }

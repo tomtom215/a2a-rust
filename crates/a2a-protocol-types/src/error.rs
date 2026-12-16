@@ -61,6 +61,8 @@ pub enum ErrorCode {
     ExtensionSupportRequired = -32008,
     /// The requested protocol version is not supported (`-32009`).
     VersionNotSupported = -32009,
+    /// Optimistic concurrency check failed because the task's generation changed (`-32010`).
+    TaskGenerationMismatch = -32010,
 }
 
 impl ErrorCode {
@@ -88,6 +90,7 @@ impl ErrorCode {
             Self::ExtendedAgentCardNotConfigured => "Extended agent card not configured",
             Self::ExtensionSupportRequired => "Extension support required",
             Self::VersionNotSupported => "Version not supported",
+            Self::TaskGenerationMismatch => "Task generation mismatch",
         }
     }
 
@@ -107,6 +110,7 @@ impl ErrorCode {
             Self::ExtendedAgentCardNotConfigured => Some("EXTENDED_AGENT_CARD_NOT_CONFIGURED"),
             Self::ExtensionSupportRequired => Some("EXTENSION_SUPPORT_REQUIRED"),
             Self::VersionNotSupported => Some("VERSION_NOT_SUPPORTED"),
+            Self::TaskGenerationMismatch => Some("TASK_GENERATION_MISMATCH"),
             _ => None,
         }
     }
@@ -143,6 +147,7 @@ impl ErrorCode {
             Self::ExtendedAgentCardNotConfigured => "extended_agent_card_not_configured",
             Self::ExtensionSupportRequired => "extension_support_required",
             Self::VersionNotSupported => "version_not_supported",
+            Self::TaskGenerationMismatch => "task_generation_mismatch",
         }
     }
 
@@ -164,6 +169,7 @@ impl ErrorCode {
             "EXTENDED_AGENT_CARD_NOT_CONFIGURED" => Some(Self::ExtendedAgentCardNotConfigured),
             "EXTENSION_SUPPORT_REQUIRED" => Some(Self::ExtensionSupportRequired),
             "VERSION_NOT_SUPPORTED" => Some(Self::VersionNotSupported),
+            "TASK_GENERATION_MISMATCH" => Some(Self::TaskGenerationMismatch),
             _ => None,
         }
     }
@@ -198,6 +204,7 @@ impl ErrorCode {
     pub const fn http_status(self) -> u16 {
         match self {
             Self::TaskNotFound | Self::MethodNotFound => 404,
+            Self::TaskGenerationMismatch => 409,
             Self::TaskNotCancelable
             | Self::ContentTypeNotSupported
             | Self::PushNotificationNotSupported
@@ -217,6 +224,7 @@ impl ErrorCode {
     pub const fn grpc_status(self) -> &'static str {
         match self {
             Self::TaskNotFound => "NOT_FOUND",
+            Self::TaskGenerationMismatch => "ABORTED",
             Self::TaskNotCancelable
             | Self::ExtendedAgentCardNotConfigured
             | Self::ExtensionSupportRequired
@@ -266,6 +274,7 @@ impl TryFrom<i32> for ErrorCode {
             -32007 => Ok(Self::ExtendedAgentCardNotConfigured),
             -32008 => Ok(Self::ExtensionSupportRequired),
             -32009 => Ok(Self::VersionNotSupported),
+            -32010 => Ok(Self::TaskGenerationMismatch),
             other => Err(other),
         }
     }
@@ -684,6 +693,34 @@ impl A2aError {
         Self::new(ErrorCode::VersionNotSupported, msg)
     }
 
+    /// Creates a "Task generation mismatch" error (`-32010`, HTTP `409 Conflict`,
+    /// gRPC `ABORTED`, reason `"TASK_GENERATION_MISMATCH"`).
+    ///
+    /// Attaches a `google.rpc.ErrorInfo` detail carrying `taskId`,
+    /// `expectedGeneration`, and `currentGeneration` string metadata.
+    #[must_use]
+    pub fn task_generation_mismatch(
+        task_id: impl fmt::Display,
+        expected: i64,
+        current: i64,
+    ) -> Self {
+        let mut err = Self::new(
+            ErrorCode::TaskGenerationMismatch,
+            format!("Task {task_id} generation mismatch: expected {expected}, current {current}"),
+        );
+        err.data = Some(serde_json::json!({
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "TASK_GENERATION_MISMATCH",
+            "domain": A2A_ERROR_DOMAIN,
+            "metadata": {
+                "taskId": task_id.to_string(),
+                "expectedGeneration": expected.to_string(),
+                "currentGeneration": current.to_string(),
+            }
+        }));
+        err
+    }
+
     /// Builds the typed error-details array the bindings send: `error.data`
     /// on JSON-RPC, `error.details` on HTTP+JSON. `Value::Null` when there
     /// is nothing to send.
@@ -1096,6 +1133,7 @@ mod tests {
             ErrorCode::ExtendedAgentCardNotConfigured,
             ErrorCode::ExtensionSupportRequired,
             ErrorCode::VersionNotSupported,
+            ErrorCode::TaskGenerationMismatch,
         ];
         for code in all {
             let reason = code.a2a_reason().expect("A2A code must have a reason");
@@ -1340,6 +1378,7 @@ mod tests {
             ErrorCode::ExtendedAgentCardNotConfigured,
             ErrorCode::ExtensionSupportRequired,
             ErrorCode::VersionNotSupported,
+            ErrorCode::TaskGenerationMismatch,
         ];
         for code in all {
             assert!(
@@ -1672,6 +1711,10 @@ mod tests {
                 "extension_support_required",
             ),
             (ErrorCode::VersionNotSupported, "version_not_supported"),
+            (
+                ErrorCode::TaskGenerationMismatch,
+                "task_generation_mismatch",
+            ),
         ];
 
         for (code, label) in expected {
@@ -1702,6 +1745,7 @@ mod tests {
             ErrorCode::ExtendedAgentCardNotConfigured,
             ErrorCode::ExtensionSupportRequired,
             ErrorCode::VersionNotSupported,
+            ErrorCode::TaskGenerationMismatch,
         ];
 
         let mut seen = std::collections::BTreeSet::new();

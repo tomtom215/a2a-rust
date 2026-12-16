@@ -496,4 +496,8 @@ pub struct HandlerLimits {
     /// for a balancer that can read it. The build refuses `ready_at >=
     /// unready_at`.
     pub saturation_readiness: Option<(u8, u8)>,
+    /// Maximum wait duration for a `GetTask` long-poll request specifying
+    /// `currentGeneration` before returning the task's current state. Default:
+    /// 30 seconds.
+    pub long_poll_timeout: Duration,
 }

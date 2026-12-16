@@ -93,7 +93,7 @@ async fn rest_sse_skips_unknown_v1_1_payloads_and_advances_cursor() {
     let addr = spawn_sse_server(|_| {
         concat!(
             "id: ev-1\n",
-            "data: {\"messageUpdate\":{\"taskId\":\"t1\",\"contextId\":\"c1\",\"delta\":\"v1.1\"}}\n\n",
+            "data: {\"futureMessageUpdate\":{\"taskId\":\"t1\",\"contextId\":\"c1\",\"delta\":\"v1.2\"}}\n\n",
             "id: ev-2\n",
             "data: {\"futureCapability\":{\"enabled\":true}}\n\n",
             "id: ev-3\n",
@@ -218,7 +218,7 @@ async fn jsonrpc_sse_skips_unknown_v1_1_payloads_and_surfaces_envelope_and_proto
             let f1 = json!({
                 "jsonrpc": "2.0",
                 "id": id,
-                "result": {"messageUpdate": {"taskId": "t1", "delta": "v1.1"}}
+                "result": {"futureMessageUpdate": {"taskId": "t1", "delta": "v1.2"}}
             });
             let f2 = json!({
                 "jsonrpc": "2.0",
@@ -236,7 +236,7 @@ async fn jsonrpc_sse_skips_unknown_v1_1_payloads_and_surfaces_envelope_and_proto
             let bad_env = json!({
                 "jsonrpc": "1.0",
                 "id": id,
-                "result": {"messageUpdate": {"delta": "v1.1"}}
+                "result": {"futureMessageUpdate": {"delta": "v1.2"}}
             });
             let ok = json!({
                 "jsonrpc": "2.0",
@@ -349,7 +349,7 @@ async fn spawn_ws_mock_server() -> std::net::SocketAddr {
                     json!({
                         "jsonrpc": "2.0",
                         "id": id,
-                        "result": {"messageUpdate": {"taskId": "t1", "delta": "v1.1"}}
+                        "result": {"futureMessageUpdate": {"taskId": "t1", "delta": "v1.2"}}
                     }),
                     completed,
                     json!({"jsonrpc": "2.0", "id": id, "result": {"status": "stream_complete"}}),
@@ -359,7 +359,7 @@ async fn spawn_ws_mock_server() -> std::net::SocketAddr {
                     json!({
                         "jsonrpc": "1.0",
                         "id": id,
-                        "result": {"messageUpdate": {"delta": "v1.1"}}
+                        "result": {"futureMessageUpdate": {"delta": "v1.2"}}
                     }),
                     completed,
                 ]

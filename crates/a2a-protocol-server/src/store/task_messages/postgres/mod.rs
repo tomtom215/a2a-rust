@@ -92,6 +92,9 @@ pub async fn save_cte(
     };
     let state = task.status.state.to_string();
     let applied = crate::store::applied::current_for_sql();
+    let created_ts = crate::store::status_timestamp_rfc3339(task.created_at.as_deref());
+    let generation = task.generation_value();
+    let expected_gen = crate::store::applied::current_generation_match();
     let (notify_channel, notify_key) = notify.unzip();
     let (written,): (i64,) = pg_retry::retry(metrics, || {
         tenant.map_or_else(
@@ -130,6 +133,9 @@ pub async fn save_cte(
                     .bind(cols.len)
                     .bind(notify_channel)
                     .bind(notify_key)
+                    .bind(created_ts.as_deref())
+                    .bind(generation)
+                    .bind(expected_gen)
                     .fetch_one(pool)
             },
         )
@@ -154,6 +160,8 @@ pub async fn insert_if_absent_cte(
         _ => MessageColumns::empty(),
     };
     let state = task.status.state.to_string();
+    let created_ts = crate::store::status_timestamp_rfc3339(task.created_at.as_deref());
+    let generation = task.generation_value();
     let (written,): (i64,) = pg_retry::checked(tenant.map_or_else(
         || {
             sqlx::query_as(sql::PLAIN_INSERT_IF_ABSENT_CTE)
@@ -180,6 +188,8 @@ pub async fn insert_if_absent_cte(
                 .bind(&cols.byte_lens)
                 .bind(&cols.rel_cums)
                 .bind(&cols.jsons)
+                .bind(created_ts.as_deref())
+                .bind(generation)
                 .fetch_one(pool)
         },
     ))
@@ -204,9 +214,14 @@ pub async fn save_appending_history_cte(
     messages: &[Message],
     limit: HistoryLimit,
     fence: Option<&str>,
+    notify: Option<(&str, &str)>,
 ) -> A2aResult<i64> {
     let data = super::serialize_task_for_append_value(task)?;
-    let status_ts = crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
+    let status_ts = crate::store::status_timestamp_rfc3339(
+        task.updated_at
+            .as_deref()
+            .or(task.status.timestamp.as_deref()),
+    );
     let prepared = prepare_append(messages, limit)?;
     let cols = MessageColumns::from_encoded(prepared.messages)?;
 
@@ -224,6 +239,7 @@ pub async fn save_appending_history_cte(
             limit,
             prepared.clear_existing,
             &cas,
+            notify,
         )
         .await;
     }
@@ -238,6 +254,7 @@ pub async fn save_appending_history_cte(
         &cols,
         limit,
         prepared.clear_existing,
+        notify,
     )
     .await?;
 
@@ -259,7 +276,7 @@ pub async fn save_appending_history_cte(
             status_ts.as_deref(),
             fence,
             Some(&combined),
-            None,
+            notify,
         )
         .await;
     }
@@ -281,9 +298,10 @@ async fn verify_continuation_cas_in_tx(
     cas: &crate::store::applied::ContinuationCas,
 ) -> Result<(), CasTxError> {
     let id = task.id.0.as_str();
-    let locked: Option<(String, Option<i64>, Option<serde_json::Value>)> = match tenant {
+    let expected_gen = crate::store::applied::current_generation_match();
+    let locked: Option<(String, Option<i64>, Option<serde_json::Value>, i64)> = match tenant {
         None => sqlx::query_as(
-            "SELECT state, applied_seq, data->'history' \
+            "SELECT state, applied_seq, data->'history', COALESCE((data->>'generation')::bigint, 0) \
                FROM tasks \
               WHERE id = $1 \
               FOR UPDATE",
@@ -296,7 +314,7 @@ async fn verify_continuation_cas_in_tx(
             safe_to_retry: true,
         })?,
         Some(t) => sqlx::query_as(
-            "SELECT state, applied_seq, data->'history' \
+            "SELECT state, applied_seq, data->'history', generation \
                FROM tenant_tasks \
               WHERE tenant_id = $1 AND id = $2 \
               FOR UPDATE",
@@ -311,11 +329,24 @@ async fn verify_continuation_cas_in_tx(
         })?,
     };
 
-    let Some((stored_state, stored_applied_raw, legacy_history)) = locked else {
+    let Some((stored_state, stored_applied_raw, legacy_history, stored_generation)) = locked else {
+        if expected_gen.is_some() {
+            return Err(CasTxError::Domain(A2aError::task_not_found(&task.id)));
+        }
         return Err(CasTxError::Domain(
             crate::store::applied::ContinuationCas::conflict_error(&task.id),
         ));
     };
+
+    if let Some(expected) = expected_gen
+        && stored_generation != expected
+    {
+        return Err(CasTxError::Domain(A2aError::task_generation_mismatch(
+            &task.id,
+            expected,
+            stored_generation,
+        )));
+    }
 
     if crate::store::terminal::parse_state_column(&stored_state)
         .is_ok_and(|st| crate::store::terminal::refuses_write(st, task.status.state))
@@ -388,6 +419,7 @@ async fn run_cas_tx_once(
     limit: HistoryLimit,
     clear_existing: bool,
     cas: &crate::store::applied::ContinuationCas,
+    notify: Option<(&str, &str)>,
 ) -> Result<i64, CasTxError> {
     let mut tx = pg_retry::retry(metrics, || pool.begin())
         .await
@@ -411,6 +443,7 @@ async fn run_cas_tx_once(
         cols,
         limit,
         clear_existing,
+        notify,
     )
     .await
     {
@@ -459,6 +492,9 @@ async fn run_cas_tx_once(
                     .await
             }
             Some(t) => {
+                let created_ts = crate::store::status_timestamp_rfc3339(task.created_at.as_deref());
+                let generation = task.generation_value();
+                let expected_gen = crate::store::applied::current_generation_match();
                 sqlx::query_as(sql::TENANT_SAVE_CTE)
                     .bind(t)
                     .bind(id)
@@ -473,8 +509,11 @@ async fn run_cas_tx_once(
                     .bind(&save_cols.rel_cums)
                     .bind(&save_cols.jsons)
                     .bind(save_cols.len)
-                    .bind(None::<&str>)
-                    .bind(None::<&str>)
+                    .bind(notify.map(|(ch, _)| ch))
+                    .bind(notify.map(|(_, k)| k))
+                    .bind(created_ts.as_deref())
+                    .bind(generation)
+                    .bind(expected_gen)
                     .fetch_one(&mut *tx)
                     .await
             }
@@ -514,6 +553,7 @@ async fn save_appending_history_cas_tx(
     limit: HistoryLimit,
     clear_existing: bool,
     cas: &crate::store::applied::ContinuationCas,
+    notify: Option<(&str, &str)>,
 ) -> A2aResult<i64> {
     match run_cas_tx_once(
         pool,
@@ -528,6 +568,7 @@ async fn save_appending_history_cas_tx(
         limit,
         clear_existing,
         cas,
+        notify,
     )
     .await
     {
@@ -557,6 +598,7 @@ async fn save_appending_history_cas_tx(
                 limit,
                 clear_existing,
                 cas,
+                notify,
             ))
             .await
             .map_err(|retry_err| match retry_err {
@@ -579,6 +621,7 @@ async fn run_append_cte_in<'e, E>(
     cols: &MessageColumns,
     limit: HistoryLimit,
     clear_existing: bool,
+    notify: Option<(&str, &str)>,
 ) -> Result<(i64, Option<serde_json::Value>), sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
@@ -587,6 +630,9 @@ where
     let applied = crate::store::applied::current_for_sql();
     let max_msgs = limit_to_i64(limit.max_messages);
     let max_bytes = limit_to_i64(limit.max_bytes);
+    let created_ts = crate::store::status_timestamp_rfc3339(task.created_at.as_deref());
+    let generation = task.generation_value();
+    let expected_gen = crate::store::applied::current_generation_match();
 
     match tenant {
         None => {
@@ -625,6 +671,11 @@ where
                 .bind(max_msgs)
                 .bind(max_bytes)
                 .bind(clear_existing)
+                .bind(created_ts.as_deref())
+                .bind(generation)
+                .bind(expected_gen)
+                .bind(notify.map(|(ch, _)| ch))
+                .bind(notify.map(|(_, k)| k))
                 .fetch_one(executor)
                 .await
         }
@@ -642,11 +693,15 @@ async fn run_append_cte(
     cols: &MessageColumns,
     limit: HistoryLimit,
     clear_existing: bool,
+    notify: Option<(&str, &str)>,
 ) -> A2aResult<(i64, Option<serde_json::Value>)> {
     let state = task.status.state.to_string();
     let applied = crate::store::applied::current_for_sql();
     let max_msgs = limit_to_i64(limit.max_messages);
     let max_bytes = limit_to_i64(limit.max_bytes);
+    let created_ts = crate::store::status_timestamp_rfc3339(task.created_at.as_deref());
+    let generation = task.generation_value();
+    let expected_gen = crate::store::applied::current_generation_match();
 
     pg_retry::checked(tenant.map_or_else(
         || {
@@ -684,6 +739,11 @@ async fn run_append_cte(
                 .bind(max_msgs)
                 .bind(max_bytes)
                 .bind(clear_existing)
+                .bind(created_ts.as_deref())
+                .bind(generation)
+                .bind(expected_gen)
+                .bind(notify.map(|(ch, _)| ch))
+                .bind(notify.map(|(_, k)| k))
                 .fetch_one(pool)
         },
     ))

@@ -124,6 +124,7 @@ impl RequestHandler {
         &self,
         message: &Message,
         stored_task: Option<&Task>,
+        if_generation_match: Option<i64>,
     ) -> ServerResult<Resolution> {
         let Some(ref msg_task_id) = message.task_id else {
             // §3.4.3: "Clients MAY use contextId without taskId to start a new
@@ -170,6 +171,17 @@ impl RequestHandler {
                     "task_id exists but belongs to a different context".into(),
                 ));
             }
+            if let Some(expected) = if_generation_match
+                && named.generation_value() != expected
+            {
+                return Err(ServerError::Protocol(
+                    a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                        &named.id,
+                        expected,
+                        named.generation_value(),
+                    ),
+                ));
+            }
             if named.status.state.is_terminal() {
                 return Err(ServerError::UnsupportedOperation(format!(
                     "task {} is in terminal state '{}' and cannot accept new messages",
@@ -177,6 +189,17 @@ impl RequestHandler {
                 )));
             }
             return Ok(Resolution::continues(msg_task_id.clone(), named));
+        }
+        if let Some(expected) = if_generation_match
+            && stored.generation_value() != expected
+        {
+            return Err(ServerError::Protocol(
+                a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                    &stored.id,
+                    expected,
+                    stored.generation_value(),
+                ),
+            ));
         }
         // SPEC CORE-SEND-002: Reject messages explicitly targeting a task in
         // terminal state. Tasks in Completed, Failed, Canceled, or Rejected

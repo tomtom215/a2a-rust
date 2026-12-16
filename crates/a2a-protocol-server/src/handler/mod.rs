@@ -25,6 +25,7 @@ mod capability;
 pub(crate) mod claims;
 mod concurrency;
 mod event_processing;
+pub(crate) mod generation_notify;
 mod turn_slots;
 pub(crate) use event_processing::PushLanes;
 pub(crate) mod halt;
@@ -271,6 +272,9 @@ pub struct RequestHandler {
     pub(crate) load_reporting: load::LoadReporting,
     /// The saturation readiness's state between probes (ADR 0046).
     pub(crate) saturated: std::sync::atomic::AtomicBool,
+    /// Partitioned event notifier waking long-polling `GetTask` requests when
+    /// a task's generation advances.
+    pub(crate) generation_notifier: Arc<generation_notify::GenerationNotifier>,
 }
 
 /// Entry in the cancellation token map, tracking creation time for eviction.
@@ -462,6 +466,22 @@ impl RequestHandler {
                 "caller isolation found no request scope to record the caller in".to_owned(),
             ))
         }
+    }
+
+    /// Wakes both local long-polling `GetTask` waiters and cross-replica
+    /// waiters (via `EventBus` / `PostgresEventBus`) after a task generation
+    /// mutation has been durably persisted.
+    pub(crate) async fn notify_generation_persisted(
+        &self,
+        task_id: &a2a_protocol_types::task::TaskId,
+    ) {
+        self.generation_notifier.notify(task_id);
+        event_processing::notify_generation_bus(
+            self.event_bus.as_deref(),
+            &*self.task_store,
+            task_id,
+        )
+        .await;
     }
 }
 

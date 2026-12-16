@@ -221,6 +221,24 @@ pub fn delivery_concurrency(
     }
 }
 
+/// Whether `config`'s declared protocol version allows delivering `event`.
+///
+/// `TaskMessageUpdateEvent` is only delivered to webhooks that registered
+/// `protocol_version >= 1.1`.
+pub(super) fn event_allowed_for_config(
+    event: &StreamResponse,
+    config: &a2a_protocol_types::push::TaskPushNotificationConfig,
+) -> bool {
+    if !matches!(event, StreamResponse::MessageUpdate(_)) {
+        return true;
+    }
+    config
+        .protocol_version
+        .as_deref()
+        .and_then(a2a_protocol_types::ProtocolVersion::parse)
+        .is_some_and(a2a_protocol_types::ProtocolVersion::supports_message_updates)
+}
+
 /// Delivers `event` to every config, at most `concurrency` at a time, each
 /// bounded by `timeout`, and reports every outcome. Shared by the background
 /// and blocking paths, which differ only in how many events they deliver.
@@ -240,7 +258,9 @@ pub async fn deliver_to_every_config(
     // finishes. A loop rather than `stream::iter(..).map(..)
     // .buffer_unordered(..)`, whose closure is generic over the borrowed
     // config's lifetime and defeats rustc's `Send` inference once spawned.
-    let mut pending = configs.iter();
+    let mut pending = configs
+        .iter()
+        .filter(|config| event_allowed_for_config(event, config));
     let mut in_flight = futures_util::stream::FuturesUnordered::new();
     for config in pending.by_ref().take(concurrency.max(1)) {
         in_flight.push(deliver_once(

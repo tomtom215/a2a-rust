@@ -424,6 +424,7 @@ impl ClientBuilder {
                             .with_send_timeout(self.config.send_timeout)
                             .with_connect_timeout(self.config.connection_timeout)
                             .with_max_message_size(self.config.max_response_size)
+                            .with_protocol_version(self.config.protocol_version)
                             .with_extensions(self.extensions.clone());
                     #[cfg(feature = "tls-rustls")]
                     let ws_config = match &self.config.tls {

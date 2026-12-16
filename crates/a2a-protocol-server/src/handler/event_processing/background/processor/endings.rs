@@ -59,7 +59,18 @@ impl<'a> Processor<'a> {
             // Saved: the webhooks hear what the store now holds, and the log
             // records it. Not before, and not when the save failed, or they
             // would be told of a state the task is not in (audit D-03).
-            Written::Stored => self.announce(ending).await,
+            Written::Stored => {
+                if let Some(notifier) = self.generation_notifier {
+                    notifier.notify(self.task_id);
+                }
+                crate::handler::event_processing::notify_generation_bus(
+                    self.event_bus,
+                    self.deps.task_store,
+                    self.task_id,
+                )
+                .await;
+                self.announce(ending).await;
+            }
             // Refused (another writer ended it, or took the turn over), or
             // not stored, or not known to be: `not_saved` says which.
             Written::NotStored(e) | Written::Unsettled(e) => self.not_saved(&e).await,

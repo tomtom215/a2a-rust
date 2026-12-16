@@ -12,7 +12,9 @@
 
 use serde_json::Value;
 
+use crate::events::TaskArtifactUpdateEvent;
 use crate::message::Message;
+use crate::task::TaskView;
 
 use super::{MessageSendParams, SendMessageConfiguration, TaskQueryParams};
 
@@ -39,6 +41,7 @@ impl MessageSendParams {
             message,
             configuration: None,
             metadata: None,
+            artifact_updates: None,
         }
     }
 
@@ -77,6 +80,13 @@ impl MessageSendParams {
         self.metadata = Some(metadata);
         self
     }
+
+    /// Attaches client-written artifact updates to the send request.
+    #[must_use]
+    pub fn with_artifact_updates(mut self, updates: Vec<TaskArtifactUpdateEvent>) -> Self {
+        self.artifact_updates = Some(updates);
+        self
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -92,6 +102,8 @@ impl TaskQueryParams {
             tenant: None,
             id: id.into(),
             history_length: None,
+            current_generation: None,
+            view: None,
         }
     }
 
@@ -99,6 +111,21 @@ impl TaskQueryParams {
     #[must_use]
     pub const fn with_history_length(mut self, n: u32) -> Self {
         self.history_length = Some(n);
+        self
+    }
+
+    /// Long-polls until the task's `generation` exceeds `current_generation`
+    /// (or the server's long-poll timeout expires).
+    #[must_use]
+    pub const fn with_current_generation(mut self, current_generation: i64) -> Self {
+        self.current_generation = Some(current_generation);
+        self
+    }
+
+    /// Controls which fields are returned on the [`Task`](crate::task::Task).
+    #[must_use]
+    pub const fn with_view(mut self, view: TaskView) -> Self {
+        self.view = Some(view);
         self
     }
 

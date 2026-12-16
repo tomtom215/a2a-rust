@@ -31,8 +31,59 @@ const TENANT_STATUS_DELTA_SQL: &str = concat!(
             SET data = json_set(data, '$.status', json(?1)),
                 state = ?2,
                 updated_at = COALESCE(?3, strftime('%Y-%m-%d %H:%M:%f','now')),
-                applied_seq = COALESCE(?6, applied_seq)
+                applied_seq = COALESCE(?6, applied_seq),
+                generation = COALESCE(?8, generation)
           WHERE tenant_id = ?4 AND id = ?5 AND ",
+        "state",
+        "?2",
+        " AND "
+    ),
+    crate::store::claim::fence_sql!("?7", "?5")
+);
+
+const TENANT_STATUS_DELTA_FIRST_TIMELINE_SQL: &str = concat!(
+    crate::store::terminal::sql_write_allowed!(
+        "UPDATE tenant_tasks
+            SET data = CASE
+                    WHEN ?9 IS NOT NULL AND ?10 IS NOT NULL THEN json_set(data, '$.status', json(?1), '$.generation', ?9, '$.updatedAt', ?10, '$.timeline', json(?11))
+                    WHEN ?9 IS NOT NULL THEN json_set(data, '$.status', json(?1), '$.generation', ?9, '$.timeline', json(?11))
+                    WHEN ?10 IS NOT NULL THEN json_set(data, '$.status', json(?1), '$.updatedAt', ?10, '$.timeline', json(?11))
+                    ELSE json_set(data, '$.status', json(?1), '$.timeline', json(?11))
+                END,
+                state = ?2,
+                updated_at = COALESCE(?3, strftime('%Y-%m-%d %H:%M:%f','now')),
+                applied_seq = COALESCE(?6, applied_seq),
+                generation = COALESCE(?8, generation)
+          WHERE tenant_id = ?4 AND id = ?5
+            AND (json_type(data, '$.timeline') IS NULL
+                 OR json_type(data, '$.timeline') = 'null'
+                 OR (json_type(data, '$.timeline') = 'array'
+                     AND json_array_length(data, '$.timeline') = 0))
+            AND ",
+        "state",
+        "?2",
+        " AND "
+    ),
+    crate::store::claim::fence_sql!("?7", "?5")
+);
+
+const TENANT_STATUS_DELTA_APPEND_TIMELINE_SQL: &str = concat!(
+    crate::store::terminal::sql_write_allowed!(
+        "UPDATE tenant_tasks
+            SET data = CASE
+                    WHEN ?9 IS NOT NULL AND ?10 IS NOT NULL THEN json_set(data, '$.status', json(?1), '$.generation', ?9, '$.updatedAt', ?10, '$.timeline[#]', json_extract(?11, '$[0]'))
+                    WHEN ?9 IS NOT NULL THEN json_set(data, '$.status', json(?1), '$.generation', ?9, '$.timeline[#]', json_extract(?11, '$[0]'))
+                    WHEN ?10 IS NOT NULL THEN json_set(data, '$.status', json(?1), '$.updatedAt', ?10, '$.timeline[#]', json_extract(?11, '$[0]'))
+                    ELSE json_set(data, '$.status', json(?1), '$.timeline[#]', json_extract(?11, '$[0]'))
+                END,
+                state = ?2,
+                updated_at = COALESCE(?3, strftime('%Y-%m-%d %H:%M:%f','now')),
+                applied_seq = COALESCE(?6, applied_seq),
+                generation = COALESCE(?8, generation)
+          WHERE tenant_id = ?4 AND id = ?5
+            AND json_type(data, '$.timeline') = 'array'
+            AND json_array_length(data, '$.timeline') = ?12
+            AND ",
         "state",
         "?2",
         " AND "
@@ -43,7 +94,16 @@ const TENANT_STATUS_DELTA_SQL: &str = concat!(
 const TENANT_APPEND_ONE_PART_SQL: &str = concat!(
     crate::store::terminal::sql_write_allowed!(
         "UPDATE tenant_tasks
-            SET data = json_set(data, '$.artifacts[' || ?4 || '].parts[#]', json_extract(?1, '$[0]')),
+            SET data = CASE
+                    WHEN ?11 IS NOT NULL AND ?12 IS NOT NULL AND ?14 IS NOT NULL AND ?15 IS NOT NULL THEN
+                        json_set(data, '$.artifacts[' || ?4 || '].parts[#]', json_extract(?1, '$[0]'), '$.generation', ?11, '$.updatedAt', ?12, '$.artifacts[' || ?4 || '].endGeneration', ?14, '$.artifacts[' || ?4 || '].updatedAt', ?15)
+                    WHEN ?11 IS NOT NULL AND ?12 IS NOT NULL THEN
+                        json_set(data, '$.artifacts[' || ?4 || '].parts[#]', json_extract(?1, '$[0]'), '$.generation', ?11, '$.updatedAt', ?12)
+                    ELSE
+                        json_set(data, '$.artifacts[' || ?4 || '].parts[#]', json_extract(?1, '$[0]'))
+                END,
+                updated_at = COALESCE(?13, updated_at),
+                generation = COALESCE(?10, generation),
                 applied_seq = COALESCE(?6, applied_seq)
           WHERE tenant_id = ?2
             AND id = ?3
@@ -67,7 +127,14 @@ const TENANT_MULTI_PART_GUARD: &str = concat!(
 const TENANT_PUSH_FIRST_ARTIFACT_SQL: &str = concat!(
     crate::store::terminal::sql_write_allowed!(
         "UPDATE tenant_tasks
-            SET data = json_set(data, '$.artifacts', json(?1)),
+            SET data = CASE
+                    WHEN ?8 IS NOT NULL AND ?9 IS NOT NULL THEN json_set(data, '$.artifacts', json(?1), '$.generation', ?8, '$.updatedAt', ?9)
+                    WHEN ?8 IS NOT NULL THEN json_set(data, '$.artifacts', json(?1), '$.generation', ?8)
+                    WHEN ?9 IS NOT NULL THEN json_set(data, '$.artifacts', json(?1), '$.updatedAt', ?9)
+                    ELSE json_set(data, '$.artifacts', json(?1))
+                END,
+                updated_at = COALESCE(?10, updated_at),
+                generation = COALESCE(?7, generation),
                 applied_seq = COALESCE(?5, applied_seq)
           WHERE tenant_id = ?2
             AND id = ?3
@@ -86,7 +153,14 @@ const TENANT_PUSH_FIRST_ARTIFACT_SQL: &str = concat!(
 const TENANT_PUSH_ARTIFACT_SQL: &str = concat!(
     crate::store::terminal::sql_write_allowed!(
         "UPDATE tenant_tasks
-            SET data = json_set(data, '$.artifacts[#]', json_extract(?1, '$[0]')),
+            SET data = CASE
+                    WHEN ?9 IS NOT NULL AND ?10 IS NOT NULL THEN json_set(data, '$.artifacts[#]', json_extract(?1, '$[0]'), '$.generation', ?9, '$.updatedAt', ?10)
+                    WHEN ?9 IS NOT NULL THEN json_set(data, '$.artifacts[#]', json_extract(?1, '$[0]'), '$.generation', ?9)
+                    WHEN ?10 IS NOT NULL THEN json_set(data, '$.artifacts[#]', json_extract(?1, '$[0]'), '$.updatedAt', ?10)
+                    ELSE json_set(data, '$.artifacts[#]', json_extract(?1, '$[0]'))
+                END,
+                updated_at = COALESCE(?11, updated_at),
+                generation = COALESCE(?8, generation),
                 applied_seq = COALESCE(?6, applied_seq)
           WHERE tenant_id = ?2
             AND id = ?3
@@ -100,22 +174,132 @@ const TENANT_PUSH_ARTIFACT_SQL: &str = concat!(
     crate::store::claim::fence_sql!("?7", "?3")
 );
 
+const fn can_use_fast_one_part(count: usize, task: &Task, artifact: &Artifact) -> bool {
+    count == 1
+        && ((task.generation.is_some()
+            && task.updated_at.is_some()
+            && artifact.end_generation.is_some()
+            && artifact.updated_at.is_some())
+            || (task.generation.is_none()
+                && task.updated_at.is_none()
+                && artifact.end_generation.is_none()
+                && artifact.updated_at.is_none()))
+}
+
+fn build_append_parts_sql(index: usize, count: usize, task: &Task, artifact: &Artifact) -> String {
+    let mut exprs: Vec<String> = (0..count)
+        .map(|i| format!("'$.artifacts[{index}].parts[#]', json_extract(?1, '$[{i}]')"))
+        .collect();
+    let mut next_param = 11usize;
+    if task.generation.is_some() {
+        exprs.push(format!("'$.generation', ?{next_param}"));
+        next_param += 1;
+    }
+    if task.updated_at.is_some() {
+        exprs.push(format!("'$.updatedAt', ?{next_param}"));
+        next_param += 1;
+    }
+    if artifact.end_generation.is_some() {
+        exprs.push(format!(
+            "'$.artifacts[{index}].endGeneration', ?{next_param}"
+        ));
+        next_param += 1;
+    }
+    if artifact.updated_at.is_some() {
+        exprs.push(format!("'$.artifacts[{index}].updatedAt', ?{next_param}"));
+    }
+    let exprs = exprs.join(", ");
+    format!(
+        "UPDATE tenant_tasks \
+         SET data = json_set(data, {exprs}), \
+             updated_at = COALESCE(?10, updated_at), \
+             generation = COALESCE(?9, generation), \
+             applied_seq = COALESCE(?5, applied_seq) \
+         WHERE tenant_id = ?2 \
+           AND id = ?3 \
+           AND json_type(data, '$.artifacts') = 'array' \
+           AND json_type(data, '$.artifacts[{index}].parts') = 'array' \
+           AND json_array_length(data, '$.artifacts[{index}].parts') = ?6 \
+           AND json_extract(data, '$.artifacts[{index}].artifactId') = ?7\
+           {TENANT_MULTI_PART_GUARD}"
+    )
+}
+
 impl SqliteTaskStore {
     pub(super) async fn try_status_delta(&self, task: &Task) -> A2aResult<bool> {
         let tenant = TenantContext::partition();
         let status = serde_json::to_string(&task.status)
             .map_err(|e| A2aError::internal(format!("failed to serialize status: {e}")))?;
         let state = task.status.state.to_string();
-        let status_ts = crate::store::status_timestamp_sqlite(task.status.timestamp.as_deref());
+        let updated_ts = crate::store::status_timestamp_sqlite(
+            task.updated_at
+                .as_deref()
+                .or(task.status.timestamp.as_deref()),
+        );
+
+        if let Some(timeline) = task.timeline.as_deref()
+            && let Some(last_entry) = timeline.last()
+        {
+            let Ok(prior_len) = i64::try_from(timeline.len() - 1) else {
+                return Ok(false);
+            };
+            let entry_arr =
+                serde_json::to_string(std::slice::from_ref(last_entry)).map_err(|e| {
+                    A2aError::internal(format!("failed to serialize timeline entry: {e}"))
+                })?;
+            let affected = if prior_len == 0 {
+                sqlx::query(TENANT_STATUS_DELTA_FIRST_TIMELINE_SQL)
+                    .bind(&status)
+                    .bind(&state)
+                    .bind(&updated_ts)
+                    .bind(&tenant)
+                    .bind(task.id.0.as_str())
+                    .bind(crate::store::applied::current_for_sql())
+                    .bind(crate::store::claim::current_fence())
+                    .bind(task.generation)
+                    .bind(task.generation)
+                    .bind(task.updated_at.as_deref())
+                    .bind(&entry_arr)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| to_a2a_error(&e))?
+                    .rows_affected()
+            } else {
+                sqlx::query(TENANT_STATUS_DELTA_APPEND_TIMELINE_SQL)
+                    .bind(&status)
+                    .bind(&state)
+                    .bind(&updated_ts)
+                    .bind(&tenant)
+                    .bind(task.id.0.as_str())
+                    .bind(crate::store::applied::current_for_sql())
+                    .bind(crate::store::claim::current_fence())
+                    .bind(task.generation)
+                    .bind(task.generation)
+                    .bind(task.updated_at.as_deref())
+                    .bind(&entry_arr)
+                    .bind(prior_len)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| to_a2a_error(&e))?
+                    .rows_affected()
+            };
+            return Ok(affected > 0);
+        }
+
+        if task.generation.is_some() || task.updated_at.is_some() {
+            // Fall back to full save when generation/updated_at need writing without timeline delta.
+            return Ok(false);
+        }
 
         let affected = sqlx::query(TENANT_STATUS_DELTA_SQL)
             .bind(&status)
             .bind(&state)
-            .bind(&status_ts)
+            .bind(&updated_ts)
             .bind(&tenant)
             .bind(task.id.0.as_str())
             .bind(crate::store::applied::current_for_sql())
             .bind(crate::store::claim::current_fence())
+            .bind(task.generation)
             .execute(&self.pool)
             .await
             .map_err(|e| to_a2a_error(&e))?
@@ -176,8 +360,9 @@ impl SqliteTaskStore {
         let state = task.status.state.to_string();
         let applied = crate::store::applied::current_for_sql();
         let fence = crate::store::claim::current_fence();
+        let updated_ts = crate::store::status_timestamp_sqlite(task.updated_at.as_deref());
 
-        if count == 1 {
+        if can_use_fast_one_part(count, task, artifact) {
             let rows = sqlx::query(TENANT_APPEND_ONE_PART_SQL)
                 .bind(&payload)
                 .bind(tenant)
@@ -188,6 +373,12 @@ impl SqliteTaskStore {
                 .bind(prior)
                 .bind(artifact.id.0.as_str())
                 .bind(&fence)
+                .bind(task.generation)
+                .bind(task.generation)
+                .bind(task.updated_at.as_deref())
+                .bind(&updated_ts)
+                .bind(artifact.end_generation)
+                .bind(artifact.updated_at.as_deref())
                 .execute(&self.pool)
                 .await
                 .map_err(|e| to_a2a_error(&e))?
@@ -195,23 +386,8 @@ impl SqliteTaskStore {
             return Ok(rows);
         }
 
-        let exprs = (0..count)
-            .map(|i| format!("'$.artifacts[{index}].parts[#]', json_extract(?1, '$[{i}]')"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "UPDATE tenant_tasks \
-             SET data = json_set(data, {exprs}), \
-                 applied_seq = COALESCE(?5, applied_seq) \
-             WHERE tenant_id = ?2 \
-               AND id = ?3 \
-               AND json_type(data, '$.artifacts') = 'array' \
-               AND json_type(data, '$.artifacts[{index}].parts') = 'array' \
-               AND json_array_length(data, '$.artifacts[{index}].parts') = ?6 \
-               AND json_extract(data, '$.artifacts[{index}].artifactId') = ?7\
-               {TENANT_MULTI_PART_GUARD}"
-        );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let sql = build_append_parts_sql(index, count, task, artifact);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&payload)
             .bind(tenant)
             .bind(task.id.0.as_str())
@@ -220,6 +396,21 @@ impl SqliteTaskStore {
             .bind(prior)
             .bind(artifact.id.0.as_str())
             .bind(&fence)
+            .bind(task.generation)
+            .bind(&updated_ts);
+        if let Some(generation) = task.generation {
+            query = query.bind(generation);
+        }
+        if let Some(ts) = task.updated_at.as_deref() {
+            query = query.bind(ts);
+        }
+        if let Some(end_gen) = artifact.end_generation {
+            query = query.bind(end_gen);
+        }
+        if let Some(ts) = artifact.updated_at.as_deref() {
+            query = query.bind(ts);
+        }
+        let rows = query
             .execute(&self.pool)
             .await
             .map_err(|e| to_a2a_error(&e))?
@@ -248,6 +439,7 @@ impl SqliteTaskStore {
         let state = task.status.state.to_string();
         let applied = crate::store::applied::current_for_sql();
         let fence = crate::store::claim::current_fence();
+        let updated_ts = crate::store::status_timestamp_sqlite(task.updated_at.as_deref());
 
         let rows = if index == 0 {
             sqlx::query(TENANT_PUSH_FIRST_ARTIFACT_SQL)
@@ -257,6 +449,10 @@ impl SqliteTaskStore {
                 .bind(&state)
                 .bind(applied)
                 .bind(&fence)
+                .bind(task.generation)
+                .bind(task.generation)
+                .bind(task.updated_at.as_deref())
+                .bind(&updated_ts)
                 .execute(&self.pool)
                 .await
                 .map_err(|e| to_a2a_error(&e))?
@@ -270,6 +466,10 @@ impl SqliteTaskStore {
                 .bind(&state)
                 .bind(applied)
                 .bind(&fence)
+                .bind(task.generation)
+                .bind(task.generation)
+                .bind(task.updated_at.as_deref())
+                .bind(&updated_ts)
                 .execute(&self.pool)
                 .await
                 .map_err(|e| to_a2a_error(&e))?

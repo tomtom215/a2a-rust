@@ -845,13 +845,15 @@ impl EventStream {
         event: &serde_json::Value,
         e: serde_json::Error,
     ) -> ClientResult<Option<StreamResponse>> {
-        const MEMBERS: [&str; 6] = [
+        const MEMBERS: [&str; 8] = [
             "task",
             "message",
             "statusUpdate",
             "status_update",
             "artifactUpdate",
             "artifact_update",
+            "messageUpdate",
+            "message_update",
         ];
         // An object naming an `error` is an error frame that failed to
         // decode, not an event of a new kind.

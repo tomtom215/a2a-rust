@@ -112,14 +112,15 @@ async fn postgres_rolling_upgrade_10_to_14_plain_tenant_encrypted_caller_and_aud
     .await
     .expect("seed legacy audit table");
 
-    // 2. Run rolling upgrade migrations v10 -> latest (v15, including unified
-    //    partitioned table backfill from legacy v10 single-tenant rows).
+    // 2. Run rolling upgrade migrations v10 -> latest (v16, including unified
+    //    partitioned table backfill from legacy v10 single-tenant rows and
+    //    v16 generation / created_at indexing).
     let runner = PgMigrationRunner::new(pool.clone());
-    let upgraded = runner.run_pending().await.expect("upgrade v10 -> v15");
-    assert_eq!(upgraded, vec![11, 12, 13, 14, 15]);
+    let upgraded = runner.run_pending().await.expect("upgrade v10 -> v16");
+    assert_eq!(upgraded, vec![11, 12, 13, 14, 15, 16]);
     assert!(
         runner.run_pending().await.expect("idempotent").is_empty(),
-        "re-running migrations after v15 must be a no-op"
+        "re-running migrations after v16 must be a no-op"
     );
 
     // 3. Verify plain PostgresTaskStore reads v10 task, migrates embedded history on append,

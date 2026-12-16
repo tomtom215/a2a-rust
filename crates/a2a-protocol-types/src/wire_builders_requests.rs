@@ -21,7 +21,7 @@ use crate::params::{
 };
 use crate::push::TaskPushNotificationConfig;
 use crate::responses::{ListPushConfigsResponse, TaskListResponse};
-use crate::task::TaskState;
+use crate::task::{TaskState, TaskView};
 
 impl SendMessageConfiguration {
     /// The default configuration: plain text accepted, no history limit, no
@@ -59,6 +59,20 @@ impl SendMessageConfiguration {
     #[must_use]
     pub const fn with_return_immediately(mut self, return_immediately: bool) -> Self {
         self.return_immediately = Some(return_immediately);
+        self
+    }
+
+    /// Sets the expected task generation for optimistic concurrency control.
+    #[must_use]
+    pub const fn with_if_generation_match(mut self, generation: i64) -> Self {
+        self.if_generation_match = Some(generation);
+        self
+    }
+
+    /// Controls which fields to return when the response includes a [`Task`](crate::task::Task).
+    #[must_use]
+    pub const fn with_task_view(mut self, view: TaskView) -> Self {
+        self.task_view = Some(view);
         self
     }
 }
@@ -123,6 +137,13 @@ impl ListTasksParams {
     #[must_use]
     pub const fn with_include_artifacts(mut self, include: bool) -> Self {
         self.include_artifacts = Some(include);
+        self
+    }
+
+    /// Controls which fields to return on each [`Task`](crate::task::Task).
+    #[must_use]
+    pub const fn with_view(mut self, view: TaskView) -> Self {
+        self.view = Some(view);
         self
     }
 }
@@ -198,6 +219,7 @@ impl TaskIdParams {
         Self {
             tenant: None,
             id: id.into(),
+            last_seen_generation: None,
         }
     }
 
@@ -205,6 +227,13 @@ impl TaskIdParams {
     #[must_use]
     pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
         self.tenant = Some(tenant.into());
+        self
+    }
+
+    /// Requests resuming the task event stream after `generation`.
+    #[must_use]
+    pub const fn with_last_seen_generation(mut self, generation: i64) -> Self {
+        self.last_seen_generation = Some(generation);
         self
     }
 }

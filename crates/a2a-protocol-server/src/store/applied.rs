@@ -74,6 +74,51 @@ use std::future::Future;
 tokio::task_local! {
     static APPLYING: u64;
     static CONTINUATION_CAS: ContinuationCas;
+    static EXPECTED_GENERATION: i64;
+    static LIST_ORDER: ListOrder;
+}
+
+/// Sort order used by [`TaskRepository::list`](super::TaskRepository::list).
+///
+/// A2A v1.0 lists tasks ordered by `updated_at DESC, id DESC` (default),
+/// whereas A2A v1.1 lists tasks ordered by immutable `created_at DESC, id DESC`
+/// so concurrent task updates never shift items between pages during pagination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ListOrder {
+    /// Order by `updated_at DESC, id DESC` (A2A v1.0 compatibility default).
+    #[default]
+    UpdatedAt,
+    /// Order by immutable `created_at DESC, id DESC` (A2A v1.1).
+    CreatedAt,
+}
+
+/// Runs `f` with `order` governing how `TaskRepository::list` orders pages
+/// and encodes pagination cursors.
+pub(crate) async fn scope_list_order<F: Future>(order: ListOrder, f: F) -> F::Output {
+    LIST_ORDER.scope(order, f).await
+}
+
+/// Returns the active [`ListOrder`], defaulting to [`ListOrder::UpdatedAt`]
+/// outside a [`scope_list_order`] scope.
+#[must_use]
+pub(crate) fn current_list_order() -> ListOrder {
+    LIST_ORDER.try_with(|order| *order).unwrap_or_default()
+}
+
+/// Runs `f` with `expected` enforced as an atomic optimistic-concurrency
+/// precondition (`stored.generation == expected`) on task continuation saves.
+pub(crate) async fn scope_generation_match<F: Future>(expected: Option<i64>, f: F) -> F::Output {
+    match expected {
+        Some(generation) => EXPECTED_GENERATION.scope(generation, f).await,
+        None => f.await,
+    }
+}
+
+/// Returns the expected task `generation` for optimistic concurrency control,
+/// if running inside [`scope_generation_match`].
+#[must_use]
+pub(crate) fn current_generation_match() -> Option<i64> {
+    EXPECTED_GENERATION.try_with(|generation| *generation).ok()
 }
 
 /// Expected stored row state for compare-and-set enforcement on an unclaimed

@@ -49,6 +49,7 @@ impl Default for HandlerLimits {
             terminal_confirmation: TerminalConfirmation::Required,
             max_buffered_event_bytes: None,
             saturation_readiness: None,
+            long_poll_timeout: Duration::from_secs(30),
         }
     }
 }

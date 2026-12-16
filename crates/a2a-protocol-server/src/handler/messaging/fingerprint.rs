@@ -66,7 +66,7 @@ const PER_ATTEMPT: [&str; 3] = [
 
 /// The configuration's fields that shape only this call's response, as the
 /// configuration serializes them (see the module docs).
-const RESPONSE_SHAPE: [&str; 2] = ["historyLength", "returnImmediately"];
+const RESPONSE_SHAPE: [&str; 3] = ["historyLength", "returnImmediately", "taskView"];
 
 /// The configuration's accepted output modes, as it serializes them: empty
 /// is absent.

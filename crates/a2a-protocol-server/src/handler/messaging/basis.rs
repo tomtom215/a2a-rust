@@ -141,8 +141,36 @@ pub(super) fn based_on(
                 };
                 ContinuationCas::from_task(&read.task, expected)
             });
+            let next_gen = read.task.generation_value().saturating_add(1);
             task.artifacts = read.task.artifacts;
             task.metadata = read.task.metadata;
+            if read.task.created_at.is_some() {
+                task.created_at = read.task.created_at;
+            }
+            if task.generation.is_some() || read.task.generation.is_some() {
+                let now = a2a_protocol_types::monotonic_utc_now_iso8601(
+                    read.task
+                        .updated_at
+                        .as_deref()
+                        .or(read.task.status.timestamp.as_deref()),
+                );
+                task.generation = Some(next_gen);
+                task.updated_at = Some(now.clone());
+                task.status.timestamp = Some(now.clone());
+                if let Some(mut incoming_tl) = task.timeline.take() {
+                    let mut tl = read.task.timeline.unwrap_or_default();
+                    if let Some(mut last) = incoming_tl.pop() {
+                        last.generation = Some(next_gen);
+                        last.timestamp = Some(now);
+                        tl.push(last);
+                    }
+                    task.timeline = Some(tl);
+                } else {
+                    task.timeline = read.task.timeline;
+                }
+            } else if read.task.timeline.is_some() {
+                task.timeline = read.task.timeline;
+            }
             if !claimed {
                 return TaskBasis {
                     task,

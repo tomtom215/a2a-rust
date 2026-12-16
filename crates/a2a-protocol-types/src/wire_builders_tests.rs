@@ -36,6 +36,7 @@ fn a_built_event_serialises_as_its_literal_did() {
         append: Some(false),
         last_chunk: None,
         metadata: None,
+        generation: None,
     };
     assert_eq!(json_of(&built), json_of(&literal));
     assert_eq!(json_of(&built)["append"], json!(false));

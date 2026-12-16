@@ -596,6 +596,7 @@ async fn zero_grpc_stream_channel_capacity_and_concurrency_limit_do_not_panic_or
         configuration: None,
         metadata: None,
         tenant: String::new(),
+        artifact_updates: vec![],
     });
     req.metadata_mut()
         .insert("a2a-version", "1.0".parse().unwrap());

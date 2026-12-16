@@ -48,6 +48,7 @@ const LICENCE: &str = "// SPDX-License-Identifier: Apache-2.0\n\
 const TYPES_ALLOWS: &str = "#![allow(\n\
     clippy::all,\n\
     clippy::pedantic,\n\
+    deprecated,\n\
     missing_docs,\n\
     unused_qualifications,\n\
     rustdoc::invalid_html_tags,\n\

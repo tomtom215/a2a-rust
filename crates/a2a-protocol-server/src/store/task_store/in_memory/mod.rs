@@ -92,6 +92,8 @@ pub(super) struct TaskEntry {
     pub(super) last_updated: Instant,
     /// This entry's position in the update-order indexes.
     pub(super) order_key: OrderKey,
+    /// Immutable creation-order key for A2A v1.1 `ListTasks` pagination.
+    pub(super) created_key: OrderKey,
     /// The task's event log, ordered by `seq`.
     ///
     /// Held on the entry rather than in a map of its own so it shares the
@@ -144,6 +146,10 @@ pub(super) struct StoreData {
     /// context-filtered `list()` is O(log m + page\_size) in that context's
     /// tasks *and* returns them in the same order.
     pub(super) context_index: HashMap<String, BTreeMap<OrderKey, TaskId>>,
+    /// Immutable creation-order index for A2A v1.1 `ListTasks` pagination.
+    pub(super) created_index: BTreeMap<OrderKey, TaskId>,
+    /// Secondary creation-order index grouped by `context_id`.
+    pub(super) created_context_index: HashMap<String, BTreeMap<OrderKey, TaskId>>,
     /// Write-order index keyed by [`ExpiryKey`]: `(last_updated, seq) → TaskId`.
     ///
     /// The TTL pass asks "which entries were last written at least `ttl`
@@ -184,6 +190,8 @@ impl StoreData {
             entries: HashMap::with_capacity(capacity),
             order_index: BTreeMap::new(),
             context_index: HashMap::new(),
+            created_index: BTreeMap::new(),
+            created_context_index: HashMap::new(),
             expiry_index: BTreeMap::new(),
             #[cfg(test)]
             next_seq: 0,
@@ -303,14 +311,14 @@ impl StoreData {
     pub(super) fn upsert_with_seq(
         &mut self,
         task_id: TaskId,
-        task: Task,
+        mut task: Task,
         last_updated: Instant,
         seq: u64,
     ) -> Option<bool> {
         let millis = task
-            .status
-            .timestamp
+            .updated_at
             .as_deref()
+            .or(task.status.timestamp.as_deref())
             .and_then(a2a_protocol_types::parse_iso8601_to_unix_millis)
             .unwrap_or_else(now_unix_millis);
         let key: OrderKey = (millis, seq);
@@ -318,6 +326,11 @@ impl StoreData {
         if let Some(old) = self.entries.get_mut(&task_id) {
             let old_non_parked = !old.task.status.state.is_interrupted();
             let old_key = old.order_key;
+            let created_key = old.created_key;
+            // `created_at` is strictly immutable once set.
+            if let Some(ref existing_created) = old.task.created_at {
+                task.created_at = Some(existing_created.clone());
+            }
             self.expiry_index.remove(&(old.last_updated, old_key.1));
             self.order_index.remove(&old_key);
 
@@ -342,6 +355,16 @@ impl StoreData {
                     .entry(task.context_id.0.clone())
                     .or_default()
                     .insert(key, task_id.clone());
+                if let Some(map) = self.created_context_index.get_mut(&old.task.context_id.0) {
+                    map.remove(&created_key);
+                    if map.is_empty() {
+                        self.created_context_index.remove(&old.task.context_id.0);
+                    }
+                }
+                self.created_context_index
+                    .entry(task.context_id.0.clone())
+                    .or_default()
+                    .insert(created_key, task_id.clone());
             }
 
             self.expiry_index
@@ -356,6 +379,12 @@ impl StoreData {
         }
 
         // Fresh insert.
+        let created_millis = task
+            .created_at
+            .as_deref()
+            .and_then(a2a_protocol_types::parse_iso8601_to_unix_millis)
+            .unwrap_or(millis);
+        let created_key: OrderKey = (created_millis, seq);
         let applied = AppliedPosition::current();
         self.expiry_index
             .insert((last_updated, seq), task_id.clone());
@@ -364,6 +393,11 @@ impl StoreData {
             .entry(task.context_id.0.clone())
             .or_default()
             .insert(key, task_id.clone());
+        self.created_index.insert(created_key, task_id.clone());
+        self.created_context_index
+            .entry(task.context_id.0.clone())
+            .or_default()
+            .insert(created_key, task_id.clone());
 
         self.entries.insert(
             task_id,
@@ -371,6 +405,7 @@ impl StoreData {
                 task,
                 last_updated,
                 order_key: key,
+                created_key,
                 log: VecDeque::new(),
                 applied,
             },
@@ -467,6 +502,47 @@ impl StoreData {
     /// `save`'s contract — the other fields of `task` replace what is stored,
     /// including `artifacts` and `metadata`, so a caller that passes `None`
     /// clears them exactly as a full save would.
+    /// Replaces a stored task's status (and v1.1 `generation`, `updated_at`,
+    /// and last timeline entry delta) in place, re-keying the update-order
+    /// indexes.
+    pub(super) fn update_status_delta_with_seq(
+        &mut self,
+        task: &Task,
+        last_updated: Instant,
+        seq: u64,
+    ) -> bool {
+        let Some(entry) = self.entries.get(&task.id) else {
+            return false;
+        };
+        // Compare-and-append for `timeline`: `EncryptedTaskStore` seals only the
+        // newest timeline entry and shells earlier ones with placeholders, so we
+        // MUST either append only the newest entry or return `false` to fall back
+        // to a full `save`.
+        let append_entry = match (entry.task.timeline.as_deref(), task.timeline.as_deref()) {
+            (None, None) => None,
+            (None, Some(incoming)) if incoming.len() == 1 => Some(incoming[0].clone()),
+            (Some(stored), Some(incoming)) if stored.len() + 1 == incoming.len() => {
+                incoming.last().cloned()
+            }
+            _ => return false,
+        };
+        if !self.update_status_with_seq(&task.id, task.status.clone(), last_updated, seq) {
+            return false;
+        }
+        if let Some(entry) = self.entries.get_mut(&task.id) {
+            entry.task.generation = task.generation;
+            entry.task.updated_at.clone_from(&task.updated_at);
+            if let Some(new_te) = append_entry {
+                entry
+                    .task
+                    .timeline
+                    .get_or_insert_with(Vec::new)
+                    .push(new_te);
+            }
+        }
+        true
+    }
+
     pub(super) fn append_history_with_seq(
         &mut self,
         task: &Task,
@@ -490,6 +566,12 @@ impl StoreData {
         entry.task.context_id.clone_from(&task.context_id);
         entry.task.artifacts.clone_from(&task.artifacts);
         entry.task.metadata.clone_from(&task.metadata);
+        entry.task.generation = task.generation;
+        entry.task.timeline.clone_from(&task.timeline);
+        entry.task.updated_at.clone_from(&task.updated_at);
+        if entry.task.created_at.is_none() {
+            entry.task.created_at.clone_from(&task.created_at);
+        }
         true
     }
 
@@ -519,11 +601,18 @@ impl StoreData {
             self.expiry_index
                 .remove(&(entry.last_updated, entry.order_key.1));
             self.order_index.remove(&entry.order_key);
+            self.created_index.remove(&entry.created_key);
             let ctx = &entry.task.context_id.0;
             if let Some(map) = self.context_index.get_mut(ctx) {
                 map.remove(&entry.order_key);
                 if map.is_empty() {
                     self.context_index.remove(ctx);
+                }
+            }
+            if let Some(map) = self.created_context_index.get_mut(ctx) {
+                map.remove(&entry.created_key);
+                if map.is_empty() {
+                    self.created_context_index.remove(ctx);
                 }
             }
             Some(entry)
@@ -1013,6 +1102,12 @@ fn apply_delta(stored: &mut Task, incoming: &Task, delta: ArtifactDelta) -> bool
             stored_artifact
                 .metadata
                 .clone_from(&incoming_artifact.metadata);
+            stored_artifact.start_generation = incoming_artifact.start_generation;
+            stored_artifact.end_generation = incoming_artifact.end_generation;
+            stored_artifact.role = incoming_artifact.role;
+            stored_artifact
+                .updated_at
+                .clone_from(&incoming_artifact.updated_at);
         }
         ArtifactDelta::Pushed { index } => {
             // The push must land exactly at the end of what is stored.
@@ -1028,6 +1123,8 @@ fn apply_delta(stored: &mut Task, incoming: &Task, delta: ArtifactDelta) -> bool
 
     stored.status.clone_from(&incoming.status);
     stored.metadata.clone_from(&incoming.metadata);
+    stored.generation = incoming.generation;
+    stored.updated_at.clone_from(&incoming.updated_at);
     true
 }
 
@@ -1433,6 +1530,25 @@ impl TaskRepository for PartitionStore {
                 let mut need_budget_evict = false;
                 {
                     let mut store = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(expected) = crate::store::applied::current_generation_match() {
+                        match store.entries.get(&task.id) {
+                            Some(entry) if entry.task.generation_value() != expected => {
+                                return Err(
+                                    a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                                        &task.id,
+                                        expected,
+                                        entry.task.generation_value(),
+                                    ),
+                                );
+                            }
+                            None => {
+                                return Err(a2a_protocol_types::error::A2aError::task_not_found(
+                                    &task.id,
+                                ));
+                            }
+                            Some(_) => {}
+                        }
+                    }
                     // Single lookup determines both terminal-state conflict and
                     // whether the entry is already present.
                     let existing_state = store.entries.get(&task.id).map(|e| e.task.status.state);
@@ -1554,6 +1670,25 @@ impl TaskRepository for PartitionStore {
                     .shard_for(&task.id)
                     .write()
                     .unwrap_or_else(PoisonError::into_inner);
+                if let Some(expected) = crate::store::applied::current_generation_match() {
+                    match store.entries.get(&task.id) {
+                        Some(entry) if entry.task.generation_value() != expected => {
+                            return Err(
+                                a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                                    &task.id,
+                                    expected,
+                                    entry.task.generation_value(),
+                                ),
+                            );
+                        }
+                        None => {
+                            return Err(a2a_protocol_types::error::A2aError::task_not_found(
+                                &task.id,
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
                 if let Some(conflict) = store.refusal(task) {
                     return Err(conflict.into_error());
                 }
@@ -1563,12 +1698,7 @@ impl TaskRepository for PartitionStore {
                     .map(|e| !e.task.status.state.is_interrupted());
                 let new_non_parked = !task.status.state.is_interrupted();
                 let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
-                let applied = store.update_status_with_seq(
-                    &task.id,
-                    task.status.clone(),
-                    Instant::now(),
-                    seq,
-                );
+                let applied = store.update_status_delta_with_seq(task, Instant::now(), seq);
                 if applied && let Some(old) = old_non_parked {
                     self.note_state_transition(old, new_non_parked);
                 }
@@ -1610,6 +1740,25 @@ impl TaskRepository for PartitionStore {
                     .shard_for(&task.id)
                     .write()
                     .unwrap_or_else(PoisonError::into_inner);
+                if let Some(expected) = crate::store::applied::current_generation_match() {
+                    match store.entries.get(&task.id) {
+                        Some(entry) if entry.task.generation_value() != expected => {
+                            return Err(
+                                a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                                    &task.id,
+                                    expected,
+                                    entry.task.generation_value(),
+                                ),
+                            );
+                        }
+                        None => {
+                            return Err(a2a_protocol_types::error::A2aError::task_not_found(
+                                &task.id,
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
                 if let Some(conflict) = store.refusal(task) {
                     return Err(conflict.into_error());
                 }
@@ -1658,6 +1807,25 @@ impl TaskRepository for PartitionStore {
                     .shard_for(&task.id)
                     .write()
                     .unwrap_or_else(PoisonError::into_inner);
+                if let Some(expected) = crate::store::applied::current_generation_match() {
+                    match store.entries.get(&task.id) {
+                        Some(entry) if entry.task.generation_value() != expected => {
+                            return Err(
+                                a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                                    &task.id,
+                                    expected,
+                                    entry.task.generation_value(),
+                                ),
+                            );
+                        }
+                        None => {
+                            return Err(a2a_protocol_types::error::A2aError::task_not_found(
+                                &task.id,
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
                 if let Some(conflict) = store.refusal(task) {
                     return Err(conflict.into_error());
                 }
@@ -1755,14 +1923,22 @@ impl TaskRepository for PartitionStore {
                 },
             };
 
-            let lower = match params.status_timestamp_after.as_deref() {
-                None => std::ops::Bound::Unbounded,
+            let list_order = crate::store::applied::current_list_order();
+            let after_millis = match params.status_timestamp_after.as_deref() {
+                None => None,
                 Some(ts) => match a2a_protocol_types::parse_iso8601_to_unix_millis(ts) {
-                    Some(millis) => std::ops::Bound::Included((millis, 0)),
+                    Some(millis) => Some(millis),
                     None => {
                         return Ok(TaskListResponse::new(Vec::new()));
                     }
                 },
+            };
+
+            let lower = match (list_order, after_millis) {
+                (crate::store::applied::ListOrder::UpdatedAt, Some(millis)) => {
+                    std::ops::Bound::Included((millis, 0))
+                }
+                _ => std::ops::Bound::Unbounded,
             };
 
             let upper = match cursor_key {
@@ -1783,44 +1959,69 @@ impl TaskRepository for PartitionStore {
 
             for (shard_idx, shard_lock) in self.shards.iter().enumerate() {
                 let store = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
-                let index = match params.context_id {
-                    Some(ref ctx) => store.context_index.get(ctx.as_str()),
-                    None => Some(&store.order_index),
+                let index = match (list_order, &params.context_id) {
+                    (crate::store::applied::ListOrder::UpdatedAt, Some(ctx)) => {
+                        store.context_index.get(ctx.as_str())
+                    }
+                    (crate::store::applied::ListOrder::UpdatedAt, None) => Some(&store.order_index),
+                    (crate::store::applied::ListOrder::CreatedAt, Some(ctx)) => {
+                        store.created_context_index.get(ctx.as_str())
+                    }
+                    (crate::store::applied::ListOrder::CreatedAt, None) => {
+                        Some(&store.created_index)
+                    }
                 };
                 let Some(index) = index else {
                     continue;
+                };
+                let matches_filters = |id: &TaskId| -> bool {
+                    if params.status.is_none()
+                        && (list_order == crate::store::applied::ListOrder::UpdatedAt
+                            || after_millis.is_none())
+                    {
+                        return true;
+                    }
+                    let Some(entry) = store.entries.get(id) else {
+                        return false;
+                    };
+                    if let Some(ref status) = params.status
+                        && entry.task.status.state != *status
+                    {
+                        return false;
+                    }
+                    if list_order == crate::store::applied::ListOrder::CreatedAt
+                        && let Some(min_ms) = after_millis
+                        && entry.order_key.0 < min_ms
+                    {
+                        return false;
+                    }
+                    true
                 };
                 if !range_empty {
                     key_candidates.extend(
                         index
                             .range((lower, upper))
                             .rev()
-                            .filter_map(|(key, id)| {
-                                if let Some(ref status) = params.status {
-                                    let entry = store.entries.get(id)?;
-                                    if entry.task.status.state != *status {
-                                        return None;
-                                    }
-                                }
-                                Some((*key, shard_idx, id.clone()))
-                            })
+                            .filter(|&(_key, id)| matches_filters(id))
+                            .map(|(key, id)| (*key, shard_idx, id.clone()))
                             .take(take),
                     );
                 }
-                let shard_total = match (lower, &params.status) {
-                    (std::ops::Bound::Unbounded, None) => index.len(),
-                    (std::ops::Bound::Included(_) | std::ops::Bound::Excluded(_), None) => {
-                        index.range((lower, std::ops::Bound::Unbounded)).count()
+                let shard_total = if params.status.is_none()
+                    && (list_order == crate::store::applied::ListOrder::UpdatedAt
+                        || after_millis.is_none())
+                {
+                    match lower {
+                        std::ops::Bound::Unbounded => index.len(),
+                        std::ops::Bound::Included(_) | std::ops::Bound::Excluded(_) => {
+                            index.range((lower, std::ops::Bound::Unbounded)).count()
+                        }
                     }
-                    (lower, Some(status)) => index
+                } else {
+                    index
                         .range((lower, std::ops::Bound::Unbounded))
-                        .filter(|(_, id)| {
-                            store
-                                .entries
-                                .get(id)
-                                .is_some_and(|e| e.task.status.state == *status)
-                        })
-                        .count(),
+                        .filter(|(_, id)| matches_filters(id))
+                        .count()
                 };
                 total_size = total_size.saturating_add(shard_total);
             }

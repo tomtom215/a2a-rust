@@ -8,6 +8,7 @@
 #![allow(
     clippy::all,
     clippy::pedantic,
+    deprecated,
     missing_docs,
     unused_qualifications,
     rustdoc::invalid_html_tags,

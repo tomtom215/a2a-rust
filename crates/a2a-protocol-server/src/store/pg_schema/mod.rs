@@ -88,6 +88,21 @@ pub const ADD_APPLIED_SEQ_TO_TENANT_TASKS: &str = "DO $$ BEGIN \
         AND column_name = 'applied_seq') \
     THEN ALTER TABLE tenant_tasks ADD COLUMN applied_seq BIGINT; END IF; END $$";
 
+/// Adds `generation` to `tenant_tasks` when missing (checked in `current_schema()`
+/// without taking an `ACCESS EXCLUSIVE` lock when already present) and backfills
+/// existing rows from `data->>'generation'`.
+pub const ADD_GENERATION_TO_TENANT_TASKS: &str = "DO $$ BEGIN \
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns \
+        WHERE table_schema = current_schema() AND table_name = 'tenant_tasks' \
+        AND column_name = 'generation') \
+    THEN \
+        ALTER TABLE tenant_tasks ADD COLUMN generation BIGINT NOT NULL DEFAULT 0; \
+        PERFORM set_config('a2a.claims', 'on', true); \
+        UPDATE tenant_tasks \
+           SET generation = COALESCE((data->>'generation')::bigint, 0) \
+         WHERE data ? 'generation'; \
+    END IF; END $$";
+
 /// Runs `statements` in order, in one transaction that holds the schema lock.
 ///
 /// # Errors

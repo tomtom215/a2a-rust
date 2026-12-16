@@ -87,7 +87,9 @@ pub(in crate::handler::event_processing) fn requested() -> bool {
 const fn may_push(event: &StreamResponse) -> bool {
     matches!(
         event,
-        StreamResponse::StatusUpdate(_) | StreamResponse::ArtifactUpdate(_)
+        StreamResponse::StatusUpdate(_)
+            | StreamResponse::ArtifactUpdate(_)
+            | StreamResponse::MessageUpdate(_)
     )
 }
 

@@ -40,6 +40,7 @@ impl core::fmt::Debug for TaskPushNotificationConfig {
             .field("url", &origin_for_debug(&self.url))
             .field("token", &self.token.as_ref().map(|_| "<redacted>"))
             .field("authentication", &self.authentication)
+            .field("protocol_version", &self.protocol_version)
             .finish()
     }
 }
@@ -82,6 +83,7 @@ impl TaskPushNotificationConfig {
             url: url.into(),
             token: None,
             authentication: None,
+            protocol_version: None,
         }
     }
 
@@ -124,6 +126,8 @@ impl crate::params::AcceptedFields for TaskPushNotificationConfig {
         &[
             "authentication",
             "id",
+            "protocolVersion",
+            "protocol_version",
             "taskId",
             "task_id",
             "tenant",
@@ -162,6 +166,7 @@ mod tests {
                 scheme: "bearer".into(),
                 credentials: Some("my-token".into()),
             }),
+            protocol_version: None,
         };
         let json = serde_json::to_string(&cfg).expect("serialize");
         let back: TaskPushNotificationConfig = serde_json::from_str(&json).expect("deserialize");
@@ -304,14 +309,7 @@ mod tests {
 
     #[test]
     fn validate_allows_absent_task_id() {
-        let cfg = TaskPushNotificationConfig {
-            tenant: None,
-            id: None,
-            task_id: None,
-            url: "https://example.com/hook".into(),
-            token: None,
-            authentication: None,
-        };
+        let cfg = TaskPushNotificationConfig::for_url("https://example.com/hook");
         assert!(
             cfg.validate().is_ok(),
             "absent task_id is valid on the wire"
@@ -330,6 +328,7 @@ mod tests {
                 scheme: "bearer".into(),
                 credentials: Some("SECRET-BEARER-CREDENTIAL".into()),
             }),
+            protocol_version: None,
         };
         let dbg = format!("{cfg:?}");
         // The secret values must never appear.

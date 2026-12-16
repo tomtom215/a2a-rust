@@ -32,19 +32,68 @@ pub fn panic_failure(
     failure_event(task, &end_status::FailReason::Panicked)
 }
 
-/// `task` failed for `reason`: its status set, and the event that says so.
+/// Applies a server-initiated status transition (`CancelTask`, reaper endings,
+/// failure recovery) to `task`: advances `generation` by `+1`, computes a
+/// monotonic UTC `updated_at` timestamp (shared with `status.timestamp`), and
+/// appends a matching `TimelineEntry::status(...)` entry.
+///
+/// Returns `(next_generation, timestamp)` for building the corresponding
+/// `TaskStatusUpdateEvent`.
+pub fn apply_status_transition(
+    task: &mut a2a_protocol_types::task::Task,
+    mut status: a2a_protocol_types::task::TaskStatus,
+) -> (i64, String) {
+    let next_gen = task.generation_value().saturating_add(1);
+    let ts = a2a_protocol_types::monotonic_utc_now_iso8601(
+        task.updated_at
+            .as_deref()
+            .or(task.status.timestamp.as_deref()),
+    );
+    status.timestamp = Some(ts.clone());
+    task.status = status.clone();
+    task.generation = Some(next_gen);
+    task.updated_at = Some(ts.clone());
+    task.timeline.get_or_insert_with(Vec::new).push(
+        a2a_protocol_types::task::TimelineEntry::status(status, next_gen, ts.clone()),
+    );
+    (next_gen, ts)
+}
+
+/// Publishes a post-commit generation wakeup hint (`seq: None`) onto an
+/// explicitly configured external [`EventBus`](crate::store::EventBus) (such
+/// as Redis Pub/Sub).
+///
+/// Built-in store notification channels (such as PostgreSQL `LISTEN`/`NOTIFY`)
+/// are emitted atomically inside each store write CTE so no extra SQL round
+/// trip is added to every send.
+pub async fn notify_generation_bus(
+    event_bus: Option<&dyn crate::store::EventBus>,
+    _task_store: &dyn crate::store::TaskStore,
+    task_id: &a2a_protocol_types::task::TaskId,
+) {
+    let Some(bus) = event_bus else {
+        return;
+    };
+    let partition = crate::store::tenant::TenantContext::partition();
+    let _ = bus.publish(&partition, task_id, None).await;
+}
+
+/// `task` failed for `reason`: its status, generation, monotonic `updated_at`,
+/// and `timeline` updated, and the event that says so.
 pub fn failure_event(
     task: &mut a2a_protocol_types::task::Task,
     reason: &end_status::FailReason<'_>,
 ) -> a2a_protocol_types::events::StreamResponse {
     let status = end_status::failed_status(reason, &task.id, &task.context_id);
-    task.status = status.clone();
+    let (next_gen, ts) = apply_status_transition(task, status);
     a2a_protocol_types::events::StreamResponse::StatusUpdate(
         a2a_protocol_types::events::TaskStatusUpdateEvent::new(
             task.id.clone(),
             task.context_id.clone(),
-            status,
-        ),
+            task.status.clone(),
+        )
+        .with_generation(next_gen)
+        .with_timestamp(ts),
     )
 }
 #[cfg(test)]
@@ -358,5 +407,44 @@ mod cap_tests {
         assert!(!append_exceeds_parts_cap(3, 2, 5));
         // 3 existing + 2 new == 5 > 4 == max: rejected.
         assert!(append_exceeds_parts_cap(3, 2, 4));
+    }
+
+    #[test]
+    fn apply_status_transition_advances_generation_monotonic_updated_at_and_timeline() {
+        use a2a_protocol_types::task::{
+            ContextId, Task, TaskId, TaskState, TaskStatus, TimelineEntryContent,
+        };
+
+        let mut task = Task::new(
+            TaskId::new("reap-t1"),
+            ContextId::new("reap-c1"),
+            TaskStatus::new(TaskState::Working).at("2099-01-01T00:00:00.500500Z"),
+        )
+        .with_generation(4)
+        .with_created_at("2026-01-01T00:00:00.000Z")
+        .with_updated_at("2099-01-01T00:00:00.500500Z");
+
+        let (next_gen, ts) =
+            super::apply_status_transition(&mut task, TaskStatus::new(TaskState::Failed));
+        assert_eq!(next_gen, 5);
+        assert_eq!(task.generation, Some(5));
+        assert_eq!(task.status.state, TaskState::Failed);
+        assert_eq!(task.status.timestamp.as_deref(), Some(ts.as_str()));
+        assert_eq!(task.updated_at.as_deref(), Some(ts.as_str()));
+        // Sub-millisecond floor preserved (never decreases below `.500500Z`).
+        assert_eq!(ts, "2099-01-01T00:00:00.500500Z");
+        assert_eq!(
+            task.created_at.as_deref(),
+            Some("2026-01-01T00:00:00.000Z"),
+            "created_at must remain immutable"
+        );
+        let tl = task.timeline.as_ref().expect("timeline");
+        assert_eq!(tl.len(), 1);
+        assert_eq!(tl[0].generation, Some(5));
+        assert_eq!(tl[0].timestamp.as_deref(), Some(ts.as_str()));
+        assert!(matches!(
+            tl[0].entry.as_ref(),
+            Some(TimelineEntryContent::Status(s)) if s.state == TaskState::Failed
+        ));
     }
 }

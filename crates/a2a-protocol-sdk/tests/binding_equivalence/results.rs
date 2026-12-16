@@ -21,7 +21,15 @@ use crate::harness::{Binding, COUNT, NUMBERED, serve};
 
 /// What the server mints per call, and so may differ between two calls
 /// that asked the same thing.
-const MINTED: [&str; 5] = ["id", "contextId", "taskId", "messageId", "timestamp"];
+const MINTED: [&str; 7] = [
+    "id",
+    "contextId",
+    "taskId",
+    "messageId",
+    "timestamp",
+    "createdAt",
+    "updatedAt",
+];
 
 fn without_minted(mut value: Value) -> Value {
     fn strip(v: &mut Value) {
@@ -52,7 +60,7 @@ fn as_instants(mut value: Value) -> Value {
         match v {
             Value::Object(map) => {
                 for (key, field) in map.iter_mut() {
-                    if key == "timestamp" {
+                    if matches!(key.as_str(), "timestamp" | "createdAt" | "updatedAt") {
                         let at = field.as_str().and_then(parse_iso8601_to_unix_millis);
                         *field = Value::from(at.expect("an RFC 3339 timestamp"));
                     } else {

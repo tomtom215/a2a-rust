@@ -536,6 +536,14 @@ pub fn stream_response_to_rest_json(event: &StreamResponse) -> Value {
             }
             json!({ "artifactUpdate": Value::Object(inner) })
         }
+        // v1.1-only stream variants are filtered out before reaching v0.3
+        // streams; degrade gracefully if invoked directly.
+        StreamResponse::MessageUpdate(ev) => {
+            json!({ "message": message_to_rest_json(&ev.message) })
+        }
+        StreamResponse::Error(err) => {
+            json!({ "error": serde_json::to_value(err).unwrap_or(Value::Null) })
+        }
     }
 }
 

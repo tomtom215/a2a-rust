@@ -21,6 +21,15 @@ use super::super::event_processing::ending::{Ending, EndingSinks, Written};
 use super::super::helpers::{build_call_context, task_id_param};
 use super::super::messaging::terminal::TerminalTracking;
 
+fn apply_cancel_status(updated: &mut Task) {
+    let status = crate::handler::cancel_cause::canceled_status(
+        &updated.id,
+        &updated.context_id,
+        a2a_protocol_extensions::cancel_cause::CancelCause::CancelRequested,
+    );
+    crate::handler::event_processing::apply_status_transition(updated, status);
+}
+
 impl RequestHandler {
     /// Handles `CancelTask`.
     ///
@@ -86,15 +95,13 @@ impl RequestHandler {
 
                     if let Some((turn, token)) = local_entry {
                         let mut updated = task;
-                        updated.status = crate::handler::cancel_cause::canceled_status(
-                            &updated.id,
-                            &updated.context_id,
-                            a2a_protocol_extensions::cancel_cause::CancelCause::CancelRequested,
-                        );
+                        apply_cancel_status(&mut updated);
                         let mut ending = Ending::reserve(self.ending_sinks(), &updated).await?;
                         let written = self.task_store.save_status_delta(&updated).await;
                         match ending.written(&updated, written).await {
-                            Written::Stored => {}
+                            Written::Stored => {
+                                self.notify_generation_persisted(&task_id).await;
+                            }
                             Written::Unsettled(e)
                                 if crate::store::TerminalStateConflict::from_error(&e)
                                     .is_some() =>
@@ -310,11 +317,7 @@ impl RequestHandler {
                         }
 
                         let mut updated = current;
-                        updated.status = crate::handler::cancel_cause::canceled_status(
-                            &updated.id,
-                            &updated.context_id,
-                            a2a_protocol_extensions::cancel_cause::CancelCause::CancelRequested,
-                        );
+                        apply_cancel_status(&mut updated);
                         // The re-read above narrows the window; this closes it. The store
                         // refuses to move a terminal task (`store::terminal`), so a task
                         // that finished between the re-read and this write — on this
@@ -348,7 +351,9 @@ impl RequestHandler {
                             None => write.await,
                         };
                         match ending.written(&updated, written).await {
-                            Written::Stored => {}
+                            Written::Stored => {
+                                self.notify_generation_persisted(&task_id).await;
+                            }
                             Written::NotStored(e) => {
                                 self.drop_marker(marker).await;
                                 return Err(e.into());

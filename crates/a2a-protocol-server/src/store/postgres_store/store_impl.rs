@@ -34,11 +34,24 @@ use crate::store::traits::{EventLog, IdempotencyStore, TaskRepository};
 const TENANT_STATUS_DELTA_SQL: &str = concat!(
     crate::store::terminal::sql_write_allowed!(
         "UPDATE tenant_tasks
-    SET data = jsonb_set(data, ARRAY['status'], $1),
+    SET data = CASE
+          WHEN $10::jsonb IS NOT NULL THEN
+            jsonb_set(
+              data || $1::jsonb,
+              ARRAY['timeline'],
+              (CASE WHEN jsonb_typeof(data->'timeline') = 'array'
+                    THEN data->'timeline'
+                    ELSE '[]'::jsonb END) || jsonb_build_array($10::jsonb)
+            )
+          ELSE data || $1::jsonb
+        END,
         state = $2,
         updated_at = COALESCE(($3)::timestamptz, now()),
-        applied_seq = COALESCE($6, applied_seq)
-  WHERE tenant_id = $4 AND id = $5 AND ",
+        applied_seq = COALESCE($6, applied_seq),
+        generation = COALESCE($8, generation)
+  WHERE tenant_id = $4 AND id = $5
+    AND ($9::int IS NULL OR (CASE WHEN jsonb_typeof(data->'timeline') = 'array' THEN jsonb_array_length(data->'timeline') ELSE 0 END) = $9::int)
+    AND ",
         "state",
         "$2",
         " AND "
@@ -50,18 +63,69 @@ const TENANT_STATUS_DELTA_NOTIFY_SQL: &str = concat!(
     "WITH upd AS (",
     crate::store::terminal::sql_write_allowed!(
         "UPDATE tenant_tasks
-    SET data = jsonb_set(data, ARRAY['status'], $1),
+    SET data = CASE
+          WHEN $10::jsonb IS NOT NULL THEN
+            jsonb_set(
+              data || $1::jsonb,
+              ARRAY['timeline'],
+              (CASE WHEN jsonb_typeof(data->'timeline') = 'array'
+                    THEN data->'timeline'
+                    ELSE '[]'::jsonb END) || jsonb_build_array($10::jsonb)
+            )
+          ELSE data || $1::jsonb
+        END,
         state = $2,
         updated_at = COALESCE(($3)::timestamptz, now()),
-        applied_seq = COALESCE($6, applied_seq)
-  WHERE tenant_id = $4 AND id = $5 AND ",
+        applied_seq = COALESCE($6, applied_seq),
+        generation = COALESCE($8, generation)
+  WHERE tenant_id = $4 AND id = $5
+    AND ($9::int IS NULL OR (CASE WHEN jsonb_typeof(data->'timeline') = 'array' THEN jsonb_array_length(data->'timeline') ELSE 0 END) = $9::int)
+    AND ",
         "state",
         "$2",
         " AND "
     ),
     crate::store::claim::fence_sql!(postgres "$7::text", "$5"),
-    " RETURNING 1) SELECT pg_notify($8, $9) FROM upd"
+    " RETURNING 1) SELECT pg_notify($11, $12) FROM upd"
 );
+
+async fn zero_write_error(
+    store: &PostgresTaskStore,
+    tenant: &str,
+    task: &Task,
+    fence: Option<&str>,
+) -> A2aError {
+    if let Some(token) = fence {
+        match crate::store::claim::postgres::holds(&store.pool, token, task.id.0.as_str()).await {
+            Ok(false) => return crate::store::ClaimLost::new(task.id.clone()).into_error(),
+            Ok(true) => {}
+            Err(e) => return to_a2a_error(&e),
+        }
+    }
+    let stored: Option<(String, i64)> = match crate::store::pg_retry::retry(&*store.metrics, || {
+        sqlx::query_as(
+            "SELECT state, generation FROM tenant_tasks WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant)
+        .bind(task.id.0.as_str())
+        .fetch_optional(&store.pool)
+    })
+    .await
+    {
+        Ok(row) => row,
+        Err(e) => return to_a2a_error(&e),
+    };
+    if let Some(expected) = crate::store::applied::current_generation_match() {
+        match stored {
+            Some((_, current)) if current != expected => {
+                return A2aError::task_generation_mismatch(&task.id, expected, current);
+            }
+            None => return A2aError::task_not_found(&task.id),
+            Some(_) => {}
+        }
+    }
+    crate::store::terminal::refusal(task, stored.map(|(s, _)| s).as_deref())
+}
 
 impl TaskRepository for PostgresTaskStore {
     fn adopt_metrics(&self, metrics: &crate::metrics::MetricsHandle) {
@@ -100,15 +164,13 @@ impl TaskRepository for PostgresTaskStore {
             let tenant = TenantContext::partition();
             let (data, history_msgs) =
                 crate::store::task_messages::serialize_task_for_save_value(task)?;
-            let status_ts =
-                crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
+            let status_ts = crate::store::status_timestamp_rfc3339(
+                task.updated_at
+                    .as_deref()
+                    .or(task.status.timestamp.as_deref()),
+            );
             let fence = crate::store::claim::current_fence();
-            let notify = task
-                .status
-                .state
-                .is_terminal()
-                .then(|| log_notify::channel_and_key(self.log_notify(), &tenant, &task.id.0))
-                .flatten();
+            let notify = log_notify::channel_and_key(self.log_notify(), &tenant, &task.id.0);
             let written = crate::store::task_messages::postgres::save_cte(
                 &self.pool,
                 &*self.metrics,
@@ -123,28 +185,7 @@ impl TaskRepository for PostgresTaskStore {
             .await?;
 
             if written == 0 {
-                if let Some(token) = &fence
-                    && !crate::store::claim::postgres::holds(&self.pool, token, task.id.0.as_str())
-                        .await
-                        .map_err(|e| to_a2a_error(&e))?
-                {
-                    return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
-                }
-                let stored: Option<(String,)> =
-                    crate::store::pg_retry::retry(&*self.metrics, || {
-                        sqlx::query_as(
-                            "SELECT state FROM tenant_tasks WHERE tenant_id = $1 AND id = $2",
-                        )
-                        .bind(&tenant)
-                        .bind(task.id.0.as_str())
-                        .fetch_optional(&self.pool)
-                    })
-                    .await
-                    .map_err(|e| to_a2a_error(&e))?;
-                return Err(crate::store::terminal::refusal(
-                    task,
-                    stored.map(|(s,)| s).as_deref(),
-                ));
+                return Err(zero_write_error(self, &tenant, task, fence.as_deref()).await);
             }
 
             Ok(())
@@ -162,6 +203,7 @@ impl TaskRepository for PostgresTaskStore {
         Box::pin(async move {
             let tenant = TenantContext::partition();
             let fence = crate::store::claim::current_fence();
+            let notify = log_notify::channel_and_key(self.log_notify(), &tenant, &task.id.0);
             let written = crate::store::task_messages::postgres::save_appending_history_cte(
                 &self.pool,
                 &*self.metrics,
@@ -170,32 +212,12 @@ impl TaskRepository for PostgresTaskStore {
                 messages,
                 limit,
                 fence.as_deref(),
+                notify.as_ref().map(|(ch, k)| (*ch, k.as_str())),
             )
             .await?;
 
             if written == 0 {
-                if let Some(token) = &fence
-                    && !crate::store::claim::postgres::holds(&self.pool, token, task.id.0.as_str())
-                        .await
-                        .map_err(|e| to_a2a_error(&e))?
-                {
-                    return Err(crate::store::ClaimLost::new(task.id.clone()).into_error());
-                }
-                let stored: Option<(String,)> =
-                    crate::store::pg_retry::retry(&*self.metrics, || {
-                        sqlx::query_as(
-                            "SELECT state FROM tenant_tasks WHERE tenant_id = $1 AND id = $2",
-                        )
-                        .bind(&tenant)
-                        .bind(task.id.0.as_str())
-                        .fetch_optional(&self.pool)
-                    })
-                    .await
-                    .map_err(|e| to_a2a_error(&e))?;
-                return Err(crate::store::terminal::refusal(
-                    task,
-                    stored.map(|(s,)| s).as_deref(),
-                ));
+                return Err(zero_write_error(self, &tenant, task, fence.as_deref()).await);
             }
 
             Ok(())
@@ -258,31 +280,57 @@ impl TaskRepository for PostgresTaskStore {
             let tenant = TenantContext::partition();
             let status = serde_json::to_value(&task.status)
                 .map_err(|e| A2aError::internal(format!("failed to serialize status: {e}")))?;
-            let state = task.status.state.to_string();
-            let status_ts =
-                crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
+            let mut patch = serde_json::Map::new();
+            patch.insert("status".to_owned(), status);
+            if let Some(generation) = task.generation {
+                patch.insert("generation".to_owned(), serde_json::json!(generation));
+            }
+            if let Some(updated_at) = task.updated_at.as_deref() {
+                patch.insert("updatedAt".to_owned(), serde_json::json!(updated_at));
+            }
+            let patch_val = serde_json::Value::Object(patch);
 
-            let terminal_notify = task
-                .status
-                .state
-                .is_terminal()
-                .then(|| log_notify::channel_and_key(self.log_notify(), &tenant, &task.id.0))
-                .flatten();
+            let (timeline_prev_len, timeline_last) = match task.timeline.as_deref() {
+                None => (None, None),
+                Some([]) => return Ok(false),
+                Some(entries) => {
+                    let prev_len = i32::try_from(entries.len() - 1).ok();
+                    let Some(prev_len) = prev_len else {
+                        return Ok(false);
+                    };
+                    let last = serde_json::to_value(entries.last()).map_err(|e| {
+                        A2aError::internal(format!("failed to serialize timeline entry: {e}"))
+                    })?;
+                    (Some(prev_len), Some(last))
+                }
+            };
+
+            let state = task.status.state.to_string();
+            let status_ts = crate::store::status_timestamp_rfc3339(
+                task.updated_at
+                    .as_deref()
+                    .or(task.status.timestamp.as_deref()),
+            );
+
+            let notify = log_notify::channel_and_key(self.log_notify(), &tenant, &task.id.0);
             let affected = crate::store::pg_retry::retry(&*self.metrics, || {
-                let sql = if terminal_notify.is_some() {
+                let sql = if notify.is_some() {
                     TENANT_STATUS_DELTA_NOTIFY_SQL
                 } else {
                     TENANT_STATUS_DELTA_SQL
                 };
                 let mut query = sqlx::query(sql)
-                    .bind(&status)
+                    .bind(&patch_val)
                     .bind(&state)
                     .bind(&status_ts)
                     .bind(&tenant)
                     .bind(task.id.0.as_str())
                     .bind(crate::store::applied::current_for_sql())
-                    .bind(crate::store::claim::current_fence());
-                if let Some((ch, key)) = &terminal_notify {
+                    .bind(crate::store::claim::current_fence())
+                    .bind(task.generation)
+                    .bind(timeline_prev_len)
+                    .bind(&timeline_last);
+                if let Some((ch, key)) = &notify {
                     query = query.bind(*ch).bind(key.as_str());
                 }
                 query.execute(&self.pool)
@@ -343,8 +391,11 @@ impl TaskRepository for PostgresTaskStore {
             let tenant = TenantContext::partition();
             let (data, history_msgs) =
                 crate::store::task_messages::serialize_task_for_save_value(task)?;
-            let status_ts =
-                crate::store::status_timestamp_rfc3339(task.status.timestamp.as_deref());
+            let status_ts = crate::store::status_timestamp_rfc3339(
+                task.updated_at
+                    .as_deref()
+                    .or(task.status.timestamp.as_deref()),
+            );
             crate::store::task_messages::postgres::insert_if_absent_cte(
                 &self.pool,
                 Some(&tenant),

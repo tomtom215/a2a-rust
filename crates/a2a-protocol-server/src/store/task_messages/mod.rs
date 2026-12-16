@@ -36,7 +36,7 @@ pub mod sqlite;
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::message::Message;
-use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskStatus};
+use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskStatus, TimelineEntry};
 
 use super::task_store::HistoryLimit;
 
@@ -130,6 +130,14 @@ struct TaskEnvelope<'a> {
     history: Option<&'a [Message]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<&'a serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeline: Option<&'a [TimelineEntry]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_at: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<&'a str>,
 }
 
 impl<'a> TaskEnvelope<'a> {
@@ -141,6 +149,10 @@ impl<'a> TaskEnvelope<'a> {
             artifacts: task.artifacts.as_deref(),
             history,
             metadata: task.metadata.as_ref(),
+            generation: task.generation,
+            timeline: task.timeline.as_deref(),
+            updated_at: task.updated_at.as_deref(),
+            created_at: task.created_at.as_deref(),
         }
     }
 }

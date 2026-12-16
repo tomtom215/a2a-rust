@@ -317,4 +317,12 @@ impl HandlerLimits {
         self.saturation_readiness = Some((unready_at, ready_at));
         self
     }
+
+    /// Sets the maximum wait duration for a `GetTask` long-poll request
+    /// (`currentGeneration`); see [`long_poll_timeout`](Self::long_poll_timeout).
+    #[must_use]
+    pub const fn with_long_poll_timeout(mut self, timeout: Duration) -> Self {
+        self.long_poll_timeout = timeout;
+        self
+    }
 }

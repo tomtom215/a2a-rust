@@ -309,7 +309,7 @@ impl JsonRpcTransport {
         if send_v1_version {
             builder = builder.header(
                 a2a_protocol_types::A2A_VERSION_HEADER,
-                a2a_protocol_types::A2A_VERSION,
+                self.inner.protocol_version.as_str(),
             );
         }
         if let Some(ce) = content_encoding {
@@ -375,7 +375,7 @@ impl JsonRpcTransport {
             .header(header::CONTENT_TYPE, a2a_protocol_types::JSON_CONTENT_TYPE)
             .header(
                 a2a_protocol_types::A2A_VERSION_HEADER,
-                a2a_protocol_types::A2A_VERSION,
+                self.inner.protocol_version.as_str(),
             )
             .header(header::ACCEPT, accept);
         if let Some(ce) = content_encoding {

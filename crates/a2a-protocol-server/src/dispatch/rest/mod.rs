@@ -49,8 +49,9 @@ use crate::streaming::build_sse_response;
 use error_response::not_found_response;
 use http_body_util::{BodyExt, Full};
 use query::{
-    contains_path_traversal, list_push_configs_params, parse_list_tasks_query, parse_query_param,
-    parse_query_param_u32, percent_decode_path, strip_tenant_prefix_for_mode,
+    contains_path_traversal, list_push_configs_params, parse_get_task_query,
+    parse_list_tasks_query, parse_query_param, parse_query_param_i64, percent_decode_path,
+    strip_tenant_prefix_for_mode,
 };
 use span::HttpRoute;
 
@@ -478,7 +479,7 @@ impl RestDispatcher {
                             "SubscribeToTask",
                             "/tasks/{id}:subscribe",
                             headers,
-                            self.handle_resubscribe(req, id, tenant, headers),
+                            self.handle_resubscribe(req, id, query, tenant, headers),
                         )
                         .await;
                 }
@@ -662,16 +663,9 @@ impl RestDispatcher {
         headers: &HashMap<String, String>,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
         let id = percent_decode_path(id);
-        let id = id.as_str();
-        let history_length = match parse_query_param_u32(query, "historyLength") {
-            Ok(history_length) => history_length,
+        let params = match parse_get_task_query(&id, query, tenant) {
+            Ok(params) => params,
             Err(e) => return self.refuse_unreadable("GetTask", headers, e).await,
-        };
-        let params = {
-            let mut built = a2a_protocol_types::params::TaskQueryParams::new(id.to_owned());
-            built.tenant = tenant.map(str::to_owned);
-            built.history_length = history_length;
-            built
         };
         match self.handler.on_get_task(params, Some(headers)).await {
             Ok(task) => json_ok_response(&task),
@@ -729,6 +723,7 @@ impl RestDispatcher {
         &self,
         req: http::Request<B>,
         id: &str,
+        query: &str,
         tenant: Option<&str>,
         headers: &HashMap<String, String>,
     ) -> http::Response<BoxBody<Bytes, Infallible>>
@@ -742,13 +737,19 @@ impl RestDispatcher {
         // A POST body, when present, may name the tenant (`SubscribeToTask
         // Request` under the primary binding); a GET has none and its
         // `?tenant=` was read by the caller.
-        let params: a2a_protocol_types::params::TaskIdParams = match self
+        let mut params: a2a_protocol_types::params::TaskIdParams = match self
             .read_params(req, "SubscribeToTask", tenant, Some(id), headers)
             .await
         {
             Ok(p) => p,
             Err(resp) => return resp,
         };
+        if params.last_seen_generation.is_none() {
+            match parse_query_param_i64(query, "lastSeenGeneration") {
+                Ok(generation) => params.last_seen_generation = generation,
+                Err(e) => return self.refuse_unreadable("SubscribeToTask", headers, e).await,
+            }
+        }
         match self
             .handler
             .on_subscribe_to_task(params, Some(headers))

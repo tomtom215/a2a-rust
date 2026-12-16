@@ -997,20 +997,20 @@ async fn handle_tasks_catchall(
     match (method.as_str(), segments.as_slice()) {
         // GET /tasks/{id} (no colon action)
         ("GET", [id]) if !id.contains(':') => {
-            // Parsed inside the call, so a `historyLength` that is not a
-            // number is recorded as `GetTask` refused, as `RestDispatcher`
-            // records it.
+            // Parsed inside the call, so malformed query parameters are
+            // recorded as `GetTask` refused, as `RestDispatcher` records them.
             rpc_call(
                 &state.handler,
                 "GetTask",
                 (method.as_str(), "/tasks/{id}", tenant_in_path),
                 &hdrs,
                 async {
-                    match super::rest::query::parse_query_param_u32(query, "historyLength") {
-                        Ok(history_length) => {
-                            handle_get_task_inner(&state, &dec(id), tenant, history_length, &hdrs)
-                                .await
-                        }
+                    match super::rest::query::parse_get_task_query(
+                        &dec(id),
+                        query,
+                        tenant.as_deref(),
+                    ) {
+                        Ok(params) => handle_get_task_inner(&state, params, &hdrs).await,
                         Err(e) => refuse_unreadable(&state, "GetTask", &hdrs, e).await,
                     }
                 },
@@ -1039,7 +1039,7 @@ async fn handle_tasks_catchall(
                 "SubscribeToTask",
                 (method.as_str(), "/tasks/{id}:subscribe", tenant_in_path),
                 &hdrs,
-                handle_subscribe_inner(&state, &dec(id), tenant, &hdrs, &body),
+                handle_subscribe_inner(&state, &dec(id), query, tenant, &hdrs, &body),
             )
             .await
         }
@@ -1445,17 +1445,9 @@ fn query_tenant(query: &str) -> Option<String> {
 
 async fn handle_get_task_inner(
     state: &A2aState,
-    id: &str,
-    tenant: Option<String>,
-    history_length: Option<u32>,
+    params: a2a_protocol_types::params::TaskQueryParams,
     hdrs: &HashMap<String, String>,
 ) -> axum::response::Response {
-    let params = {
-        let mut built = a2a_protocol_types::params::TaskQueryParams::new(id.to_owned());
-        built.tenant = tenant;
-        built.history_length = history_length;
-        built
-    };
     match state.handler.on_get_task(params, Some(hdrs)).await {
         Ok(task) => a2a_json(&task),
         Err(e) => handler_error_to_response(&e),
@@ -1507,6 +1499,7 @@ async fn handle_cancel_task_inner(
 async fn handle_subscribe_inner(
     state: &A2aState,
     id: &str,
+    query: &str,
     tenant: Option<String>,
     hdrs: &HashMap<String, String>,
     body: &Bytes,
@@ -1518,6 +1511,12 @@ async fn handle_subscribe_inner(
     };
     if tenant.is_some() {
         params.tenant = tenant;
+    }
+    if params.last_seen_generation.is_none() {
+        match super::rest::query::parse_query_param_i64(query, "lastSeenGeneration") {
+            Ok(generation) => params.last_seen_generation = generation,
+            Err(e) => return refuse_unreadable(state, "SubscribeToTask", hdrs, e).await,
+        }
     }
     match state.handler.on_subscribe_to_task(params, Some(hdrs)).await {
         Ok(reader) => hyper_to_axum(build_sse_response(

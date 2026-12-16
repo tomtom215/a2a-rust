@@ -44,7 +44,7 @@ use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, Part, PartContent};
-use a2a_protocol_types::task::{Task, TaskId};
+use a2a_protocol_types::task::{Task, TaskId, TimelineEntry, TimelineEntryContent};
 
 use super::cipher::AeadCipher;
 use crate::executor::HAND_OFF_METADATA_KEY;
@@ -453,6 +453,19 @@ impl Sealer<'_> {
         for artifact in task.artifacts.iter_mut().flatten() {
             self.artifact(task_id, at, artifact, op).await?;
         }
+        for entry in task.timeline.iter_mut().flatten() {
+            match &mut entry.entry {
+                Some(TimelineEntryContent::Message(message)) => {
+                    self.message(task_id, at, message, op).await?;
+                }
+                Some(TimelineEntryContent::Status(status)) => {
+                    if let Some(message) = status.message.as_mut() {
+                        self.message(task_id, at, message, op).await?;
+                    }
+                }
+                None | Some(_) => {}
+            }
+        }
         let meta_ctx = self.meta_context(task_id, at, "task", "");
         self.metadata_opt(&mut task.metadata, &meta_ctx, false, op)
             .await
@@ -482,6 +495,18 @@ impl Sealer<'_> {
                 self.artifact(task_id, at, &mut update.artifact, op).await?;
                 let meta_ctx = self.meta_context(task_id, at, "artifact_update", &art_id);
                 self.metadata_opt(&mut update.metadata, &meta_ctx, false, op)
+                    .await
+            }
+            StreamResponse::MessageUpdate(update) => {
+                let msg_id = update.message.id.0.clone();
+                self.message(task_id, at, &mut update.message, op).await?;
+                let meta_ctx = self.meta_context(task_id, at, "message_update", &msg_id);
+                self.metadata_opt(&mut update.metadata, &meta_ctx, false, op)
+                    .await
+            }
+            StreamResponse::Error(err) => {
+                let meta_ctx = self.meta_context(task_id, at, "stream_error", &err.code);
+                self.metadata_opt(&mut err.metadata, &meta_ctx, false, op)
                     .await
             }
             // A variant added after this was written may carry parts this
@@ -558,11 +583,30 @@ impl Sealer<'_> {
         Ok(partial)
     }
 
-    /// `task` for an in-place status write: the status message sealed,
-    /// every other part a [`placeholder`].
+    /// `task` for an in-place status write: the status message (and the last
+    /// timeline entry, if present) sealed, every other part a [`placeholder`].
     pub(super) async fn seal_for_status_delta(&self, task: &Task) -> A2aResult<Task> {
         let mut partial = shell(task);
         self.status_message(task, &mut partial).await?;
+        if let (Some(orig_last), Some(part_last)) = (
+            task.timeline.as_deref().and_then(|t| t.last()),
+            partial.timeline.as_deref_mut().and_then(|t| t.last_mut()),
+        ) {
+            *part_last = orig_last.clone();
+            match &mut part_last.entry {
+                Some(TimelineEntryContent::Message(message)) => {
+                    self.message(&task.id, Where::Record, message, Op::Seal)
+                        .await?;
+                }
+                Some(TimelineEntryContent::Status(status)) => {
+                    if let Some(message) = status.message.as_mut() {
+                        self.message(&task.id, Where::Record, message, Op::Seal)
+                            .await?;
+                    }
+                }
+                None | Some(_) => {}
+            }
+        }
         Ok(partial)
     }
 
@@ -669,7 +713,36 @@ fn shell(task: &Task) -> Task {
                 .map(|a| {
                     let mut shell = Artifact::new(a.id.clone(), placeholders(&a.parts));
                     shell.extensions.clone_from(&a.extensions);
+                    shell.start_generation = a.start_generation;
+                    shell.end_generation = a.end_generation;
+                    shell.role = a.role;
+                    shell.updated_at.clone_from(&a.updated_at);
                     shell
+                })
+                .collect()
+        });
+        built.generation = task.generation;
+        built.updated_at.clone_from(&task.updated_at);
+        built.created_at.clone_from(&task.created_at);
+        built.timeline = task.timeline.as_ref().map(|entries| {
+            entries
+                .iter()
+                .map(|e| {
+                    let entry = match &e.entry {
+                        Some(TimelineEntryContent::Message(m)) => {
+                            Some(TimelineEntryContent::Message(shell_message(m)))
+                        }
+                        Some(TimelineEntryContent::Status(s)) => {
+                            let mut st = a2a_protocol_types::task::TaskStatus::new(s.state);
+                            st.timestamp.clone_from(&s.timestamp);
+                            st.message = s.message.as_ref().map(shell_message);
+                            Some(TimelineEntryContent::Status(st))
+                        }
+                        None | Some(_) => None,
+                    };
+                    let mut te = TimelineEntry::unknown(e.generation, e.timestamp.clone());
+                    te.entry = entry;
+                    te
                 })
                 .collect()
         });

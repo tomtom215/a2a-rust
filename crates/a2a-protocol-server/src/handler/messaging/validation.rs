@@ -166,6 +166,18 @@ impl RequestHandler {
             });
         }
 
+        // Reject client-supplied artifact_updates unless user_artifacts is supported.
+        if params
+            .artifact_updates
+            .as_ref()
+            .is_some_and(|updates| !updates.is_empty())
+        {
+            return Err(ServerError::UnsupportedOperation(
+                "client-supplied artifact updates require AgentCard.capabilities.userArtifacts"
+                    .into(),
+            ));
+        }
+
         // SC-4: Reject messages with no parts.
         if params.message.parts.is_empty() {
             return Err(ServerError::InvalidField {

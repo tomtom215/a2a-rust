@@ -193,8 +193,14 @@ async fn an_executor_event_grpc_cannot_carry_is_refused() {
         );
     }
     assert_eq!(
-        artifacts,
-        [json!({"artifactId": "ok", "parts": [{"raw": "+/8="}]})],
+        artifacts.len(),
+        1,
+        "only the portable artifact is streamed: {artifacts:?}"
+    );
+    assert_eq!(artifacts[0]["artifactId"], "ok");
+    assert_eq!(
+        artifacts[0]["parts"],
+        json!([{"raw": "+/8="}]),
         "only the portable artifact is streamed, its raw in standard padded base64"
     );
 }

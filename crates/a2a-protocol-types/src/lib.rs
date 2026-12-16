@@ -194,7 +194,10 @@ pub use auth_rejection::{AuthRejection, AuthRejectionKind};
 pub use bytes::Bytes;
 pub use cipher::{AeadCipher, CipherFuture};
 pub use error::{A2aError, A2aResult, ErrorCode};
-pub use events::{StreamResponse, TaskArtifactUpdateEvent, TaskStatusUpdateEvent};
+pub use events::{
+    StreamError, StreamResponse, TaskArtifactUpdateEvent, TaskMessageUpdateEvent,
+    TaskStatusUpdateEvent,
+};
 pub use extensions::{AgentCardSignature, AgentExtension};
 pub use jsonrpc::{
     JsonRpcError, JsonRpcErrorResponse, JsonRpcId, JsonRpcRequest, JsonRpcRequestId,
@@ -204,7 +207,7 @@ pub use message::{FileContent, Message, MessageId, MessageRole, Part, PartConten
 pub use params::{
     AcceptedFields, CancelTaskParams, DeletePushConfigParams, GetExtendedAgentCardParams,
     GetPushConfigParams, ListPushConfigsParams, ListTasksParams, MessageSendParams,
-    SendMessageConfiguration, TaskIdParams, TaskQueryParams,
+    SendMessageConfiguration, StreamRequest, StreamRequestPayload, TaskIdParams, TaskQueryParams,
 };
 pub use push::{AuthenticationInfo, TaskPushNotificationConfig};
 pub use responses::{
@@ -222,7 +225,10 @@ pub use signature_policy::{
     ALG_ML_DSA_44, ALG_ML_DSA_65, ALG_ML_DSA_87, SignaturePolicy, is_cnsa20_alg,
     is_post_quantum_alg,
 };
-pub use task::{ContextId, Task, TaskId, TaskState, TaskStatus, TaskVersion};
+pub use task::{
+    ContextId, Task, TaskId, TaskState, TaskStatus, TaskVersion, TaskView, TimelineEntry,
+    TimelineEntryContent,
+};
 pub use version::{ParseProtocolVersionError, ProtocolVersion};
 
 // ── Utilities ─────────────────────────────────────────────────────────────
@@ -243,6 +249,54 @@ pub fn utc_now_iso8601() -> String {
         .unwrap_or_default();
     #[allow(clippy::cast_possible_truncation)]
     unix_millis_to_iso8601(dur.as_millis() as i64)
+}
+
+/// Returns a UTC ISO 8601 timestamp guaranteed to be monotonic non-decreasing
+/// relative to `previous` (if present and parseable), preserving sub-millisecond
+/// precision when clamping against a future or same-millisecond timestamp.
+///
+/// If the wall clock moved backwards (e.g. NTP step) relative to `previous`,
+/// this preserves `previous` (or rounds up by 1 ms if `previous` is not in
+/// canonical UTC `'Z'` form and carries sub-millisecond digits) so
+/// `Task.updated_at` never decreases across mutations even under nanosecond
+/// comparison.
+#[must_use]
+pub fn monotonic_utc_now_iso8601(previous: Option<&str>) -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let dur = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    #[allow(clippy::cast_possible_truncation)]
+    let now_ms = dur.as_millis() as i64;
+    if let Some(prev) = previous
+        && let Some(prev_ms) = parse_iso8601_to_unix_millis(prev)
+    {
+        let canonical_utc = prev.as_bytes().get(10) == Some(&b'T') && prev.ends_with('Z');
+        let sub_ms = has_nonzero_sub_millis(prev);
+        if now_ms < prev_ms || (now_ms == prev_ms && sub_ms) {
+            return if canonical_utc {
+                prev.to_owned()
+            } else if sub_ms {
+                unix_millis_to_iso8601(prev_ms.saturating_add(1))
+            } else {
+                unix_millis_to_iso8601(prev_ms)
+            };
+        }
+    }
+    unix_millis_to_iso8601(now_ms)
+}
+
+/// Returns `true` when an RFC 3339 timestamp carries non-zero fractional digits
+/// finer than milliseconds (4th fractional digit onwards).
+fn has_nonzero_sub_millis(s: &str) -> bool {
+    let b = s.as_bytes();
+    let Some(frac) = b.get(19..).and_then(|r| r.strip_prefix(b".")) else {
+        return false;
+    };
+    frac.iter()
+        .take_while(|c| c.is_ascii_digit())
+        .skip(3)
+        .any(|&d| d != b'0')
 }
 
 /// The first instant the canonical form can write, `0000-01-01T00:00:00Z`,
@@ -819,5 +873,24 @@ mod tests {
             366,
             "year 0 is a leap year, so the gap to year 1 is 366 days"
         );
+    }
+
+    #[test]
+    fn monotonic_utc_now_preserves_sub_millisecond_floor_on_clock_step() {
+        use super::monotonic_utc_now_iso8601;
+
+        // Canonical UTC timestamp in the far future with microsecond precision:
+        // clamping must not truncate `.123999Z` down to `.123Z`.
+        let future_canonical = "2099-04-01T10:00:00.123999Z";
+        assert_eq!(
+            monotonic_utc_now_iso8601(Some(future_canonical)),
+            future_canonical
+        );
+
+        // Non-canonical offset timestamp in the far future with sub-millisecond
+        // digits must round up to at least the next millisecond in UTC.
+        let future_offset = "2099-04-01T12:00:00.123999+02:00";
+        let clamped = monotonic_utc_now_iso8601(Some(future_offset));
+        assert_eq!(clamped, "2099-04-01T10:00:00.124Z");
     }
 }

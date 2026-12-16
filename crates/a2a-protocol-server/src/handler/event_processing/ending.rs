@@ -124,11 +124,17 @@ impl<'a> Ending<'a> {
     /// shutting down under `Profile::DurableProduction` (R-005): the status
     /// must then not be written.
     pub async fn reserve(sinks: EndingSinks<'a>, ours: &Task) -> A2aResult<Self> {
-        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+        let mut status_ev = TaskStatusUpdateEvent::new(
             ours.id.clone(),
             ours.context_id.clone(),
             ours.status.clone(),
-        ));
+        );
+        status_ev.generation = ours.generation;
+        status_ev.timestamp = ours
+            .updated_at
+            .clone()
+            .or_else(|| ours.status.timestamp.clone());
+        let event = StreamResponse::StatusUpdate(status_ev);
         // Boxed, as each await below: an `Ending` lives across its caller's
         // awaits, and these futures would otherwise grow every caller's.
         let reserved = Box::pin(sinks.push_lanes.reserve_ending(&ours.id, &event)).await;

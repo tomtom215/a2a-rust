@@ -49,15 +49,20 @@ SecurityScheme = "security::SecurityScheme"
 SendMessageConfiguration = "params::SendMessageConfiguration"
 SendMessageRequest = "params::MessageSendParams"
 SendMessageResponse = "responses::SendMessageResponse"
+StreamError = "events::StreamError"
+StreamRequest = "params::StreamRequest"
 StreamResponse = "events::StreamResponse"
 StringList = "security::StringList"
 SubscribeToTaskRequest = "params::TaskIdParams"
 Task = "task::Task"
 TaskArtifactUpdateEvent = "events::TaskArtifactUpdateEvent"
+TaskMessageUpdateEvent = "events::TaskMessageUpdateEvent"
 TaskPushNotificationConfig = "push::TaskPushNotificationConfig"
 TaskState = "task::TaskState"
 TaskStatus = "task::TaskStatus"
 TaskStatusUpdateEvent = "events::TaskStatusUpdateEvent"
+TaskView = "task::TaskView"
+TimelineEntry = "task::TimelineEntry"
 
 # ── Enums ────────────────────────────────────────────────────────────────────
 
@@ -97,6 +102,16 @@ v0.3 lowercase spellings are accepted on input."""
 ROLE_UNSPECIFIED = { aliases = ["unspecified"] }
 ROLE_USER = { aliases = ["user"] }
 ROLE_AGENT = { aliases = ["agent"] }
+
+[enums.TaskView]
+derives = ["Debug", "Clone", "Copy", "PartialEq", "Eq", "Hash", "Serialize", "Deserialize"]
+attrs = ["#[non_exhaustive]"]
+doc = """
+Defines which `Task` fields are returned to a client. Follows the view
+enumeration pattern from [AIP-157](https://google.aip.dev/157)."""
+doc_append = """
+On the wire each view is its `ProtoJSON` name (`"TASK_VIEW_FULL"`,
+`"TASK_VIEW_SUMMARY"`, `"TASK_VIEW_UNSPECIFIED"`)."""
 
 # ── Messages ─────────────────────────────────────────────────────────────────
 
@@ -146,6 +161,9 @@ aliases = ["push_notifications"]
 
 [messages.AgentCapabilities.fields.extended_agent_card]
 aliases = ["extended_agent_card"]
+
+[messages.AgentCapabilities.fields.user_artifacts]
+aliases = ["user_artifacts"]
 
 [messages.AgentSkill]
 derives = ["Debug", "Clone", "Serialize", "Deserialize"]
@@ -303,6 +321,41 @@ The proto leaves `context_id` optional, and `ProtoJSON` printers omit an
 empty string, so a peer's task may arrive without the key; it parses
 as an empty id rather than failing the whole response."""
 
+[messages.Task.fields.generation]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
+[messages.Task.fields.updated_at]
+aliases = ["updated_at"]
+
+[messages.Task.fields.created_at]
+aliases = ["created_at"]
+
+[messages.TimelineEntry]
+derives = ["Clone", "PartialEq", "Eq", "Serialize"]
+attrs = ["#[non_exhaustive]"]
+doc_append = """
+`Deserialize` is implemented by hand beside this type so unknown future entry
+variants fail open (`entry: None`) while preserving `generation` and
+`timestamp`.
+
+The [`Debug`] implementation redacts entry payloads so prompts and PII cannot
+leak into logs via `{:?}`."""
+
+[messages.TimelineEntry.fields.generation]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
+[messages.TimelineEntry.oneofs.entry]
+path = "task::TimelineEntryContent"
+optional = true
+derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
+attrs = ["#[non_exhaustive]"]
+field_doc = "The content of this timeline entry (`message` or `status`), or `None` for an unrecognized future variant."
+doc = """
+The content of a [`TimelineEntry`], discriminated by JSON member name (`"message"` or `"status"`).
+
+The [`Debug`] implementation delegates to the redacting [`Debug`] implementations
+of [`Message`](crate::message::Message) and [`TaskStatus`]."""
+
 [messages.Message]
 derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
@@ -367,6 +420,39 @@ Parsing treats absence as empty (`ProtoJSON` printers omit empty
 repeated fields; the gRPC binding already decodes it that way) — the
 server-side event processors drop empty-parts artifacts explicitly."""
 
+[messages.Artifact.fields.start_generation]
+aliases = ["start_generation"]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
+[messages.Artifact.fields.end_generation]
+aliases = ["end_generation"]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
+[messages.Artifact.fields.updated_at]
+aliases = ["updated_at"]
+
+[messages.TaskMessageUpdateEvent]
+derives = ["Clone", "Serialize", "Deserialize"]
+attrs = ["#[non_exhaustive]"]
+doc_append = """
+Inside the enclosing [`StreamResponse`] `oneof` union, this event is encoded
+as an externally tagged `ProtoJSON` member (`{"messageUpdate": { ... }}`).
+
+The [`Debug`] implementation redacts message contents and `metadata`."""
+
+[messages.TaskMessageUpdateEvent.fields.task_id]
+type = "crate::task::TaskId"
+aliases = ["task_id"]
+why = "the task id newtype"
+
+[messages.TaskMessageUpdateEvent.fields.context_id]
+type = "crate::task::ContextId"
+aliases = ["context_id"]
+why = "the context id newtype"
+
+[messages.TaskMessageUpdateEvent.fields.generation]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
 [messages.TaskStatusUpdateEvent]
 derives = ["Clone", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
@@ -385,6 +471,9 @@ why = "the task id newtype"
 type = "crate::task::ContextId"
 aliases = ["context_id"]
 why = "the context id newtype"
+
+[messages.TaskStatusUpdateEvent.fields.generation]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.TaskArtifactUpdateEvent]
 derives = ["Clone", "Serialize", "Deserialize"]
@@ -407,6 +496,24 @@ why = "the context id newtype"
 
 [messages.TaskArtifactUpdateEvent.fields.last_chunk]
 aliases = ["last_chunk"]
+
+[messages.TaskArtifactUpdateEvent.fields.generation]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
+[messages.StreamError]
+derives = ["Clone", "Serialize", "Deserialize"]
+attrs = ["#[non_exhaustive]"]
+doc_append = """
+The [`Debug`] implementation redacts `metadata` so arbitrary error payloads
+cannot leak into logs via `{:?}`."""
+
+[messages.StreamError.fields.task_id]
+type = "Option<crate::task::TaskId>"
+aliases = ["task_id"]
+why = "the task id newtype"
+
+[messages.StreamError.fields.reference_id]
+aliases = ["reference_id"]
 
 # ── Requests and responses ───────────────────────────────────────────────────
 
@@ -435,10 +542,46 @@ why = "a history length counts messages; u32 refuses a negative one at parse tim
 [messages.SendMessageConfiguration.fields.return_immediately]
 aliases = ["return_immediately"]
 
+[messages.SendMessageConfiguration.fields.if_generation_match]
+aliases = ["if_generation_match"]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
+[messages.SendMessageConfiguration.fields.task_view]
+aliases = ["task_view"]
+
 [messages.SendMessageRequest]
 derives = ["Debug", "Clone", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
 doc_append = "Context is given by `message.context_id`, as the proto defines it."
+
+[messages.SendMessageRequest.fields.message]
+type = "crate::message::Message"
+why = "kept non-optional while client-written artifact-only requests remain unimplemented"
+
+[messages.SendMessageRequest.fields.artifact_updates]
+aliases = ["artifact_updates"]
+
+[messages.StreamRequest]
+derives = ["Clone", "Serialize"]
+attrs = ["#[non_exhaustive]"]
+doc_append = """
+`Deserialize` is implemented by hand beside this type so unknown future
+payload variants fail open (`payload: None`) while preserving `tenant`.
+
+The [`Debug`] implementation delegates to the redacting [`Debug`]
+implementations of its payload variants."""
+
+[messages.StreamRequest.oneofs.payload]
+path = "params::StreamRequestPayload"
+optional = true
+derives = ["Clone", "Serialize", "Deserialize"]
+attrs = ["#[non_exhaustive]"]
+field_doc = "The payload of this stream request, or `None` for an unrecognized future variant."
+doc = "The payload of a [`StreamRequest`], discriminated by JSON member name."
+
+[messages.StreamRequest.oneofs.payload.variants.request]
+type = "Box<crate::params::MessageSendParams>"
+why = "boxed to keep the enum stack size small"
 
 [messages.GetTaskRequest]
 derives = ["Debug", "Clone", "Serialize", "Deserialize"]
@@ -449,9 +592,17 @@ type = "Option<u32>"
 aliases = ["history_length"]
 why = "a history length counts messages; u32 refuses a negative one at parse time"
 
+[messages.GetTaskRequest.fields.current_generation]
+aliases = ["current_generation"]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+
 [messages.SubscribeToTaskRequest]
 derives = ["Debug", "Clone", "Serialize", "Deserialize"]
 attrs = ["#[non_exhaustive]"]
+
+[messages.SubscribeToTaskRequest.fields.last_seen_generation]
+aliases = ["last_seen_generation"]
+serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.CancelTaskRequest]
 derives = ["Debug", "Clone", "Serialize", "Deserialize"]
@@ -588,6 +739,9 @@ Optional in the canonical protocol schema: a config nested in
 exist yet), and servers assign it from context. A standalone
 `CreateTaskPushNotificationConfig` call does require it — the server
 rejects a missing task ID there with an invalid-params error."""
+
+[messages.TaskPushNotificationConfig.fields.protocol_version]
+aliases = ["protocol_version"]
 
 # ── Security schemes ─────────────────────────────────────────────────────────
 
@@ -779,7 +933,7 @@ without the key; absence means empty, as for `StringList::list`."""
 
 [messages.StreamResponse]
 derives = ["Clone", "Serialize"]
-attrs = ["#[non_exhaustive]"]
+attrs = ["#[non_exhaustive]", "#[allow(clippy::large_enum_variant)]"]
 doc_append = """
 Externally tagged: serialized as a single-key object (`{"task": …}`,
 `{"statusUpdate": …}`, …) whose `camelCase` key names the variant. This
@@ -795,7 +949,7 @@ deserialize_macro = true
 
 [messages.SendMessageResponse]
 derives = ["Debug", "Clone", "Serialize"]
-attrs = ["#[non_exhaustive]"]
+attrs = ["#[non_exhaustive]", "#[allow(clippy::large_enum_variant)]"]
 doc_append = """
 In JSON this is the proto's `oneof payload`, externally tagged:
 `{"task": {...}}` or `{"message": {...}}`."""

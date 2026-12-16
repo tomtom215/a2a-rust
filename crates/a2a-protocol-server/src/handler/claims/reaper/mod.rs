@@ -304,11 +304,15 @@ impl Reaper {
                 return false;
             }
         }
-        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
-            id.clone(),
-            task.context_id.clone(),
-            task.status.clone(),
-        ));
+        let mut status_ev =
+            TaskStatusUpdateEvent::new(id.clone(), task.context_id.clone(), task.status.clone());
+        status_ev.generation = task.generation;
+        status_ev.timestamp = task
+            .status
+            .timestamp
+            .clone()
+            .or_else(|| task.updated_at.clone());
+        let event = StreamResponse::StatusUpdate(status_ev);
         let done = self.announce(&id, &event).await;
         if done {
             trace_warn!(

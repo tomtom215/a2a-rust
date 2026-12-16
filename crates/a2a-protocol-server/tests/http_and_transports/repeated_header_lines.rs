@@ -216,9 +216,8 @@ async fn grpc_reads_both_lines() {
     let mut grpc = tonic::client::Grpc::new(channel);
     grpc.ready().await.expect("ready");
     let mut req = tonic::Request::new(pb::GetTaskRequest {
-        tenant: String::new(),
         id: "t".to_owned(),
-        history_length: None,
+        ..Default::default()
     });
     let metadata = req.metadata_mut();
     metadata.insert("a2a-version", "1.0".parse().expect("metadata"));

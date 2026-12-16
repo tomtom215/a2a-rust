@@ -126,11 +126,107 @@ pub fn deser_from_slice<'a, T: serde::Deserialize<'a>>(
     std::str::from_utf8(bytes).map_or_else(|_| serde_json::from_slice(bytes), serde_json::from_str)
 }
 
+/// Deserializes a `ProtoJSON` `int64` value, accepting both JSON integers
+/// (`42`) and decimal-encoded JSON strings (`"42"`), per the Protobuf JSON
+/// Mapping specification.
+///
+/// Rejects floats, booleans, non-decimal strings, and values outside
+/// `i64::MIN..=i64::MAX`.
+///
+/// # Errors
+///
+/// Returns a deserialization error if the input is not a valid 64-bit signed
+/// integer or decimal integer string.
+pub fn deserialize_proto_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct ProtoI64Visitor;
+
+    impl serde::de::Visitor<'_> for ProtoI64Visitor {
+        type Value = i64;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a 64-bit signed integer or decimal integer string")
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(v)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            i64::try_from(v).map_err(|_| E::custom(format!("integer {v} overflows i64")))
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            v.parse::<i64>()
+                .map_err(|e| E::custom(format!("invalid int64 string {v:?}: {e}")))
+        }
+    }
+
+    deserializer.deserialize_any(ProtoI64Visitor)
+}
+
+/// Deserializes an optional `ProtoJSON` `int64` value, accepting `null`, JSON
+/// integers (`42`), and decimal-encoded JSON strings (`"42"`).
+///
+/// # Errors
+///
+/// Returns a deserialization error if a non-null value is not a valid 64-bit
+/// signed integer or decimal integer string.
+pub fn deserialize_opt_proto_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct OptProtoI64Visitor;
+
+    impl<'de> serde::de::Visitor<'de> for OptProtoI64Visitor {
+        type Value = Option<i64>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("null, a 64-bit signed integer, or a decimal integer string")
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D2: serde::Deserializer<'de>>(
+            self,
+            deserializer: D2,
+        ) -> Result<Self::Value, D2::Error> {
+            deserialize_proto_i64(deserializer).map(Some)
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            i64::try_from(v)
+                .map(Some)
+                .map_err(|_| E::custom(format!("integer {v} overflows i64")))
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            v.parse::<i64>()
+                .map(Some)
+                .map_err(|e| E::custom(format!("invalid int64 string {v:?}: {e}")))
+        }
+    }
+
+    deserializer.deserialize_any(OptProtoI64Visitor)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::message::Part;
-    use crate::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
+    use crate::task::{Task, TaskId, TaskState, TaskStatus};
 
     #[test]
     fn ser_buffer_roundtrip() {
@@ -169,14 +265,7 @@ mod tests {
 
     #[test]
     fn deser_from_str_task() {
-        let task = Task {
-            id: TaskId::new("t1"),
-            context_id: ContextId::new("c1"),
-            status: TaskStatus::new(TaskState::Working),
-            history: None,
-            artifacts: None,
-            metadata: None,
-        };
+        let task = Task::new("t1", "c1", TaskStatus::new(TaskState::Working));
         let json = serde_json::to_string(&task).expect("ser");
         let back: Task = deser_from_str(&json).expect("deser");
         assert_eq!(back.id, TaskId::new("t1"));

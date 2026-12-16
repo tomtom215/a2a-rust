@@ -136,6 +136,65 @@ impl PersistenceTx {
     }
 }
 
+/// Per-turn state for stamping monotonic generations, timestamps, and artifact
+/// metadata onto outbound stream events before broadcast and persistence.
+#[derive(Debug, Default)]
+struct V11StampState {
+    enabled: bool,
+    generation: i64,
+    created_at: Option<String>,
+    last_updated_at: Option<String>,
+    artifacts: std::collections::HashMap<
+        a2a_protocol_types::artifact::ArtifactId,
+        (i64, a2a_protocol_types::message::MessageRole),
+    >,
+}
+
+/// Deferred update to [`V11StampState`] applied only once the write succeeds.
+struct V11Commit {
+    generation: i64,
+    updated_at: String,
+    artifact: Option<(
+        a2a_protocol_types::artifact::ArtifactId,
+        i64,
+        a2a_protocol_types::message::MessageRole,
+    )>,
+}
+
+/// Extracts sub-millisecond fractional digits (4th through 9th digit after `.`)
+/// scaled to nanoseconds (`0..1_000_000`) for exact tie-breaking within one
+/// millisecond.
+fn sub_millis_nanos(s: &str) -> u32 {
+    let b = s.as_bytes();
+    let Some(frac) = b.get(19..).and_then(|r| r.strip_prefix(b".")) else {
+        return 0;
+    };
+    let digits = frac.iter().take_while(|c| c.is_ascii_digit()).skip(3);
+    let mut scale = 100_000_u32;
+    let mut nanos = 0_u32;
+    for &d in digits.take(6) {
+        nanos += u32::from(d - b'0') * scale;
+        scale /= 10;
+    }
+    nanos
+}
+
+fn monotonic_timestamp(existing: Option<&str>, floor: Option<&str>) -> String {
+    match (
+        existing.and_then(|s| a2a_protocol_types::parse_iso8601_to_unix_millis(s).map(|m| (s, m))),
+        floor.and_then(|s| a2a_protocol_types::parse_iso8601_to_unix_millis(s).map(|m| (s, m))),
+    ) {
+        (Some((s, m)), Some((fs, fm)))
+            if m > fm || (m == fm && sub_millis_nanos(s) >= sub_millis_nanos(fs)) =>
+        {
+            s.to_owned()
+        }
+        (Some((s, _)), None) => s.to_owned(),
+        (_, Some((fs, _))) => a2a_protocol_types::monotonic_utc_now_iso8601(Some(fs)),
+        (None, None) => a2a_protocol_types::utc_now_iso8601(),
+    }
+}
+
 /// In-memory [`EventQueueWriter`] backed by a `broadcast` channel sender.
 ///
 /// Supports multiple concurrent readers (fan-out) via [`subscribe()`](Self::subscribe).
@@ -214,6 +273,9 @@ pub struct InMemoryQueueWriter {
     /// the handler has one (`HandlerLimits::max_buffered_event_bytes`; audit
     /// H13, ADR 0047). See [`super::byte_budget`].
     byte_budget: Option<super::byte_budget::ByteBudget>,
+    /// Generation and timestamp stamping state, seeded by the request handler
+    /// at turn start and mutated only under `order` once a write succeeds.
+    v11_state: Arc<std::sync::Mutex<V11StampState>>,
 }
 
 impl std::fmt::Debug for InMemoryQueueWriter {
@@ -250,6 +312,7 @@ impl InMemoryQueueWriter {
             terminal_confirmation: TerminalConfirmation::Required,
             collected: false,
             byte_budget: None,
+            v11_state: Arc::default(),
         }
     }
 
@@ -275,7 +338,27 @@ impl InMemoryQueueWriter {
             terminal_confirmation: TerminalConfirmation::Required,
             collected: false,
             byte_budget: None,
+            v11_state: Arc::default(),
         }
+    }
+
+    /// Reserves the next log sequence number for an already-persisted server
+    /// event (such as a continuation's `TaskMessageUpdateEvent`) before the turn
+    /// save runs, so the stored `applied_seq` matches the event's log position
+    /// and a subsequent `SubscribeToTask` snapshot never replays that event as
+    /// a duplicate generation.
+    pub(crate) fn reserve_persisted_seq(&self) -> u64 {
+        self.seq.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Publishes an already-persisted server event at its reserved `seq` onto
+    /// the live broadcast channel under `order` without routing it back through
+    /// the persistence channel.
+    pub(crate) async fn publish_persisted_event_at(&self, seq: u64, event: StreamResponse) {
+        let _order = self.order.lock().await;
+        self.applied.seed(seq);
+        let shared: super::Shared = Arc::new(Ok(StreamEvent::at(seq, event)));
+        let _ = self.tx.send(shared);
     }
 
     /// Resumes numbering after `last`, the highest position the task's log
@@ -358,11 +441,144 @@ impl InMemoryQueueWriter {
         self.turn().begin_in(state, continues);
     }
 
+    /// Seeds generation, immutable `created_at`, monotonic timestamp floor, and
+    /// existing artifact creation metadata from the task as persisted at turn
+    /// start.
+    pub(crate) fn seed_v1_1_state(
+        &self,
+        generation: i64,
+        created_at: Option<&str>,
+        updated_at: Option<&str>,
+        artifacts: Option<&[a2a_protocol_types::artifact::Artifact]>,
+    ) {
+        let mut state = self
+            .v11_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.enabled = true;
+        state.generation = generation;
+        state.created_at = created_at.map(str::to_owned);
+        state.last_updated_at = updated_at.map(str::to_owned);
+        state.artifacts.clear();
+        for art in artifacts.into_iter().flatten() {
+            let start_gen = art.start_generation.unwrap_or(generation.max(1));
+            let role = art
+                .role
+                .filter(|r| *r != a2a_protocol_types::message::MessageRole::Unspecified)
+                .unwrap_or(a2a_protocol_types::message::MessageRole::Agent);
+            state.artifacts.insert(art.id.clone(), (start_gen, role));
+        }
+    }
+
+    /// Stamps generation, monotonic timestamp, and artifact creation/update
+    /// metadata onto `event` without mutating [`V11StampState`] until the
+    /// write succeeds.
+    fn preview_v11_stamp(&self, event: &mut StreamResponse) -> Option<V11Commit> {
+        let state = self
+            .v11_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.enabled {
+            return None;
+        }
+        let next_gen = state.generation.saturating_add(1);
+        let floor = state.last_updated_at.as_deref();
+        match event {
+            StreamResponse::StatusUpdate(u) => {
+                let ts = monotonic_timestamp(
+                    u.timestamp.as_deref().or(u.status.timestamp.as_deref()),
+                    floor,
+                );
+                u.generation = Some(next_gen);
+                u.timestamp = Some(ts.clone());
+                u.status.timestamp = Some(ts.clone());
+                Some(V11Commit {
+                    generation: next_gen,
+                    updated_at: ts,
+                    artifact: None,
+                })
+            }
+            StreamResponse::ArtifactUpdate(a) => {
+                let ts = monotonic_timestamp(a.artifact.updated_at.as_deref(), floor);
+                let (start_gen, role) = state
+                    .artifacts
+                    .get(&a.artifact.id)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let r = a
+                            .artifact
+                            .role
+                            .filter(|r| *r != a2a_protocol_types::message::MessageRole::Unspecified)
+                            .unwrap_or(a2a_protocol_types::message::MessageRole::Agent);
+                        (next_gen, r)
+                    });
+                a.generation = Some(next_gen);
+                a.artifact.start_generation = Some(start_gen);
+                a.artifact.end_generation = Some(next_gen);
+                a.artifact.role = Some(role);
+                a.artifact.updated_at = Some(ts.clone());
+                Some(V11Commit {
+                    generation: next_gen,
+                    updated_at: ts,
+                    artifact: Some((a.artifact.id.clone(), start_gen, role)),
+                })
+            }
+            StreamResponse::MessageUpdate(u) => {
+                let ts = monotonic_timestamp(u.timestamp.as_deref(), floor);
+                u.generation = Some(next_gen);
+                u.timestamp = Some(ts.clone());
+                Some(V11Commit {
+                    generation: next_gen,
+                    updated_at: ts,
+                    artifact: None,
+                })
+            }
+            StreamResponse::Task(t) => {
+                let assigned_gen = t
+                    .generation
+                    .filter(|&g| g > state.generation)
+                    .unwrap_or(next_gen);
+                let ts = monotonic_timestamp(
+                    t.updated_at.as_deref().or(t.status.timestamp.as_deref()),
+                    floor,
+                );
+                if t.created_at.is_none() {
+                    t.created_at.clone_from(&state.created_at);
+                }
+                t.generation = Some(assigned_gen);
+                t.updated_at = Some(ts.clone());
+                t.status.timestamp = Some(ts.clone());
+                Some(V11Commit {
+                    generation: assigned_gen,
+                    updated_at: ts,
+                    artifact: None,
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Gives the turn's fold state what a write said, if it succeeded; called
     /// under the order lock, as the fold that reads it is.
-    fn noted(&self, note: super::message_fold::Note, written: &A2aResult<()>) {
+    fn noted(
+        &self,
+        note: super::message_fold::Note,
+        v11_commit: Option<V11Commit>,
+        written: &A2aResult<()>,
+    ) {
         if written.is_ok() {
             self.turn().note(note);
+            if let Some(commit) = v11_commit {
+                let mut state = self
+                    .v11_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.generation = commit.generation;
+                state.last_updated_at = Some(commit.updated_at);
+                if let Some((art_id, start_gen, role)) = commit.artifact {
+                    state.artifacts.entry(art_id).or_insert((start_gen, role));
+                }
+            }
         }
     }
 
@@ -383,6 +599,7 @@ impl InMemoryQueueWriter {
         let (task_id, context_id) = match event {
             StreamResponse::StatusUpdate(u) => (&mut u.task_id, &mut u.context_id),
             StreamResponse::ArtifactUpdate(u) => (&mut u.task_id, &mut u.context_id),
+            StreamResponse::MessageUpdate(u) => (&mut u.task_id, &mut u.context_id),
             StreamResponse::Task(t) => (&mut t.id, &mut t.context_id),
             _ => return Ok(()),
         };
@@ -609,6 +826,7 @@ fn for_each_raw_bytes_mut(event: &mut StreamResponse, mut f: impl FnMut(&mut byt
             }
         }
         StreamResponse::ArtifactUpdate(a) => visit_parts(&mut a.artifact.parts),
+        StreamResponse::MessageUpdate(u) => visit_parts(&mut u.message.parts),
         StreamResponse::Task(t) => {
             if let Some(msg) = &mut t.status.message {
                 visit_parts(&mut msg.parts);
@@ -621,6 +839,21 @@ fn for_each_raw_bytes_mut(event: &mut StreamResponse, mut f: impl FnMut(&mut byt
             if let Some(artifacts) = &mut t.artifacts {
                 for artifact in artifacts {
                     visit_parts(&mut artifact.parts);
+                }
+            }
+            if let Some(timeline) = &mut t.timeline {
+                for entry in timeline {
+                    match entry.entry.as_mut() {
+                        Some(a2a_protocol_types::task::TimelineEntryContent::Message(msg)) => {
+                            visit_parts(&mut msg.parts);
+                        }
+                        Some(a2a_protocol_types::task::TimelineEntryContent::Status(status)) => {
+                            if let Some(msg) = &mut status.message {
+                                visit_parts(&mut msg.parts);
+                            }
+                        }
+                        None | Some(_) => {}
+                    }
                 }
             }
         }
@@ -867,6 +1100,7 @@ impl InMemoryQueueWriter {
         {
             return Box::pin(std::future::ready(Err(e)));
         }
+        let v11_commit = self.preview_v11_stamp(&mut event);
         let size = match self.check_event_size(&mut event) {
             Ok(size) => size,
             Err(e) => return Box::pin(std::future::ready(Err(e))),
@@ -888,13 +1122,20 @@ impl InMemoryQueueWriter {
                             .charge_by(size, deadline)
                             .await
                             .ok_or_else(|| over_budget(budget, self.write_timeout))?;
-                        self.write_charged(event, folded_message, Some(charge), deadline, order)
-                            .await
+                        self.write_charged(
+                            event,
+                            folded_message,
+                            v11_commit,
+                            Some(charge),
+                            deadline,
+                            order,
+                        )
+                        .await
                     });
                 }
             },
         };
-        self.write_charged(event, folded_message, charge, deadline, order)
+        self.write_charged(event, folded_message, v11_commit, charge, deadline, order)
     }
 
     /// The rest of [`write_in_order`](Self::write_in_order), once the event's
@@ -904,6 +1145,7 @@ impl InMemoryQueueWriter {
         &'a self,
         event: StreamResponse,
         folded_message: bool,
+        v11_commit: Option<V11Commit>,
         charge: Option<super::byte_budget::Charge>,
         deadline: tokio::time::Instant,
         order: tokio::sync::MutexGuard<'a, ()>,
@@ -938,7 +1180,7 @@ impl InMemoryQueueWriter {
                     return Box::pin(async move {
                         let _order = order;
                         let written = self.finish_write(event, seq, ticket, deadline, false).await;
-                        self.noted(note, &written);
+                        self.noted(note, v11_commit, &written);
                         written
                     });
                 }
@@ -960,12 +1202,12 @@ impl InMemoryQueueWriter {
             return Box::pin(async move {
                 let _order = order;
                 let written = self.finish_write(event, seq, ticket, deadline, true).await;
-                self.noted(note, &written);
+                self.noted(note, v11_commit, &written);
                 written
             });
         }
         let outcome = self.broadcast(event, collector_gone);
-        self.noted(note, &outcome);
+        self.noted(note, v11_commit, &outcome);
         drop(order);
         // `try_send` spends none of the task's cooperative budget, and the
         // `send` it replaces spent one unit per write. Without this an
@@ -1105,6 +1347,8 @@ pub struct InMemoryQueueReader {
     subscriber: Option<crate::streaming::subscribers::SubscriberSlot>,
     /// Negotiated A2A protocol version for this stream subscriber (`F-019`).
     protocol_version: a2a_protocol_types::ProtocolVersion,
+    /// Tracks an active `A2A-Version >= 1.1` subscriber until this stream drops.
+    v11_subscriber: Option<crate::handler::generation_notify::V11SubscriberGuard>,
     /// Optional content-interceptor / stream-filter hook bound to the request.
     stream_filter: Option<Box<crate::plugin::BoundStreamFilter>>,
 }
@@ -1435,6 +1679,16 @@ impl InMemoryQueueReader {
         self
     }
 
+    /// Holds an active v1.1 subscriber registration until this stream drops.
+    #[must_use]
+    pub(crate) fn with_v11_subscriber(
+        mut self,
+        guard: crate::handler::generation_notify::V11SubscriberGuard,
+    ) -> Self {
+        self.v11_subscriber = Some(guard);
+        self
+    }
+
     /// The lowest position this stream may still read the log after: a
     /// resume's pages owe the log from `after` though `replayed_through`
     /// is already at the live receiver's start; otherwise the last position
@@ -1471,6 +1725,7 @@ impl InMemoryQueueReader {
             hold: None,
             subscriber: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
+            v11_subscriber: None,
             stream_filter: None,
         }
     }
@@ -1583,6 +1838,7 @@ impl InMemoryQueueReader {
             hold: None,
             subscriber: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
+            v11_subscriber: None,
             stream_filter: None,
         }
     }
@@ -1620,6 +1876,7 @@ impl InMemoryQueueReader {
             hold: None,
             subscriber: None,
             protocol_version: a2a_protocol_types::ProtocolVersion::V1_0,
+            v11_subscriber: None,
             stream_filter: None,
         }
     }
@@ -1652,6 +1909,17 @@ impl EventQueueReader for InMemoryQueueReader {
                 let Some(Ok(mut frame)) = candidate else {
                     break candidate;
                 };
+                // Gate `TaskMessageUpdateEvent` frames to subscribers that
+                // negotiated A2A v1.1 or newer so v1.0 and 0.x clients never
+                // see an event kind they do not understand.
+                if matches!(frame.event, StreamResponse::MessageUpdate(_))
+                    && !self.protocol_version.supports_message_updates()
+                {
+                    if let Some(hold) = &self.hold {
+                        hold.advance(self.owed_after());
+                    }
+                    continue;
+                }
                 if let Some(filter) = &self.stream_filter {
                     match filter.apply(frame.event).await {
                         crate::plugin::StreamAction::Emit(event) => {

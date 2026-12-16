@@ -644,11 +644,11 @@ async fn sqlite_v14_legacy_tables_backfill_losslessly_into_unified_v15_tables() 
     .await
     .unwrap();
 
-    // Open with unified SqliteTaskStore (runs migration 15 automatically).
+    // Open with unified SqliteTaskStore (runs migrations through v16 automatically).
     let store = SqliteTaskStore::from_pool(pool.clone()).await.unwrap();
     assert_eq!(
         MigrationRunner::new(pool).current_version().await.unwrap(),
-        15
+        16
     );
 
     let (read, pos) = store

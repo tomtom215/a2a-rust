@@ -27,6 +27,10 @@ pub(super) fn listed(task: &Task, history_length: Option<u32>) -> Task {
         built.artifacts.clone_from(&task.artifacts);
         built.history = history;
         built.metadata.clone_from(&task.metadata);
+        built.generation = task.generation;
+        built.timeline.clone_from(&task.timeline);
+        built.updated_at.clone_from(&task.updated_at);
+        built.created_at.clone_from(&task.created_at);
         built
     }
 }

@@ -172,6 +172,7 @@ impl From<a2a_protocol_types::error::ErrorCode> for FailureClass {
             | E::VersionNotSupported
             | E::TaskNotFound
             | E::TaskNotCancelable
+            | E::TaskGenerationMismatch
             // Both of these were `Internal`, whose row in the table above
             // reads "The agent broke. Retry once, then escalate." Neither is
             // a break and neither will ever succeed on a retry: the caller
