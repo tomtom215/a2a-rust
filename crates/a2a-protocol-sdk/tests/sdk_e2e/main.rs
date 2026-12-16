@@ -31,6 +31,7 @@ mod injection_containment;
     feature = "crypto-aws-lc-rs"
 ))]
 mod post_quantum_e2e;
+mod quickstart_and_configs_e2e;
 mod send_refused_while_shutting_down;
 #[cfg(feature = "grpc")]
 mod swarm_binding_grpc;

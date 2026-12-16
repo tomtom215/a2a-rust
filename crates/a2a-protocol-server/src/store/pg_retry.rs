@@ -172,13 +172,17 @@ pub fn connection_lost(e: &sqlx::Error) -> bool {
 
 /// Runs `statement`, and runs it once more on a connection pinged first when
 /// the first run lost its connection. Only for a statement whose second run
-/// leaves the database, and answers, as one run would; see the [module
-/// documentation](self).
+/// leaves the database, and answers, as one run would.
 ///
 /// Each second run is reported to `metrics`
 /// ([`Metrics::on_store_retry`](crate::metrics::Metrics::on_store_retry),
 /// operation `statement`, cause `connection_lost`) and logged at most once
 /// every ten seconds: a failover meets every statement in flight.
+///
+/// # Errors
+///
+/// Returns the final `sqlx::Error` when `statement` fails with a non-retryable
+/// error or still fails after its single retry.
 pub async fn retry<T, F, Fut>(
     metrics: &dyn crate::metrics::Metrics,
     mut statement: F,

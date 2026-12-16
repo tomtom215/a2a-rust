@@ -175,8 +175,12 @@ pub mod prelude {
         A2aClient, AgentCatalog, AgentCatalogEntry, AgentCatalogPage, AgentQuery,
         BearerAuthInterceptor, ClientBuilder, ClientError, ClientResult, EventStream,
         InMemoryAgentCatalog, JkuOriginPolicy, OAuth2ClientCredentials, OriginKey, RetryBudget,
-        RetryPolicy, StaticTokenProvider, TokenProvider, new_message_id, resolve_agent_card,
+        RetryPolicy, StaticTokenProvider, Timeouts, TlsOptions, TokenProvider, new_message_id,
+        resolve_agent_card,
     };
+
+    #[cfg(feature = "grpc")]
+    pub use a2a_protocol_client::GrpcOptions;
 
     #[cfg(feature = "signing")]
     pub use a2a_protocol_client::{OriginPinnedJkuResolver, VerifiedAgentCatalog};
@@ -191,10 +195,11 @@ pub mod prelude {
     pub use a2a_protocol_server::{
         AgentExecutor, AgentRouter, ApiKeyAuthInterceptor, ArtifactChunk, AuditSink,
         BearerTokenAuthInterceptor, ContentContext, ContentDecision, ContentInterceptor,
-        Dispatcher, EventEmitter, EventQueueWriter, JsonRpcDispatcher, MultiAgentDispatcher,
-        Plugin, PluginRegistry, RateLimitConfig, RateLimitInterceptor, RequestContext,
-        RequestHandler, RequestHandlerBuilder, RestDispatcher, ServeConfig, Server, ServerError,
-        ServerResult, StaticAgentRouter, StreamAction, StreamFilter, boxed_future, shutdown_signal,
+        Dispatcher, EventEmitter, EventQueueWriter, GovernanceConfig, HandlerLimits,
+        JsonRpcDispatcher, MultiAgentDispatcher, MultiTenantConfig, Plugin, PluginRegistry,
+        RateLimitConfig, RateLimitInterceptor, RequestContext, RequestHandler,
+        RequestHandlerBuilder, RestDispatcher, ServeConfig, Server, ServerError, ServerResult,
+        StaticAgentRouter, StreamAction, StreamFilter, boxed_future, shutdown_signal,
     };
 
     // `agent_executor!` generates the whole `AgentExecutor` impl, so it is the

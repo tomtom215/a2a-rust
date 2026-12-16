@@ -50,7 +50,7 @@ There are four remedies. Use whichever your deployment allows:
    # }
    ```
 
-   From a shell: `a2a send URL TEXT --no-wait`, then `a2a task get URL ID`
+   From a shell: `a2a-rust-cli send URL TEXT --no-wait`, then `a2a-rust-cli task get URL ID`
    (see [the command-line client](../reference/cli.md)).
 
 2. **Stream.** `send_streaming_message` (or `subscribe_to_task` on a task you

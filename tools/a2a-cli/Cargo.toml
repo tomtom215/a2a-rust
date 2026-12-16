@@ -17,7 +17,7 @@ rust-version.workspace = true
 license.workspace      = true
 
 [[bin]]
-name = "a2a"
+name = "a2a-rust-cli"
 path = "src/main.rs"
 
 [dependencies]

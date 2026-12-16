@@ -126,7 +126,7 @@ mod tests {
             let cli = crate::cli::Cli::try_parse_from(args).expect("parses");
             Route::new("http://x", "http://y", "HTTP+JSON", &cli.global)
         };
-        assert!(route(&["a2a", "card", "http://x"]).from_card);
-        assert!(!route(&["a2a", "--binding", "rest", "card", "http://x"]).from_card);
+        assert!(route(&["a2a-rust-cli", "card", "http://x"]).from_card);
+        assert!(!route(&["a2a-rust-cli", "--binding", "rest", "card", "http://x"]).from_card);
     }
 }

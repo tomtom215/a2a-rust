@@ -14,7 +14,7 @@ admin control plane (`AdminControlPlane` / `AdminDispatcher`, mountable on a
 dedicated internal listener or via `RestDispatcher::with_admin`,
 `CombinedDispatcher::with_admin`, or `GrpcDispatcher::with_admin`) along with
 matching client wrappers (`AdminClient`, `AdminGrpcClient`) and CLI
-subcommands (`a2a halt`, `a2a resume`, `a2a leases`). Erasure, access export,
+subcommands (`a2a-rust-cli halt`, `a2a-rust-cli resume`, `a2a-rust-cli leases`). Erasure, access export,
 retention, key rotation, and audit reconciliation remain library calls that you
 wire into your own protected jobs or internal routes so access control stays
 under your authority. Steps marked **(record it)** are calls made outside any
@@ -127,15 +127,15 @@ can manage halts and inspect leases over HTTP (`/admin/v1/halts`,
 
 ```bash
 # List active halts and leases (add --binding grpc for gRPC endpoints)
-a2a halt https://admin.internal:9090 --list
-a2a leases https://admin.internal:9090 --limit 100
+a2a-rust-cli halt https://admin.internal:9090 --list
+a2a-rust-cli leases https://admin.internal:9090 --limit 100
 
 # Halt a tenant, a single delegation root, or the whole fleet (omit --tenant/--root)
-a2a halt https://admin.internal:9090 --tenant acme --reason "investigating runaway loop"
-a2a halt https://admin.internal:9090 --tenant acme --root task-root-42 --reason "stuck job"
+a2a-rust-cli halt https://admin.internal:9090 --tenant acme --reason "investigating runaway loop"
+a2a-rust-cli halt https://admin.internal:9090 --tenant acme --root task-root-42 --reason "stuck job"
 
 # Lift the halt
-a2a resume https://admin.internal:9090 --tenant acme
+a2a-rust-cli resume https://admin.internal:9090 --tenant acme
 ```
 
 `AdminControlPlane::new` fails closed if its `ServerInterceptor` does not
@@ -186,7 +186,7 @@ keys made under it may exist; without it, `erase_subject` cannot find them and r
    restart with `with_signer(new_signer, every)`.
 3. Give the log the old public key: `.with_retired_key(old_public_key)`. Without it, `log.verify` (and `log.verify_logical`) reports the
    chain's earlier checkpoints as unverifiable, since each names the old `kid`.
-4. Give auditors both public keys: `a2a audit verify --keys` reads a JWK Set, which can hold both.
+4. Give auditors both public keys: `a2a-rust-cli audit verify --keys` reads a JWK Set, which can hold both.
 
 ## The audit store is unavailable
 

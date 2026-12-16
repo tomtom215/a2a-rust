@@ -6,7 +6,7 @@
 //! `SendMessage` and `SendStreamingMessage` client methods.
 
 use a2a_protocol_types::params::SendMessageConfiguration;
-use a2a_protocol_types::{MessageSendParams, SendMessageResponse};
+use a2a_protocol_types::{ContextId, Message, MessageSendParams, SendMessageResponse, TaskId};
 
 use crate::client::A2aClient;
 use crate::config::ClientConfig;
@@ -306,6 +306,102 @@ impl A2aClient {
         }
 
         Ok(stream)
+    }
+
+    /// Sends a plain-text user message to the agent and waits for a response.
+    ///
+    /// Generates a fresh UUID v4 [`MessageId`](a2a_protocol_types::MessageId)
+    /// via [`crate::new_message_id`], builds a user text [`Message`], and
+    /// delegates to [`Self::send_message`].
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use a2a_protocol_client::A2aClient;
+    ///
+    /// # async fn example() -> Result<(), a2a_protocol_client::ClientError> {
+    /// let client = A2aClient::connect("http://localhost:8080").await?;
+    /// let response = client.send_text("Summarize today's alerts").await?;
+    /// println!("{response:?}");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::send_message`].
+    pub async fn send_text(&self, text: impl Into<String>) -> ClientResult<SendMessageResponse> {
+        let message = Message::user_text(crate::new_message_id(), text);
+        self.send_message(MessageSendParams::new(message)).await
+    }
+
+    /// Sends a plain-text user message and returns the streaming [`EventStream`].
+    ///
+    /// Generates a fresh UUID v4 [`MessageId`](a2a_protocol_types::MessageId)
+    /// via [`crate::new_message_id`], builds a user text [`Message`], and
+    /// delegates to [`Self::stream_message`].
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use a2a_protocol_client::A2aClient;
+    ///
+    /// # async fn example() -> Result<(), a2a_protocol_client::ClientError> {
+    /// let client = A2aClient::connect("http://localhost:8080").await?;
+    /// let mut stream = client.stream_text("Draft a status update").await?;
+    /// while let Some(event) = stream.next().await {
+    ///     println!("{:?}", event?);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::stream_message`].
+    pub async fn stream_text(&self, text: impl Into<String>) -> ClientResult<EventStream> {
+        let message = Message::user_text(crate::new_message_id(), text);
+        self.stream_message(MessageSendParams::new(message)).await
+    }
+
+    /// Sends a plain-text follow-up reply attached to an existing `task_id`
+    /// and `context_id` (for example to continue an `InputRequired` task).
+    ///
+    /// Generates a fresh UUID v4 [`MessageId`](a2a_protocol_types::MessageId)
+    /// via [`crate::new_message_id`], sets both `task_id` and `context_id` on
+    /// the user text [`Message`], and delegates to [`Self::send_message`].
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use a2a_protocol_client::A2aClient;
+    /// use a2a_protocol_types::SendMessageResponse;
+    ///
+    /// # async fn example() -> Result<(), a2a_protocol_client::ClientError> {
+    /// let client = A2aClient::connect("http://localhost:8080").await?;
+    /// if let SendMessageResponse::Task(task) = client.send_text("Book a flight").await? {
+    ///     let follow_up = client
+    ///         .reply_text(task.id, task.context_id, "Depart tomorrow morning")
+    ///         .await?;
+    ///     println!("{follow_up:?}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::send_message`].
+    pub async fn reply_text(
+        &self,
+        task_id: impl Into<TaskId>,
+        context_id: impl Into<ContextId>,
+        text: impl Into<String>,
+    ) -> ClientResult<SendMessageResponse> {
+        let message = Message::user_text(crate::new_message_id(), text)
+            .with_task_id(task_id)
+            .with_context_id(context_id);
+        self.send_message(MessageSendParams::new(message)).await
     }
 }
 

@@ -210,7 +210,7 @@ jobs:
 
           python3 -m venv "$RUNNER_TEMP/venv-sig"
           scripts/ci/retry.sh 3 -- "$RUNNER_TEMP/venv-sig/bin/pip" install --quiet --require-hashes -r .github/requirements/a2a-sdk-signing.txt
-          "$RUNNER_TEMP/venv-sig/bin/python" itk/interop/card_signature_interop.py --cli target/ci/a2a
+          "$RUNNER_TEMP/venv-sig/bin/python" itk/interop/card_signature_interop.py --cli target/ci/a2a-rust-cli
 
           python3 -m venv "$RUNNER_TEMP/venv-wire"
           scripts/ci/retry.sh 3 -- "$RUNNER_TEMP/venv-wire/bin/pip" install --quiet --require-hashes -r .github/requirements/a2a-sdk.txt

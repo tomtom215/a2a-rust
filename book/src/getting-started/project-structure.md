@@ -23,7 +23,7 @@ a2a-rust/
 │   ├── a2a-protocol-sdk/           # Umbrella crate: re-exports core + optional sibling crates + prelude
 │   └── a2a-protocol-discovery/     # Local-network mDNS / DNS-SD discovery (publish = false)
 ├── examples/                       # Runnable examples (deploy-agent, genai-agent, incident-response are standalone manifests)
-├── tools/                          # a2a-cli (the `a2a` CLI; links client + telemetry, no server), a2a-codegen
+├── tools/                          # a2a-cli (`a2a-rust-cli` binary; links client + telemetry, no server), a2a-codegen
 ├── proto/                          # a2a_v1/a2a.proto, the specification's proto
 ├── book/                           # This book
 ├── book-tests/                     # Compiles the book's Rust blocks as doctests

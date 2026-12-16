@@ -42,6 +42,10 @@ mod network_fs;
 const DEFAULT_MAX_CONNECTIONS: u32 = 8;
 
 /// Creates a `SqlitePool` with production-ready defaults and the default size.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` encountered while parsing `url` or connecting to `SQLite`.
 pub async fn sqlite_pool(url: &str) -> Result<SqlitePool, sqlx::Error> {
     sqlite_pool_with_size(
         url,
@@ -110,6 +114,10 @@ pub fn is_in_memory(pool: &SqlitePool) -> bool {
 /// Acquires the reserved write lock up front so concurrent writers wait under
 /// `busy_timeout` instead of taking a deferred read snapshot and failing
 /// immediately with `SQLITE_BUSY` / `SQLITE_BUSY_SNAPSHOT` on write upgrade.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` from acquiring a connection or starting the transaction.
 pub async fn begin_immediate(
     pool: &SqlitePool,
 ) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, sqlx::Error> {
@@ -120,6 +128,10 @@ pub async fn begin_immediate(
 /// enforced on that connection (even when the pool was supplied externally via
 /// `from_pool`) so deleted rows are overwritten with zeros in the database file
 /// (`AUD-P0-06`, GDPR Art. 17).
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` from acquiring a connection or setting the pragma.
 pub async fn acquire_secure_delete(
     pool: &SqlitePool,
 ) -> Result<sqlx::pool::PoolConnection<sqlx::Sqlite>, sqlx::Error> {
@@ -132,6 +144,10 @@ pub async fn acquire_secure_delete(
 
 /// Begins a `BEGIN IMMEDIATE` write transaction on an already-acquired
 /// `SQLite` connection.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` from starting the `BEGIN IMMEDIATE` transaction.
 pub async fn begin_immediate_on(
     conn: &mut sqlx::SqliteConnection,
 ) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, sqlx::Error> {

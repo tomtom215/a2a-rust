@@ -17,8 +17,10 @@ use a2a_protocol_types::error::A2aError;
 /// The database behind a store, which decides how its error codes read.
 #[derive(Clone, Copy)]
 pub enum Db {
+    /// `SQLite` backend.
     #[cfg(feature = "sqlite")]
     Sqlite,
+    /// PostgreSQL backend.
     #[cfg(feature = "postgres")]
     Postgres,
 }

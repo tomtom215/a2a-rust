@@ -26,7 +26,7 @@ websocket, host:port or http(s):// for grpc).";
 /// Command-line client for A2A agents.
 #[derive(Debug, Parser)]
 #[command(
-    name = "a2a",
+    name = "a2a-rust-cli",
     version,
     about = "Command-line client for A2A agents",
     long_about = "Command-line client for A2A agents, built on a2a-protocol-client.\n\n\
@@ -247,7 +247,7 @@ pub enum Command {
     Leases(crate::admin::LeasesArgs),
 }
 
-/// `a2a card URL`, or `a2a card sign|verify ...`.
+/// `a2a-rust-cli card URL`, or `a2a-rust-cli card sign|verify ...`.
 #[derive(Debug, Args)]
 #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 pub struct CardArgs {
@@ -260,7 +260,7 @@ pub struct CardArgs {
     pub action: Option<CardCommand>,
 }
 
-/// `a2a card sign|verify`
+/// `a2a-rust-cli card sign|verify`
 #[derive(Debug, Subcommand)]
 pub enum CardCommand {
     /// Sign a card file and print it with the signature added (offline).
@@ -280,7 +280,7 @@ pub enum CardCommand {
     /// Verify a card's signatures against a JWK Set; exits 1 unless one
     /// verifies.
     Verify {
-        /// The card: an agent URL (fetched as `a2a card URL` does) or a file.
+        /// The card: an agent URL (fetched as `a2a-rust-cli card URL` does) or a file.
         card: String,
         /// The JWK Set: an `https://` URL you trust, or a file. Not the
         /// card's own `jku`, which is unverified until a signature is.
@@ -298,7 +298,7 @@ pub enum SignAlg {
     Eddsa,
 }
 
-/// `a2a audit ...`
+/// `a2a-rust-cli audit ...`
 #[derive(Debug, Subcommand)]
 pub enum AuditCommand {
     /// Verify an exported chain: hashes, order, anchors and signed
@@ -340,7 +340,7 @@ pub struct SendArgs {
     pub no_wait: bool,
 }
 
-/// `a2a task ...`
+/// `a2a-rust-cli task ...`
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
     /// Fetch a task by id (`GetTask`).
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn global_flags_are_accepted_after_the_subcommand() {
         let cli = Cli::try_parse_from([
-            "a2a",
+            "a2a-rust-cli",
             "send",
             "http://x",
             "hi",
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(Ok(h.value), std::env::var("PATH"));
 
         let mut cli = Cli::try_parse_from([
-            "a2a",
+            "a2a-rust-cli",
             "card",
             "http://x",
             "--header-env",
@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn zero_timeout_is_a_usage_error() {
-        let err = Cli::try_parse_from(["a2a", "card", "http://x", "--timeout", "0"])
+        let err = Cli::try_parse_from(["a2a-rust-cli", "card", "http://x", "--timeout", "0"])
             .expect_err("rejected");
         assert_eq!(err.exit_code(), 2);
     }

@@ -3,7 +3,7 @@
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
 # Drives mixed traffic at an a2a-rust agent on all four bindings with the
-# `a2a` CLI, so every dashboard panel and recording rule has data: successful
+# `a2a-rust-cli` CLI, so every dashboard panel and recording rule has data: successful
 # sends and streams, a GetTask that fails (task not found) and ListTasks. With
 # WEBHOOK_OK and WEBHOOK_BAD set (a receiver that answers 200, and a URL
 # nothing answers), it also sends JSON-RPC messages carrying an inline push

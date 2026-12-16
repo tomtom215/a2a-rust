@@ -128,8 +128,7 @@ pub mod builder;
 pub mod call_context;
 mod call_context_peer;
 mod content_check;
-#[doc(hidden)]
-pub mod deadline;
+mod deadline;
 pub mod dispatch;
 pub mod error;
 pub mod executor;
@@ -146,26 +145,22 @@ pub mod request_context;
 pub mod serve;
 pub mod steering;
 
-// Hidden: the SQLite pragmas were written out four times before this.
+// Private: the SQLite pragmas were written out four times before this.
 #[cfg(feature = "sqlite")]
-#[doc(hidden)]
-pub mod sqlite_pool;
+mod sqlite_pool;
 // Private: what gRPC can carry of what JSON accepts (spec §4).
 mod portable;
-// Hidden: which database errors a retry may get past (spec §3.3.2).
+// Private: which database errors a retry may get past (spec §3.3.2).
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-#[doc(hidden)]
-pub mod sql_error;
+mod sql_error;
 pub mod store;
 pub mod streaming;
 pub mod tenant_config;
 pub mod tenant_resolver;
 // An error written with its causes, for the outbound HTTP callers.
-#[doc(hidden)]
-pub mod causes;
+mod causes;
 #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
-#[doc(hidden)]
-pub mod crypto;
+mod crypto;
 #[cfg(feature = "tls-rustls")]
 pub mod tls;
 #[cfg(feature = "tls-rustls")]
@@ -216,7 +211,7 @@ pub use auth::{
     ApiKeyAuthInterceptor, AuthFailureThrottle, AuthFailureThrottleConfig,
     BearerTokenAuthInterceptor,
 };
-pub use builder::RequestHandlerBuilder;
+pub use builder::{GovernanceConfig, MultiTenantConfig, RequestHandlerBuilder};
 pub use call_context::{
     CallContext, PEER_ADDR_KEY, PEER_CERTIFICATE_KEY, PeerAddr, PeerCertificate, PrincipalClaims,
 };

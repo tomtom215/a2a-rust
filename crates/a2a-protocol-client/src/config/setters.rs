@@ -6,9 +6,35 @@
 
 use std::time::Duration;
 
-use super::{ClientConfig, TlsConfig};
+use super::{ClientConfig, Timeouts, TlsConfig};
 
 impl ClientConfig {
+    /// Applies all timeout values from [`Timeouts`].
+    #[must_use]
+    pub const fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
+        self.request_timeout = timeouts.request_timeout;
+        self.send_timeout = timeouts.send_timeout;
+        self.connection_timeout = timeouts.connection_timeout;
+        self.stream_connect_timeout = timeouts.stream_connect_timeout;
+        self.stream_first_event_timeout = timeouts.stream_first_event_timeout;
+        self.stream_idle_timeout = timeouts.stream_idle_timeout;
+        self
+    }
+
+    /// Returns this configuration's current timeout settings grouped as [`Timeouts`].
+    #[must_use]
+    pub const fn timeouts(&self) -> Timeouts {
+        Timeouts {
+            request_timeout: self.request_timeout,
+            send_timeout: self.send_timeout,
+            connection_timeout: self.connection_timeout,
+            stream_connect_timeout: self.stream_connect_timeout,
+            stream_first_event_timeout: self.stream_first_event_timeout,
+            stream_idle_timeout: self.stream_idle_timeout,
+            connection_timeout_set: false,
+        }
+    }
+
     /// Sets the MIME types advertised in `acceptedOutputModes`.
     #[must_use]
     pub fn with_accepted_output_modes(mut self, modes: Vec<String>) -> Self {

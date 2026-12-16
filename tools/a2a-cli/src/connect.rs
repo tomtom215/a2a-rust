@@ -475,7 +475,14 @@ mod tests {
     fn header_map_ignores_case_and_keeps_the_last_value() {
         use clap::Parser as _;
         let cli = crate::cli::Cli::try_parse_from([
-            "a2a", "card", "http://x", "--header", "X-A=1", "--header", "x-a=2", "--header",
+            "a2a-rust-cli",
+            "card",
+            "http://x",
+            "--header",
+            "X-A=1",
+            "--header",
+            "x-a=2",
+            "--header",
             "Other=z",
         ])
         .expect("parses");

@@ -218,8 +218,8 @@ println!(
 That checks the store against the key this process holds. An auditor should
 verify an export — `log.export(chain)` and `store.checkpoints(chain)` — on
 their own machine with `a2a_protocol_extensions::audit::verify_chain` and a key
-they obtained independently. The `a2a` CLI does the same from files, with no
-code: `a2a audit verify records.json --checkpoints checkpoints.json --keys
+they obtained independently. The `a2a-rust-cli` CLI does the same from files, with no
+code: `a2a-rust-cli audit verify records.json --checkpoints checkpoints.json --keys
 jwks.json` prints the report and exits 1 unless the chain is intact. It reports the first thing wrong: an edited
 record, a gap, a reordering, a record from another chain, a missing start, a
 checkpoint beyond the last record (the tail was removed), or a signature that
@@ -265,7 +265,7 @@ offline `a2a_protocol_extensions::audit::verify_logical_chains`—to inspect and
 verify a logical tenant across both legacy single-chain records and all
 `#replica/*` streams together. Existing legacy single-chain tenants remain
 fully backwards compatible, and each individual stream export remains a
-standard chain verifiable by `verify_chain` or `a2a audit verify`.
+standard chain verifiable by `verify_chain` or `a2a-rust-cli audit verify`.
 
 ```rust,no_run
 use std::sync::Arc;

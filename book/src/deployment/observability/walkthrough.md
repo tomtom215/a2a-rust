@@ -74,7 +74,7 @@ that does not, so push deliveries are both delivered and failed.
 python3 deploy/observability/scripts/webhook_sink.py 8099 &
 
 WEBHOOK_OK=http://127.0.0.1:8099/hook WEBHOOK_BAD=http://127.0.0.1:9/hook \
-deploy/observability/scripts/drive.sh target/debug/a2a \
+deploy/observability/scripts/drive.sh target/debug/a2a-rust-cli \
   http://127.0.0.1:9999 127.0.0.1:9998 ws://127.0.0.1:9997 900
 ```
 

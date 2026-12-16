@@ -131,7 +131,7 @@ impl fmt::Display for CliError {
                 },
             ) => write!(
                 f,
-                "{}\nhint: resume with `a2a task subscribe <url> <task-id> --from {}`",
+                "{}\nhint: resume with `a2a-rust-cli task subscribe <url> <task-id> --from {}`",
                 plain(&e.to_string()),
                 plain(id)
             ),
@@ -263,7 +263,7 @@ mod tests {
         };
         let text = cut(Some("7"));
         assert!(
-            text.contains("a2a task subscribe <url> <task-id> --from 7"),
+            text.contains("a2a-rust-cli task subscribe <url> <task-id> --from 7"),
             "{text}"
         );
         assert!(

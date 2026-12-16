@@ -31,7 +31,7 @@ curl -X POST http://127.0.0.1:3000 \
 ```
 
 Or fetch its card with `curl http://127.0.0.1:3000/.well-known/agent-card.json`,
-or with the `a2a` CLI: `cargo run -p a2a-cli -- card http://127.0.0.1:3000`.
+or with the `a2a-rust-cli` CLI: `cargo run -p a2a-cli -- card http://127.0.0.1:3000`.
 
 ## What you'll see
 
@@ -136,7 +136,7 @@ comments and its longer `expect` messages are left out above too.
 | `ctx.message.text()` | The first text part, or `None`. Non-text parts are skipped, not treated as the end of the search — a message that leads with a file attachment still yields its text. |
 | `Server::bind` and `serve_with_shutdown` | Bind the listener, then accept until the shutdown future resolves: stop accepting, end the tasks in flight, drain connections. `shutdown_signal()` resolves on `SIGTERM` or Ctrl-C. |
 | `RequestHandlerBuilder` | Everything the agent does not configure gets a default: an in-memory task store, no auth, no push notifications. |
-| `AgentCard::new` | The card, from the three things the type cannot invent — name, version, one interface. The other twelve fields default, and `with_agent_card` makes the dispatcher serve it at the well-known path, so `cargo run -p a2a-cli -- card http://127.0.0.1:3000` (the `a2a` CLI), `ClientBuilder::from_card`, and the one-step `ClientBuilder::connect(url)` shortcut work against this agent. |
+| `AgentCard::new` | The card, from the three things the type cannot invent — name, version, one interface. The other twelve fields default, and `with_agent_card` makes the dispatcher serve it at the well-known path, so `cargo run -p a2a-cli -- card http://127.0.0.1:3000` (the `a2a-rust-cli` binary), `ClientBuilder::from_card`, and the one-step `ClientBuilder::connect(url)` shortcut work against this agent. |
 
 Two rules keep it small:
 

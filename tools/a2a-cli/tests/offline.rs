@@ -33,7 +33,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn a2a(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_a2a"))
+    Command::new(env!("CARGO_BIN_EXE_a2a-rust-cli"))
         .args(args)
         .output()
         .expect("run a2a")

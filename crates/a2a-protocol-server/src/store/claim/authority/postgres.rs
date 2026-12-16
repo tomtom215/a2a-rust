@@ -26,6 +26,10 @@ const PG_BOTH_HERE: &str = "SELECT to_regclass('a2a_task_claims') IS NOT NULL \
 
 /// [`super::sqlite_establish`] for PostgreSQL. The table is made under the
 /// crate's schema lock; the row by whichever replica's insert commits first.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` while creating or querying `a2a_claim_authority`.
 pub async fn pg_establish(pool: &sqlx::PgPool) -> Result<Arc<str>, sqlx::Error> {
     crate::store::pg_schema::apply(pool, &[PG_CREATE]).await?;
     pg_retry::checked(
@@ -39,6 +43,10 @@ pub async fn pg_establish(pool: &sqlx::PgPool) -> Result<Arc<str>, sqlx::Error> 
 }
 
 /// [`super::sqlite_read`] for PostgreSQL.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` while checking table presence or reading `a2a_claim_authority`.
 pub async fn pg_read(pool: &sqlx::PgPool) -> Result<Option<Arc<str>>, sqlx::Error> {
     if !pg_retry::checked(sqlx::query_scalar::<_, bool>(PG_BOTH_HERE).fetch_one(pool)).await? {
         return Ok(None);

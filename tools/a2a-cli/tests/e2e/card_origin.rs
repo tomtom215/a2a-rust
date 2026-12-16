@@ -141,7 +141,7 @@ pub(super) async fn a2a_env(args: &[&str], env: &[(&str, &str)]) -> Output {
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
     tokio::task::spawn_blocking(move || {
-        Command::new(env!("CARGO_BIN_EXE_a2a"))
+        Command::new(env!("CARGO_BIN_EXE_a2a-rust-cli"))
             .args(&args)
             .envs(env)
             .output()

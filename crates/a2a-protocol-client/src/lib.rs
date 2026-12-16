@@ -11,15 +11,11 @@
 //! # Quick start
 //!
 //! ```rust,no_run
-//! use a2a_protocol_client::ClientBuilder;
-//! use a2a_protocol_types::{MessageSendParams, Message, MessageRole, Part, MessageId};
+//! use a2a_protocol_client::A2aClient;
 //!
 //! # async fn example() -> Result<(), a2a_protocol_client::error::ClientError> {
-//! let client = ClientBuilder::new("http://localhost:8080").build()?;
-//!
-//! let params = MessageSendParams::new(Message::new(MessageId::new("msg-1"), MessageRole::User, vec![Part::text("Hello, agent!")]));
-//!
-//! let response = client.send_message(params).await?;
+//! let client = A2aClient::connect("http://localhost:8080").await?;
+//! let response = client.send_text("Hello, agent!").await?;
 //! println!("{response:?}");
 //! # Ok(())
 //! # }
@@ -177,7 +173,9 @@ pub use catalog::{
 #[cfg(feature = "signing")]
 pub use catalog::{OriginPinnedJkuResolver, VerifiedAgentCatalog};
 pub use client::A2aClient;
-pub use config::{ClientConfig, GrpcBareAddressScheme};
+#[cfg(feature = "grpc")]
+pub use config::GrpcOptions;
+pub use config::{ClientConfig, GrpcBareAddressScheme, Timeouts, TlsOptions};
 pub use credential_preflight::CredentialPreflight;
 pub use discovery::{resolve_agent_card, resolve_agent_cards_from_catalog, resolve_ai_catalog};
 pub use error::{ClientError, ClientResult, RefusalTrust};

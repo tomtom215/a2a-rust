@@ -19,13 +19,10 @@ use std::pin::Pin;
 use a2a_protocol_types::error::A2aResult;
 
 mod clock;
-mod listing;
+pub(crate) mod listing;
 mod memory;
 
 pub use clock::{deadline_lapsed, now_unix_ms};
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-#[doc(hidden)]
-pub use listing::lapsed_rows;
 pub use listing::{LapsedGrants, LapsedLease, LapsedLeases, LeaseInfo};
 pub use memory::InMemoryLeaseStore;
 

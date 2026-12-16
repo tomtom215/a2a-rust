@@ -153,6 +153,9 @@ pub struct ClientBuilder {
     /// Inbound gRPC response compression encodings advertised by [`build_grpc`](Self::build_grpc).
     #[cfg(feature = "grpc")]
     pub(super) grpc_accept_compression: Vec<crate::transport::grpc::GrpcCompression>,
+    /// Optional gRPC-specific maximum message size override from [`with_grpc_options`](Self::with_grpc_options).
+    #[cfg(feature = "grpc")]
+    pub(super) grpc_max_message_size: Option<usize>,
     /// The card's agent, for the client's spans; `None` unless the builder
     /// came from a card.
     pub(super) agent: Option<std::sync::Arc<(String, String, String)>>,
@@ -170,13 +173,18 @@ pub struct ClientBuilder {
     /// The pool [`with_pool`](Self::with_pool) gave; the HTTP bindings send
     /// through it. Never set without `tls-rustls`.
     pub(super) pool: Option<transport_factory::PoolHandle>,
-    /// The TLS setter the caller used (`with_tls_config` or `without_tls`).
+    /// The TLS setter the caller used (`with_tls_config`, `without_tls`, or `with_tls_options`).
     /// A pool has one TLS configuration, so with a pool this is a conflict.
     #[cfg(feature = "tls-rustls")]
     pub(super) tls_setter: Option<&'static str>,
-    /// Whether the caller set the connect timeout, which a pool owns.
+    /// Deferred [`TlsConfigBuilder`](crate::tls::TlsConfigBuilder) supplied via
+    /// [`with_tls_options`](Self::with_tls_options) and materialized at build time.
     #[cfg(feature = "tls-rustls")]
-    pub(super) connect_timeout_set: bool,
+    pub(super) pending_tls_builder: Option<crate::tls::TlsConfigBuilder>,
+    /// The connect-timeout setter the caller used (`with_connection_timeout`
+    /// or `with_timeouts`), which conflicts with a shared pool.
+    #[cfg(feature = "tls-rustls")]
+    pub(super) connect_timeout_setter: Option<&'static str>,
     /// The endpoints and policy [`with_balancing`](Self::with_balancing)
     /// gave.
     pub(super) balancing: Option<(
@@ -219,6 +227,8 @@ impl ClientBuilder {
             grpc_send_compression: None,
             #[cfg(feature = "grpc")]
             grpc_accept_compression: Vec::new(),
+            #[cfg(feature = "grpc")]
+            grpc_max_message_size: None,
             card_interfaces: Vec::new(),
             fallback_interfaces: Vec::new(),
             tenant_set: false,
@@ -232,7 +242,9 @@ impl ClientBuilder {
             #[cfg(feature = "tls-rustls")]
             tls_setter: None,
             #[cfg(feature = "tls-rustls")]
-            connect_timeout_set: false,
+            pending_tls_builder: None,
+            #[cfg(feature = "tls-rustls")]
+            connect_timeout_setter: None,
             balancing: None,
             auth_required_handler: None,
             max_auth_required_rounds: crate::auth_required::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
@@ -263,8 +275,10 @@ impl ClientBuilder {
     }
 
     /// Discovers the agent's [`AgentCard`] at `base_url` (fetching
-    /// `/.well-known/agent-card.json`) and returns a [`ClientBuilder`]
-    /// pre-configured from that card via [`from_card`](Self::from_card).
+    /// `/.well-known/agent-card.json`, or fetching `base_url` directly when it
+    /// already points at a well-known agent card URL) and returns a
+    /// [`ClientBuilder`] pre-configured from that card via
+    /// [`from_card`](Self::from_card).
     ///
     /// Prefer this over [`new`](Self::new) when pointing at an agent URL:
     /// card discovery automatically configures binding selection, capability
@@ -274,9 +288,17 @@ impl ClientBuilder {
     /// # Errors
     ///
     /// Returns any card-fetch or validation error from
-    /// [`crate::discovery::resolve_agent_card`] or [`Self::from_card`].
+    /// [`crate::discovery::resolve_agent_card`],
+    /// [`crate::discovery::fetch_card_from_url`], or [`Self::from_card`].
     pub async fn connect(base_url: impl AsRef<str>) -> ClientResult<Self> {
-        let card = crate::discovery::resolve_agent_card(base_url.as_ref()).await?;
+        let raw = base_url.as_ref();
+        // RFC 3986 §3.5: fragments are client-side only and are rejected by HTTP URI parsers.
+        let normalized = raw.split('#').next().unwrap_or(raw);
+        let card = if is_explicit_card_url(normalized) {
+            crate::discovery::fetch_card_from_url(normalized).await?
+        } else {
+            crate::discovery::resolve_agent_card(normalized).await?
+        };
         Self::from_card(&card)
     }
 
@@ -410,6 +432,8 @@ impl ClientBuilder {
             grpc_send_compression: None,
             #[cfg(feature = "grpc")]
             grpc_accept_compression: Vec::new(),
+            #[cfg(feature = "grpc")]
+            grpc_max_message_size: None,
             card_interfaces: card.supported_interfaces.clone(),
             fallback_interfaces: candidates.collect(),
             tenant_set: false,
@@ -433,7 +457,9 @@ impl ClientBuilder {
             #[cfg(feature = "tls-rustls")]
             tls_setter: None,
             #[cfg(feature = "tls-rustls")]
-            connect_timeout_set: false,
+            pending_tls_builder: None,
+            #[cfg(feature = "tls-rustls")]
+            connect_timeout_setter: None,
             balancing: None,
             auth_required_handler: None,
             max_auth_required_rounds: crate::auth_required::DEFAULT_MAX_AUTH_REQUIRED_ROUNDS,
@@ -483,6 +509,43 @@ impl ClientBuilder {
     #[must_use]
     pub fn with_propagators(mut self, propagators: crate::Propagators) -> Self {
         self.config.propagators = propagators;
+        self
+    }
+
+    /// Applies all timeout settings from a grouped [`Timeouts`](crate::Timeouts) value.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use std::time::Duration;
+    /// use a2a_protocol_client::{ClientBuilder, Timeouts};
+    ///
+    /// # fn example() -> Result<(), a2a_protocol_client::error::ClientError> {
+    /// let client = ClientBuilder::new("http://localhost:8080")
+    ///     .with_timeouts(
+    ///         Timeouts::new()
+    ///             .with_request_timeout(Duration::from_secs(10))
+    ///             .with_stream_idle_timeout(Some(Duration::from_secs(60))),
+    ///     )
+    ///     .build()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub const fn with_timeouts(mut self, timeouts: crate::Timeouts) -> Self {
+        self.config.request_timeout = timeouts.request_timeout;
+        self.config.send_timeout = timeouts.send_timeout;
+        self.config.connection_timeout = timeouts.connection_timeout;
+        self.config.stream_connect_timeout = timeouts.stream_connect_timeout;
+        self.config.stream_first_event_timeout = timeouts.stream_first_event_timeout;
+        self.config.stream_idle_timeout = timeouts.stream_idle_timeout;
+        #[cfg(feature = "tls-rustls")]
+        if timeouts.connection_timeout_set
+            || timeouts.connection_timeout.as_nanos()
+                != crate::config::Timeouts::new().connection_timeout.as_nanos()
+        {
+            self.connect_timeout_setter = Some("with_timeouts");
+        }
         self
     }
 
@@ -543,7 +606,7 @@ impl ClientBuilder {
         self.config.connection_timeout = timeout;
         #[cfg(feature = "tls-rustls")]
         {
-            self.connect_timeout_set = true;
+            self.connect_timeout_setter = Some("with_connection_timeout");
         }
         self
     }
@@ -767,6 +830,36 @@ impl ClientBuilder {
         self
     }
 
+    /// Applies grouped gRPC transport options (`grpc` feature).
+    ///
+    /// Configures bare-address scheme handling, HTTP/2 keep-alive, outbound and
+    /// inbound compression, an optional gRPC-specific message-size ceiling, and
+    /// (with `grpc-tls`) custom gRPC TLS settings in one call.
+    #[cfg(feature = "grpc")]
+    #[must_use]
+    pub fn with_grpc_options(mut self, options: crate::GrpcOptions) -> Self {
+        if let Some(scheme) = options.bare_address_scheme {
+            self.grpc_bare_address_scheme = scheme;
+        }
+        if let Some((interval, timeout)) = options.keep_alive {
+            self.grpc_keep_alive = Some((interval, timeout));
+        }
+        if let Some(encoding) = options.send_compression {
+            self.grpc_send_compression = Some(encoding);
+        }
+        if !options.accept_compression.is_empty() {
+            self.grpc_accept_compression = options.accept_compression;
+        }
+        if let Some(max_bytes) = options.max_message_size {
+            self.grpc_max_message_size = Some(max_bytes);
+        }
+        #[cfg(feature = "grpc-tls")]
+        if let Some(tls) = options.tls_config {
+            self.grpc_tls_config = Some(tls);
+        }
+        self
+    }
+
     /// Compresses outbound gRPC requests built by `build_grpc` / `build_async`
     /// using `encoding` (`grpc` feature).
     #[cfg(feature = "grpc")]
@@ -890,6 +983,54 @@ impl ClientBuilder {
         self
     }
 
+    /// Applies grouped TLS and transport-security options.
+    ///
+    /// Custom PEM roots, mutual TLS client identities, and post-quantum TLS
+    /// policies (`tls-rustls` feature) apply to HTTP and WebSocket bindings
+    /// and are validated and materialized when [`build`](Self::build) or
+    /// [`build_async`](Self::build_async) runs. For gRPC TLS, use
+    /// `GrpcOptions::with_tls_config`.
+    #[cfg_attr(
+        not(feature = "tls-rustls"),
+        allow(clippy::missing_const_for_fn, clippy::needless_pass_by_value)
+    )]
+    #[must_use]
+    pub fn with_tls_options(mut self, options: crate::TlsOptions) -> Self {
+        if let Some(allow_plaintext) = options.allow_plaintext_credentials {
+            if allow_plaintext {
+                self.interceptors.allow_plaintext_credentials();
+            } else {
+                self.interceptors.refuse_plaintext_credentials();
+            }
+        }
+        if let Some(require_https) = options.require_https_webhooks {
+            self.config.require_https_webhooks = require_https;
+        }
+        match options.mode {
+            crate::config::TlsMode::Default => {}
+            crate::config::TlsMode::Disabled => {
+                self.config.tls = TlsConfig::Disabled;
+                #[cfg(feature = "tls-rustls")]
+                {
+                    self.pending_tls_builder = None;
+                    self.tls_setter = Some("with_tls_options");
+                }
+            }
+            #[cfg(feature = "tls-rustls")]
+            crate::config::TlsMode::Custom(cfg) => {
+                self.config.tls = TlsConfig::Custom(cfg);
+                self.pending_tls_builder = None;
+                self.tls_setter = Some("with_tls_options");
+            }
+            #[cfg(feature = "tls-rustls")]
+            crate::config::TlsMode::Builder(builder) => {
+                self.pending_tls_builder = Some(builder);
+                self.tls_setter = Some("with_tls_options");
+            }
+        }
+        self
+    }
+
     /// Disables TLS: plain HTTP only, and [`build`](Self::build) refuses an
     /// `https://` endpoint.
     // Const only without `tls-rustls`: with it `TlsConfig` holds an `Arc`,
@@ -900,6 +1041,7 @@ impl ClientBuilder {
         self.config.tls = TlsConfig::Disabled;
         #[cfg(feature = "tls-rustls")]
         {
+            self.pending_tls_builder = None;
             self.tls_setter = Some("without_tls");
         }
         self
@@ -914,6 +1056,7 @@ impl ClientBuilder {
     #[must_use]
     pub fn with_tls_config(mut self, tls: rustls::ClientConfig) -> Self {
         self.config.tls = TlsConfig::Custom(std::sync::Arc::new(tls));
+        self.pending_tls_builder = None;
         self.tls_setter = Some("with_tls_config");
         self
     }
@@ -1236,6 +1379,34 @@ impl ClientBuilder {
         self.required_extensions = None;
         self
     }
+}
+
+/// Returns `true` when `raw` is an `http://` or `https://` URL that already
+/// ends with a well-known A2A agent card discovery path (ignoring any query
+/// string or fragment), so [`ClientBuilder::connect`] fetches it directly
+/// instead of appending a second `/.well-known/agent-card.json` suffix.
+///
+/// Scheme-less or non-HTTP strings return `false` so they fall through to
+/// [`crate::discovery::resolve_agent_card`] and fail cleanly with
+/// [`ClientError::InvalidEndpoint`].
+fn is_explicit_card_url(raw: &str) -> bool {
+    let has_http_scheme = raw.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    });
+    if !has_http_scheme {
+        return false;
+    }
+    let without_fragment = raw.split('#').next().unwrap_or(raw);
+    let path_part = without_fragment
+        .split('?')
+        .next()
+        .unwrap_or(without_fragment);
+    let is_v1 = path_part.ends_with(crate::discovery::AGENT_CARD_PATH);
+    #[cfg(feature = "compat-v0")]
+    let is_legacy = path_part.ends_with(crate::discovery::LEGACY_AGENT_CARD_PATH);
+    #[cfg(not(feature = "compat-v0"))]
+    let is_legacy = false;
+    is_v1 || is_legacy
 }
 
 impl std::fmt::Debug for ClientBuilder {
@@ -1592,6 +1763,64 @@ mod tests {
         assert!(card.capabilities.extensions.is_none());
 
         assert!(!peer_honours(&card));
+    }
+
+    #[test]
+    fn explicit_card_url_detection_handles_base_and_well_known_urls() {
+        assert!(!is_explicit_card_url("http://127.0.0.1:8080"));
+        assert!(!is_explicit_card_url("http://127.0.0.1:8080/"));
+        assert!(!is_explicit_card_url(""));
+        assert!(!is_explicit_card_url("/.well-known/agent-card.json"));
+        assert!(!is_explicit_card_url(
+            "ftp://agent.example/.well-known/agent-card.json"
+        ));
+        assert!(is_explicit_card_url(
+            "http://127.0.0.1:8080/.well-known/agent-card.json"
+        ));
+        assert!(is_explicit_card_url(
+            "HTTPS://agent.example/subpath/.well-known/agent-card.json?v=1#frag"
+        ));
+    }
+
+    #[tokio::test]
+    async fn connect_rejects_non_http_and_schemeless_card_urls_as_invalid_endpoint() {
+        for bad in [
+            "/.well-known/agent-card.json",
+            "ftp://agent.example/.well-known/agent-card.json",
+            "",
+        ] {
+            let err = ClientBuilder::connect(bad)
+                .await
+                .expect_err("invalid scheme must fail");
+            assert!(
+                matches!(err, ClientError::InvalidEndpoint(_)),
+                "expected InvalidEndpoint for {bad:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "grpc")]
+    #[test]
+    fn with_grpc_options_preserves_prior_bare_address_scheme_when_unset() {
+        use crate::config::GrpcBareAddressScheme;
+
+        let builder = ClientBuilder::new("127.0.0.1:50051")
+            .with_grpc_bare_address_scheme(GrpcBareAddressScheme::Http)
+            .with_grpc_options(
+                crate::GrpcOptions::new().with_send_compression(crate::GrpcCompression::Gzip),
+            );
+        assert_eq!(
+            builder.grpc_bare_address_scheme,
+            GrpcBareAddressScheme::Http
+        );
+
+        let overridden = builder.with_grpc_options(
+            crate::GrpcOptions::new().with_bare_address_scheme(GrpcBareAddressScheme::Https),
+        );
+        assert_eq!(
+            overridden.grpc_bare_address_scheme,
+            GrpcBareAddressScheme::Https
+        );
     }
 
     #[test]

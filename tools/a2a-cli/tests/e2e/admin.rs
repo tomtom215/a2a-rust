@@ -63,7 +63,7 @@ async fn run_with_env(args: &[&str], env: (&str, &str)) -> std::process::Output 
     let owned: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
     let (k, v) = (env.0.to_owned(), env.1.to_owned());
     tokio::task::spawn_blocking(move || {
-        Command::new(env!("CARGO_BIN_EXE_a2a"))
+        Command::new(env!("CARGO_BIN_EXE_a2a-rust-cli"))
             .args(&owned)
             .env(k, v)
             .output()

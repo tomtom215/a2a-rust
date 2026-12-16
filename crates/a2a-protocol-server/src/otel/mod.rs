@@ -52,7 +52,7 @@
 mod builder;
 mod control;
 mod global;
-mod instrument;
+pub(crate) mod instrument;
 #[cfg(feature = "otlp")]
 mod telemetry;
 
@@ -66,8 +66,7 @@ use crate::metrics::{ConnectionPoolStats, Metrics, RpcCall};
 
 pub use builder::OtelMetricsBuilder;
 pub(crate) use global::GlobalOtelMetrics;
-#[doc(hidden)]
-pub use instrument::GlobalInstrument;
+pub(crate) use instrument::GlobalInstrument;
 #[cfg(feature = "otel-prometheus")]
 pub use telemetry::PrometheusScrape;
 #[cfg(feature = "otlp")]

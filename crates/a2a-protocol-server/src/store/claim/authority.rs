@@ -44,6 +44,10 @@ const SELECT: &str = "SELECT id FROM a2a_claim_authority WHERE singleton = 1";
 
 /// Makes the database's identity if it has none, and reads it. For a store
 /// that keeps claims, after it made the claims table.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` while creating or querying `a2a_claim_authority`.
 #[cfg(feature = "sqlite")]
 pub async fn sqlite_establish(pool: &sqlx::SqlitePool) -> Result<Arc<str>, sqlx::Error> {
     sqlx::query(SQLITE_CREATE).execute(pool).await?;
@@ -56,6 +60,10 @@ pub async fn sqlite_establish(pool: &sqlx::SqlitePool) -> Result<Arc<str>, sqlx:
 }
 
 /// The identity beside the claims in this database, if it keeps both.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` while querying `sqlite_master` or `a2a_claim_authority`.
 #[cfg(feature = "sqlite")]
 pub async fn sqlite_read(pool: &sqlx::SqlitePool) -> Result<Option<Arc<str>>, sqlx::Error> {
     if !sqlx::query_scalar::<_, bool>(SQLITE_BOTH_HERE)

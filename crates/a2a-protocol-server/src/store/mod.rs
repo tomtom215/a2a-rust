@@ -53,11 +53,9 @@ pub const DEFAULT_POOL_SIZE: u32 = 10;
 #[cfg(feature = "postgres")]
 pub mod pg_migration;
 #[cfg(feature = "postgres")]
-#[doc(hidden)]
-pub mod pg_retry;
+pub(crate) mod pg_retry;
 #[cfg(feature = "postgres")]
-#[doc(hidden)]
-pub mod pg_schema;
+pub(crate) mod pg_schema;
 #[cfg(feature = "postgres")]
 pub mod postgres_store;
 

@@ -47,7 +47,7 @@ fn print_line<T: Serialize>(value: &T) -> Result<(), CliError> {
     Ok(())
 }
 
-/// `a2a card <url>`
+/// `a2a-rust-cli card <url>`
 ///
 /// Sends `--header` to the URL given, which is the host the caller named, and
 /// is bounded by `--timeout`, as discovery is for every other command.
@@ -82,7 +82,7 @@ fn send_params(args: &SendArgs) -> MessageSendParams {
     }
 }
 
-/// `a2a send <url> <text>`
+/// `a2a-rust-cli send <url> <text>`
 pub async fn send(opts: &GlobalOpts, args: &SendArgs) -> Result<(), CliError> {
     let (client, route) = connect(&args.url, opts).await?;
     let response = client
@@ -105,7 +105,7 @@ fn is_terminal(event: &StreamResponse) -> bool {
     }
 }
 
-/// `a2a stream <url> <text>`
+/// `a2a-rust-cli stream <url> <text>`
 ///
 /// Prints every event as one JSON line. Stops after the first terminal
 /// event, or when the agent closes the stream, whichever comes first — a
@@ -138,7 +138,7 @@ fn ends_subscription(event: &StreamResponse) -> bool {
     interrupted || is_terminal(event)
 }
 
-/// `a2a task subscribe <url> <task-id> [--from <event-id>]`
+/// `a2a-rust-cli task subscribe <url> <task-id> [--from <event-id>]`
 ///
 /// Prints every event as one JSON line, as `stream` does, and stops at a
 /// terminal or interrupted state. A stream cut before then fails with the
@@ -165,7 +165,7 @@ pub async fn task_subscribe(
     Ok(())
 }
 
-/// `a2a task get <url> <task-id>`
+/// `a2a-rust-cli task get <url> <task-id>`
 pub async fn task_get(opts: &GlobalOpts, url: &str, task_id: &str) -> Result<(), CliError> {
     let (client, route) = connect(url, opts).await?;
     let task = client
@@ -175,7 +175,7 @@ pub async fn task_get(opts: &GlobalOpts, url: &str, task_id: &str) -> Result<(),
     print_pretty(&task)
 }
 
-/// `a2a task cancel <url> <task-id>`
+/// `a2a-rust-cli task cancel <url> <task-id>`
 pub async fn task_cancel(opts: &GlobalOpts, url: &str, task_id: &str) -> Result<(), CliError> {
     let (client, route) = connect(url, opts).await?;
     let task = client
@@ -185,7 +185,7 @@ pub async fn task_cancel(opts: &GlobalOpts, url: &str, task_id: &str) -> Result<
     print_pretty(&task)
 }
 
-/// `a2a task list <url>`
+/// `a2a-rust-cli task list <url>`
 pub async fn task_list(opts: &GlobalOpts, args: &ListArgs) -> Result<(), CliError> {
     let (client, route) = connect(&args.url, opts).await?;
     let mut params = ListTasksParams::new();

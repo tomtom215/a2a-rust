@@ -105,8 +105,13 @@ pub enum GrpcBareAddressScheme {
     Http,
 }
 
+mod options;
 mod stream_defaults;
 
+#[cfg(feature = "grpc")]
+pub use options::GrpcOptions;
+pub(crate) use options::TlsMode;
+pub use options::{Timeouts, TlsOptions};
 pub use stream_defaults::{DEFAULT_STREAM_FIRST_EVENT_TIMEOUT, DEFAULT_STREAM_IDLE_TIMEOUT};
 
 // ── ClientConfig ──────────────────────────────────────────────────────────────

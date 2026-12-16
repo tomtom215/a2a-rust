@@ -47,13 +47,12 @@ impl ClientBuilder {
                  HttpPool::builder().with_tls_config(..), or drop one of the two"
             )));
         }
-        if self.connect_timeout_set {
-            return Err(ClientError::Config(
-                "ClientBuilder::with_connection_timeout and ClientBuilder::with_pool were both \
-                 called, but a pool has one connect timeout for every client that uses it: set \
-                 it with HttpPool::builder().with_connect_timeout(..), or drop one of the two"
-                    .into(),
-            ));
+        if let Some(setter) = self.connect_timeout_setter {
+            return Err(ClientError::Config(format!(
+                "ClientBuilder::{setter} and ClientBuilder::with_pool were both called, but a \
+                 pool has one connect timeout for every client that uses it: set it with \
+                 HttpPool::builder().with_connect_timeout(..), or drop one of the two"
+            )));
         }
         if self.http2_keep_alive.is_some() {
             return Err(ClientError::Config(
@@ -82,6 +81,35 @@ impl ClientBuilder {
         Ok(())
     }
 
+    /// Materializes a deferred [`TlsConfigBuilder`](crate::tls::TlsConfigBuilder)
+    /// supplied through [`ClientBuilder::with_tls_options`].
+    #[cfg(feature = "tls-rustls")]
+    fn materialize_tls_options(&mut self) -> ClientResult<()> {
+        if let Some(builder) = self.pending_tls_builder.take() {
+            self.config.tls =
+                crate::config::TlsConfig::Custom(std::sync::Arc::new(builder.build()?));
+        }
+        Ok(())
+    }
+
+    /// Validates gRPC-specific builder options before establishing a channel.
+    #[cfg(feature = "grpc")]
+    fn check_grpc_options(&self) -> ClientResult<()> {
+        if let Some((interval, timeout)) = self.grpc_keep_alive
+            && (interval.is_zero() || timeout.is_zero())
+        {
+            return Err(ClientError::Config(
+                "gRPC keep-alive interval and timeout must be non-zero".into(),
+            ));
+        }
+        if self.grpc_max_message_size == Some(0) {
+            return Err(ClientError::Config(
+                "gRPC max_message_size must be non-zero".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The gRPC transport's configuration, from what the builder was given.
     #[cfg(feature = "grpc")]
     fn grpc_transport_config(&self) -> crate::transport::grpc::GrpcTransportConfig {
@@ -94,7 +122,10 @@ impl ClientBuilder {
             // Keep the response-size ceiling consistent across transports:
             // a payload that fits the configured cap over JSON-RPC/REST
             // must not be rejected by gRPC's separate decode default.
-            .with_max_message_size(self.config.max_response_size)
+            .with_max_message_size(
+                self.grpc_max_message_size
+                    .unwrap_or(self.config.max_response_size),
+            )
             .with_bare_address_scheme(self.grpc_bare_address_scheme)
             .with_protocol_version(self.config.protocol_version);
         let grpc_config = match self.grpc_keep_alive {
@@ -213,8 +244,13 @@ impl ClientBuilder {
         self.check_binding_override(false)?;
         self.check_max_in_flight()?;
         self.check_http2_keep_alive()?;
+        #[cfg(feature = "grpc")]
+        self.check_grpc_options()?;
         #[cfg(feature = "tls-rustls")]
-        self.check_pool()?;
+        {
+            self.check_pool()?;
+            self.materialize_tls_options()?;
+        }
         self.check_balancing()?;
         self.send_extensions()?;
 
@@ -302,8 +338,13 @@ impl ClientBuilder {
         self.check_binding_override(false)?;
         self.check_max_in_flight()?;
         self.check_http2_keep_alive()?;
+        #[cfg(feature = "grpc")]
+        self.check_grpc_options()?;
         #[cfg(feature = "tls-rustls")]
-        self.check_pool()?;
+        {
+            self.check_pool()?;
+            self.materialize_tls_options()?;
+        }
         self.check_balancing()?;
         self.send_extensions()?;
 
@@ -697,6 +738,7 @@ impl ClientBuilder {
             ));
         }
         self.check_max_in_flight()?;
+        self.check_grpc_options()?;
         if self.balancing.is_some() {
             return Err(ClientError::Config(
                 "ClientBuilder::with_balancing balances the HTTP bindings (JSON-RPC, \

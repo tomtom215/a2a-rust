@@ -35,7 +35,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> Result<
         .map_err(|e| CliError::Failed(format!("{} is not {what}: {e}", path.display())))
 }
 
-/// `a2a card sign`: the card with one more signature, on stdout.
+/// `a2a-rust-cli card sign`: the card with one more signature, on stdout.
 pub fn card_sign(card: &Path, key: &Path, alg: SignAlg, kid: &str) -> Result<(), CliError> {
     let mut card: AgentCard = read_json(card, "an agent card")?;
     let key = read(key)?;
@@ -54,7 +54,7 @@ fn is_http_url(s: &str) -> bool {
     })
 }
 
-/// `a2a card verify`: `{"verified": true, ...}`, or exit 1.
+/// `a2a-rust-cli card verify`: `{"verified": true, ...}`, or exit 1.
 pub async fn card_verify(opts: &GlobalOpts, card: &str, jwks: &str) -> Result<(), CliError> {
     // `card` is shadowed by the parsed card below; the argument is needed again
     // for the host comparison.
@@ -107,7 +107,7 @@ pub async fn card_verify(opts: &GlobalOpts, card: &str, jwks: &str) -> Result<()
     }))
 }
 
-/// `a2a audit verify`: the chain report, and exit 1 unless intact.
+/// `a2a-rust-cli audit verify`: the chain report, and exit 1 unless intact.
 pub fn audit_verify(
     records: &Path,
     checkpoints: Option<&Path>,

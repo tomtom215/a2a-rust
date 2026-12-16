@@ -13,7 +13,7 @@
 //!
 //! | Module | Methods |
 //! |---|---|
-//! | [`crate::methods::send_message`] | `send_message`, `stream_message` |
+//! | [`crate::methods::send_message`] | `send_message`, `stream_message`, `send_text`, `stream_text`, `reply_text` |
 //! | [`crate::methods::tasks`] | `get_task`, `list_tasks`, `cancel_task`, `resubscribe` |
 //! | [`crate::methods::push_config`] | `create_push_config`, `get_push_config`, `list_push_configs`, `delete_push_config` |
 //! | [`crate::methods::extended_card`] | `get_authenticated_extended_card` |
@@ -122,8 +122,23 @@ impl A2aClient {
     }
 
     /// Discovers the agent's [`AgentCard`] at `base_url`
-    /// (`/.well-known/agent-card.json`) and connects an [`A2aClient`] using the
-    /// first supported interface in the card's §8.3.2 priority order.
+    /// (`/.well-known/agent-card.json`, or `base_url` directly if it already
+    /// points at a well-known card endpoint) and connects an [`A2aClient`]
+    /// using the highest mutually supported protocol version and first
+    /// supported interface in the card's §8.3.2 priority order.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use a2a_protocol_client::A2aClient;
+    ///
+    /// # async fn example() -> Result<(), a2a_protocol_client::error::ClientError> {
+    /// let client = A2aClient::connect("http://localhost:8080").await?;
+    /// let response = client.send_text("Hello, agent!").await?;
+    /// println!("{response:?}");
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// # Errors
     ///

@@ -39,7 +39,7 @@ gives you toward each, with the code that does it, and where it stops.
 | Accountability (Art. 5(2), 24(1)) | With `audit`: every call, run and task event, each approval, halt, erasure and legal hold, each with who did it | Partial | A purge or `erase_caller` run on a concrete store is on record only if you then call `record_erasure` on the audit log |
 | Access and portability (Art. 15, 20) | A caller lists and reads exactly its own tasks and webhooks; you export a tenant's audit chain | Partial | Nothing gathers what the server holds about one person |
 | Accuracy and rectification (Art. 5(1)(d), 16) | A stored part that was altered fails the read; inaccurate data can be erased | Partial | Nothing corrects a stored task: the protocol has no edit method, and the event log keeps the events as first written |
-| Restriction and objection (Art. 18, 21) | An interceptor can refuse a caller; tokens can be revoked; `RequestHandler::halt` stops a single job (`HaltScope::root`), a tenant, or the whole server — in-process or via the opt-in authenticated `/admin/v1/halts` control plane (`a2a halt`); a legal hold keeps an audit chain from purge | Partial | No store can mark one person's data as restricted. A refusal is built per caller, and halts act on a job root, a tenant, or the whole server rather than on one data subject across jobs |
+| Restriction and objection (Art. 18, 21) | An interceptor can refuse a caller; tokens can be revoked; `RequestHandler::halt` stops a single job (`HaltScope::root`), a tenant, or the whole server — in-process or via the opt-in authenticated `/admin/v1/halts` control plane (`a2a-rust-cli halt`); a legal hold keeps an audit chain from purge | Partial | No store can mark one person's data as restricted. A refusal is built per caller, and halts act on a job root, a tenant, or the whole server rather than on one data subject across jobs |
 
 The rows below are yours, and the SDK offers a mechanism or evidence toward
 each:
@@ -67,7 +67,7 @@ each:
   33 to 35). The audit trail logs operations, not the record Art. 30 describes.
   The [Security](../deployment/security.md) chapter and this map are inputs to
   your assessment, not substitutes for it. The audit chain, verified with
-  `AuditLog::verify` or offline with `a2a audit verify`, shows an edited,
+  `AuditLog::verify` or offline with `a2a-rust-cli audit verify`, shows an edited,
   deleted or reordered record, but nothing raises an alert.
 - **Backup and testing** (Art. 32(1)(c), (d)). The SDK has no backup of its own.
   The SDK's own measures are tested on every pull request (fuzzing, mutation
