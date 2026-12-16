@@ -12,12 +12,12 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rus
 
 ```toml
 [dependencies]
-a2a-protocol-server = "0.16"
-a2a-protocol-types = "0.16"
+a2a-protocol-server = "0.17"
+a2a-protocol-types = "0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
-*`0.16` is the latest published release on [crates.io](https://crates.io/crates/a2a-protocol-server); `main` prepares `0.17`. Optional audit, swarm, tool-loop, and skills extensions live in standalone crates (`a2a-audit`, `a2a-swarm`, `a2a-tool-loop`, `a2a-skills`) and are also re-exported by `a2a-protocol-sdk`.*
+*Optional audit, swarm, tool-loop, and skills extensions live in standalone crates (`a2a-audit`, `a2a-swarm`, `a2a-tool-loop`, `a2a-skills`) and are also re-exported by `a2a-protocol-sdk`.*
 
 ## Quick Start
 

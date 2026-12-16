@@ -12,8 +12,8 @@ checks that it covers the version being tagged.)
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.16.x  | :white_check_mark: |
-| < 0.16  | :x:                |
+| 0.17.x  | :white_check_mark: |
+| < 0.17  | :x:                |
 
 ### How long a line is supported
 

@@ -11,7 +11,7 @@ against the current crates by `a2a-book-tests`; the "before" blocks are fenced
 as `text` because they no longer compile, which is the point.
 
 The newest minor boundary covered is 0.16 → 0.17, whose breaking section is under
-`## [Unreleased]` in
+`## [0.17.0]` in
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md).
 A test, `book-tests/tests/upgrading_guide.rs`, fails when the changelog calls a
 release from 0.7 on breaking and this page has no `## X.Y → X.Z` section for

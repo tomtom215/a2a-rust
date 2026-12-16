@@ -16,8 +16,6 @@ a2a-protocol-extensions = "0.17"
 a2a-protocol-types = "0.17"
 ```
 
-*Preparing for first crates.io publication in `0.17`; from `main`, use `{ git = "https://github.com/tomtom215/a2a-rust" }`.*
-
 ## Quick Start
 
 ```rust

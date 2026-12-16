@@ -15,8 +15,6 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rus
 a2a-protocol-telemetry = "0.17"
 ```
 
-*Preparing for first crates.io publication in `0.17`; from `main`, use `{ git = "https://github.com/tomtom215/a2a-rust" }`.*
-
 ## Quick Start
 
 ```rust,no_run

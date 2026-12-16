@@ -15,7 +15,7 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rus
 a2a-swarm = "0.17"
 ```
 
-*Preparing for first crates.io publication in `0.17`; from `main`, use `{ git = "https://github.com/tomtom215/a2a-rust" }`. Also re-exported at `a2a_protocol_sdk::swarm`.*
+*Also re-exported at `a2a_protocol_sdk::swarm`.*
 
 ## Quick Start
 

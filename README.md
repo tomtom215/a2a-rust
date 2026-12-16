@@ -28,11 +28,9 @@ Pure-Rust (no OpenSSL, `#![forbid(unsafe_code)]`) implementation of the [**Agent
 
 ```toml
 [dependencies]
-a2a-protocol-sdk = "0.16"
+a2a-protocol-sdk = "0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
-
-*`0.16` is the latest published release on [crates.io](https://crates.io/crates/a2a-protocol-sdk); `main` prepares `0.17` (`a2a-protocol-sdk = { git = "https://github.com/tomtom215/a2a-rust" }`).*
 
 ```rust,no_run
 use std::sync::Arc;

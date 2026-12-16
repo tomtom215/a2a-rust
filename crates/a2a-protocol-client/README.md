@@ -12,12 +12,10 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rus
 
 ```toml
 [dependencies]
-a2a-protocol-client = "0.16"
-a2a-protocol-types = "0.16"
+a2a-protocol-client = "0.17"
+a2a-protocol-types = "0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
-
-*`0.16` is the latest published release on [crates.io](https://crates.io/crates/a2a-protocol-client); `main` prepares `0.17`.*
 
 ## Quick Start
 

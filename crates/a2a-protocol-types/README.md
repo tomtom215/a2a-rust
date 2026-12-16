@@ -12,11 +12,9 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rus
 
 ```toml
 [dependencies]
-a2a-protocol-types = "0.16"
+a2a-protocol-types = "0.17"
 serde_json = "1"
 ```
-
-*`0.16` is the latest published release on [crates.io](https://crates.io/crates/a2a-protocol-types); `main` prepares `0.17`.*
 
 ## Quick Start
 

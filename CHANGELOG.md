@@ -15,7 +15,11 @@ For releases prior to `0.15.0` (`0.2.0` through `0.14.1`), see the
 
 ## [Unreleased]
 
-Changes on `main` preparing the `0.17.0` release (latest published tag: `v0.16.0`).
+---
+
+## [0.17.0] - 2026-12-28
+
+Post-quantum cryptography (`aws-lc-rs` default, hybrid PQ TLS 1.3, RFC 9964 `ML-DSA`), modular 11-crate publishable workspace, pure-Rust hermetic protobuf codegen, opt-in `v0.3` compatibility & early `v1.1` preview, zero-DOM gRPC performance, enterprise AuthN/OBO/Standard Webhooks, and fail-closed multi-tenant isolation & GDPR control plane.
 
 ### Upgrading
 
@@ -153,6 +157,19 @@ Changes on `main` preparing the `0.17.0` release (latest published tag: `v0.16.0
 - Eliminated potential remote panics on malformed `ListTasks`,
   `SubscribeToTask`, OAuth2 inputs, `Jwk` key slices, and `Instant + Duration`
   arithmetic.
+- Aligned gRPC `google.rpc.ErrorInfo` standard reasons (`INVALID_PARAMS`,
+  `INVALID_REQUEST`, `PARSE_ERROR`, `METHOD_NOT_FOUND`, `INTERNAL_ERROR`) with
+  the HTTP+JSON binding while preserving auth/operational status overrides and
+  metadata deduplication.
+- Canonicalized protobuf RFC 3339 timestamps to 0/3/6/9 fractional digits
+  (`0001..=9999` UTC bounds) so signed artifact provenance verifies identically
+  across JSON-RPC, REST, and gRPC round-trips.
+- Serialized all 10 proto `int64` generation fields as canonical `ProtoJSON`
+  decimal strings (while continuing to accept both JSON strings and integers on
+  input) across wire types, REST subscribe requests, and SQL stores.
+- Disabled the unused default `chrono` feature of `rmcp` in standalone
+  `examples/mcp-agent` and `examples/mcp-bridge` and resolved remaining
+  `--no-default-features` Clippy lints.
 
 ### Security
 

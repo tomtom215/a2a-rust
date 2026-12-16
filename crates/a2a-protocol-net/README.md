@@ -15,7 +15,7 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rus
 a2a-protocol-net = "0.17"
 ```
 
-*Preparing for first crates.io publication in `0.17`; from `main`, use `{ git = "https://github.com/tomtom215/a2a-rust" }`. Most applications use `a2a-protocol-client`, `a2a-protocol-server`, or `a2a-protocol-sdk` directly.*
+*Most applications use `a2a-protocol-client`, `a2a-protocol-server`, or `a2a-protocol-sdk` directly.*
 
 ## Quick Start
 

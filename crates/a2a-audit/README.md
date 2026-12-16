@@ -16,7 +16,7 @@ a2a-audit = "0.17"
 a2a-protocol-server = "0.17"
 ```
 
-*Preparing for first crates.io publication in `0.17`; from `main`, use `{ git = "https://github.com/tomtom215/a2a-rust" }`. Also re-exported via `a2a-protocol-sdk` (`audit` or `audit-ring` feature).*
+*Also re-exported via `a2a-protocol-sdk` (`audit` or `audit-ring` feature).*
 
 ## Quick Start
 

@@ -12,11 +12,11 @@ Part of [a2a-rust](https://github.com/tomtom215/a2a-rust) — an independent Rus
 
 ```toml
 [dependencies]
-a2a-protocol-sdk = "0.16"
+a2a-protocol-sdk = "0.17"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
-*`0.16` is the latest published release on [crates.io](https://crates.io/crates/a2a-protocol-sdk); `main` prepares `0.17`. Local-network mDNS discovery (`a2a-protocol-discovery`) is unpublished and not re-exported here.*
+*Local-network mDNS discovery (`a2a-protocol-discovery`) is unpublished and not re-exported here.*
 
 ## Quick Start
 
