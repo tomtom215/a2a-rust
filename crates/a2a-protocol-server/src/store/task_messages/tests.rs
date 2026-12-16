@@ -54,6 +54,43 @@ fn prepare_append_zero_max_messages_clears_existing() {
     assert!(prepared.messages.is_empty());
 }
 
+#[test]
+fn task_envelope_serializes_generation_as_canonical_protojson_string() {
+    for gen_val in [0_i64, -1, 42, i64::MIN, i64::MAX] {
+        let mut task = working_task("t-gen");
+        task.generation = Some(gen_val);
+        let expected = serde_json::Value::String(gen_val.to_string());
+        #[cfg(feature = "sqlite")]
+        {
+            let (raw, _) = serialize_task_for_save_string(&task).unwrap();
+            let val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                val["generation"], expected,
+                "SQLite save TaskEnvelope must serialize generation as ProtoJSON string: {val}"
+            );
+            let roundtrip: Task = serde_json::from_str(&raw).unwrap();
+            assert_eq!(roundtrip.generation, Some(gen_val));
+
+            let raw_append = serialize_task_for_append_string(&task).unwrap();
+            let val_append: serde_json::Value = serde_json::from_str(&raw_append).unwrap();
+            assert_eq!(val_append["generation"], expected);
+        }
+        #[cfg(feature = "postgres")]
+        {
+            let (val, _) = serialize_task_for_save_value(&task).unwrap();
+            assert_eq!(
+                val["generation"], expected,
+                "Postgres save TaskEnvelope must serialize generation as ProtoJSON string: {val}"
+            );
+            let roundtrip: Task = serde_json::from_value(val).unwrap();
+            assert_eq!(roundtrip.generation, Some(gen_val));
+
+            let val_append = serialize_task_for_append_value(&task).unwrap();
+            assert_eq!(val_append["generation"], expected);
+        }
+    }
+}
+
 /// Shared behavioral suite verifying exact `HistoryLimit::trim` parity,
 /// `list(history_length)`, terminal refusal rollback, and fence rollback.
 async fn verify_history_contract(store: &dyn TaskStore, prefix: &str) {

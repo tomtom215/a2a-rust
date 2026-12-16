@@ -1548,8 +1548,10 @@ async fn boundary_values_quoted_int64_rest_push_version_and_v10_to_v11_subscribe
         .as_str()
         .unwrap()
         .to_owned();
-    let cur_gen = created_json["result"]["task"]["generation"]
-        .as_i64()
+    let cur_gen: i64 = created_json["result"]["task"]["generation"]
+        .as_str()
+        .expect("ProtoJSON int64 generation must serialize as a canonical decimal string")
+        .parse()
         .unwrap();
     assert!(cur_gen >= 3);
     assert!(
@@ -1631,7 +1633,10 @@ async fn boundary_values_quoted_int64_rest_push_version_and_v10_to_v11_subscribe
     )
     .await;
     let rpc_zero_v: serde_json::Value = serde_json::from_str(&rpc_zero).unwrap();
-    assert_eq!(rpc_zero_v["result"]["generation"].as_i64(), Some(cur_gen));
+    assert_eq!(
+        rpc_zero_v["result"]["generation"].as_str(),
+        Some(cur_gen.to_string().as_str())
+    );
     assert!(
         rpc_zero_v["result"]["artifacts"]
             .as_array()

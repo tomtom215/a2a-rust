@@ -320,7 +320,7 @@ empty string, so a peer's task may arrive without the key; it parses
 as an empty id rather than failing the whole response."""
 
 [messages.Task.fields.generation]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.Task.fields.updated_at]
 aliases = ["updated_at"]
@@ -340,7 +340,7 @@ The [`Debug`] implementation redacts entry payloads so prompts and PII cannot
 leak into logs via `{:?}`."""
 
 [messages.TimelineEntry.fields.generation]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.TimelineEntry.oneofs.entry]
 path = "task::TimelineEntryContent"
@@ -420,11 +420,11 @@ server-side event processors drop empty-parts artifacts explicitly."""
 
 [messages.Artifact.fields.start_generation]
 aliases = ["start_generation"]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.Artifact.fields.end_generation]
 aliases = ["end_generation"]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.Artifact.fields.updated_at]
 aliases = ["updated_at"]
@@ -449,7 +449,7 @@ aliases = ["context_id"]
 why = "the context id newtype"
 
 [messages.TaskMessageUpdateEvent.fields.generation]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.TaskStatusUpdateEvent]
 derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
@@ -471,7 +471,7 @@ aliases = ["context_id"]
 why = "the context id newtype"
 
 [messages.TaskStatusUpdateEvent.fields.generation]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.TaskArtifactUpdateEvent]
 derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
@@ -496,7 +496,7 @@ why = "the context id newtype"
 aliases = ["last_chunk"]
 
 [messages.TaskArtifactUpdateEvent.fields.generation]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.StreamError]
 derives = ["Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
@@ -542,7 +542,7 @@ aliases = ["return_immediately"]
 
 [messages.SendMessageConfiguration.fields.if_generation_match]
 aliases = ["if_generation_match"]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.SendMessageConfiguration.fields.task_view]
 aliases = ["task_view"]
@@ -589,7 +589,7 @@ why = "a history length counts messages; u32 refuses a negative one at parse tim
 
 [messages.GetTaskRequest.fields.current_generation]
 aliases = ["current_generation"]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.SubscribeToTaskRequest]
 derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]
@@ -597,7 +597,7 @@ attrs = ["#[non_exhaustive]"]
 
 [messages.SubscribeToTaskRequest.fields.last_seen_generation]
 aliases = ["last_seen_generation"]
-serde = ["default", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
+serde = ["default", "serialize_with = \"crate::serde_helpers::serialize_opt_proto_i64\"", "deserialize_with = \"crate::serde_helpers::deserialize_opt_proto_i64\""]
 
 [messages.CancelTaskRequest]
 derives = ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"]

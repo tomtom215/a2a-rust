@@ -48,6 +48,7 @@ pub struct SendMessageConfiguration {
         alias = "if_generation_match",
         skip_serializing_if = "Option::is_none",
         default,
+        serialize_with = "crate::serde_helpers::serialize_opt_proto_i64",
         deserialize_with = "crate::serde_helpers::deserialize_opt_proto_i64"
     )]
     pub if_generation_match: Option<i64>,
@@ -158,6 +159,7 @@ pub struct TaskQueryParams {
         alias = "current_generation",
         skip_serializing_if = "Option::is_none",
         default,
+        serialize_with = "crate::serde_helpers::serialize_opt_proto_i64",
         deserialize_with = "crate::serde_helpers::deserialize_opt_proto_i64"
     )]
     pub current_generation: Option<i64>,
@@ -291,6 +293,7 @@ pub struct TaskIdParams {
         alias = "last_seen_generation",
         skip_serializing_if = "Option::is_none",
         default,
+        serialize_with = "crate::serde_helpers::serialize_opt_proto_i64",
         deserialize_with = "crate::serde_helpers::deserialize_opt_proto_i64"
     )]
     pub last_seen_generation: Option<i64>,

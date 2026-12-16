@@ -253,7 +253,7 @@ impl SqliteTaskStore {
                     .bind(crate::store::applied::current_for_sql())
                     .bind(crate::store::claim::current_fence())
                     .bind(task.generation)
-                    .bind(task.generation)
+                    .bind(task.generation.map(|g| g.to_string()))
                     .bind(task.updated_at.as_deref())
                     .bind(&entry_arr)
                     .execute(&self.pool)
@@ -270,7 +270,7 @@ impl SqliteTaskStore {
                     .bind(crate::store::applied::current_for_sql())
                     .bind(crate::store::claim::current_fence())
                     .bind(task.generation)
-                    .bind(task.generation)
+                    .bind(task.generation.map(|g| g.to_string()))
                     .bind(task.updated_at.as_deref())
                     .bind(&entry_arr)
                     .bind(prior_len)
@@ -370,10 +370,10 @@ impl SqliteTaskStore {
                 .bind(artifact.id.0.as_str())
                 .bind(&fence)
                 .bind(task.generation)
-                .bind(task.generation)
+                .bind(task.generation.map(|g| g.to_string()))
                 .bind(task.updated_at.as_deref())
                 .bind(&updated_ts)
-                .bind(artifact.end_generation)
+                .bind(artifact.end_generation.map(|g| g.to_string()))
                 .bind(artifact.updated_at.as_deref())
                 .execute(&self.pool)
                 .await
@@ -394,13 +394,15 @@ impl SqliteTaskStore {
             .bind(&fence)
             .bind(task.generation)
             .bind(&updated_ts);
-        if let Some(generation) = task.generation {
+        let gen_str = task.generation.map(|g| g.to_string());
+        if let Some(generation) = gen_str.as_deref() {
             query = query.bind(generation);
         }
         if let Some(ts) = task.updated_at.as_deref() {
             query = query.bind(ts);
         }
-        if let Some(end_gen) = artifact.end_generation {
+        let end_gen_str = artifact.end_generation.map(|g| g.to_string());
+        if let Some(end_gen) = end_gen_str.as_deref() {
             query = query.bind(end_gen);
         }
         if let Some(ts) = artifact.updated_at.as_deref() {
@@ -446,7 +448,7 @@ impl SqliteTaskStore {
                 .bind(applied)
                 .bind(&fence)
                 .bind(task.generation)
-                .bind(task.generation)
+                .bind(task.generation.map(|g| g.to_string()))
                 .bind(task.updated_at.as_deref())
                 .bind(&updated_ts)
                 .execute(&self.pool)
@@ -463,7 +465,7 @@ impl SqliteTaskStore {
                 .bind(applied)
                 .bind(&fence)
                 .bind(task.generation)
-                .bind(task.generation)
+                .bind(task.generation.map(|g| g.to_string()))
                 .bind(task.updated_at.as_deref())
                 .bind(&updated_ts)
                 .execute(&self.pool)

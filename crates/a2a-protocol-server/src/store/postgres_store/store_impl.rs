@@ -280,7 +280,10 @@ impl TaskRepository for PostgresTaskStore {
             let mut patch = serde_json::Map::new();
             patch.insert("status".to_owned(), status);
             if let Some(generation) = task.generation {
-                patch.insert("generation".to_owned(), serde_json::json!(generation));
+                patch.insert(
+                    "generation".to_owned(),
+                    serde_json::Value::String(generation.to_string()),
+                );
             }
             if let Some(updated_at) = task.updated_at.as_deref() {
                 patch.insert("updatedAt".to_owned(), serde_json::json!(updated_at));

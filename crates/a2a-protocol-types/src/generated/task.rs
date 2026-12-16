@@ -133,6 +133,7 @@ pub struct Task {
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
+        serialize_with = "crate::serde_helpers::serialize_opt_proto_i64",
         deserialize_with = "crate::serde_helpers::deserialize_opt_proto_i64"
     )]
     pub generation: Option<i64>,
@@ -211,6 +212,7 @@ pub struct TimelineEntry {
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
+        serialize_with = "crate::serde_helpers::serialize_opt_proto_i64",
         deserialize_with = "crate::serde_helpers::deserialize_opt_proto_i64"
     )]
     pub generation: Option<i64>,

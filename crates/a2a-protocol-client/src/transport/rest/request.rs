@@ -623,7 +623,10 @@ impl RestTransport {
                 struct SubscribeBody<'a> {
                     #[serde(skip_serializing_if = "Option::is_none")]
                     tenant: Option<&'a str>,
-                    #[serde(skip_serializing_if = "Option::is_none")]
+                    #[serde(
+                        skip_serializing_if = "Option::is_none",
+                        serialize_with = "a2a_protocol_types::serde_helpers::serialize_opt_proto_i64"
+                    )]
                     last_seen_generation: Option<i64>,
                 }
 
@@ -1582,5 +1585,33 @@ mod tests {
         let value = result.unwrap();
         assert_eq!(value["status"], "ok");
         assert_eq!(value["data"], 42);
+    }
+
+    #[tokio::test]
+    async fn subscribe_post_body_serializes_last_seen_generation_as_protojson_string() {
+        use a2a_protocol_types::params::TaskIdParams;
+        use http_body_util::BodyExt as _;
+
+        let transport = RestTransport::new("http://localhost:8080").unwrap();
+        for gen_val in [0_i64, -1, i64::MIN, i64::MAX] {
+            let req = transport
+                .build_typed_request_with_method_override(
+                    &crate::transport::TypedRequest::SubscribeToTask(
+                        TaskIdParams::new("t1").with_last_seen_generation(gen_val),
+                    ),
+                    &HashMap::new(),
+                    true,
+                    &[],
+                    Some(HttpMethod::Post),
+                )
+                .expect("build subscribe request");
+            let bytes = req.into_body().collect().await.unwrap().to_bytes();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                json["lastSeenGeneration"],
+                serde_json::Value::String(gen_val.to_string()),
+                "REST POST SubscribeToTask must emit ProtoJSON decimal string for {gen_val}, got: {json}"
+            );
+        }
     }
 }

@@ -186,7 +186,10 @@ impl PostgresTaskStore {
         };
         let mut art_patch = serde_json::Map::new();
         if let Some(end_gen) = artifact.end_generation {
-            art_patch.insert("endGeneration".to_owned(), serde_json::Value::from(end_gen));
+            art_patch.insert(
+                "endGeneration".to_owned(),
+                serde_json::Value::String(end_gen.to_string()),
+            );
         }
         if let Some(ref ts) = artifact.updated_at {
             art_patch.insert("updatedAt".to_owned(), serde_json::Value::from(ts.as_str()));
@@ -195,7 +198,10 @@ impl PostgresTaskStore {
 
         let mut task_patch = serde_json::Map::new();
         if let Some(generation) = task.generation {
-            task_patch.insert("generation".to_owned(), serde_json::Value::from(generation));
+            task_patch.insert(
+                "generation".to_owned(),
+                serde_json::Value::String(generation.to_string()),
+            );
         }
         if let Some(ref ts) = task.updated_at {
             task_patch.insert("updatedAt".to_owned(), serde_json::Value::from(ts.as_str()));
@@ -258,7 +264,10 @@ impl PostgresTaskStore {
         };
         let mut task_patch = serde_json::Map::new();
         if let Some(generation) = task.generation {
-            task_patch.insert("generation".to_owned(), serde_json::Value::from(generation));
+            task_patch.insert(
+                "generation".to_owned(),
+                serde_json::Value::String(generation.to_string()),
+            );
         }
         if let Some(ref ts) = task.updated_at {
             task_patch.insert("updatedAt".to_owned(), serde_json::Value::from(ts.as_str()));

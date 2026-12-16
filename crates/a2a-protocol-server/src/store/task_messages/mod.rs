@@ -128,7 +128,10 @@ struct TaskEnvelope<'a> {
     history: Option<&'a [Message]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<&'a serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "a2a_protocol_types::serde_helpers::serialize_opt_proto_i64"
+    )]
     generation: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     timeline: Option<&'a [TimelineEntry]>,
