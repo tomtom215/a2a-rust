@@ -12,8 +12,7 @@ rust-version = "1.94"
 license      = "Apache-2.0"
 
 # Standalone: kept outside the root workspace so `rig-core`, `rmcp`, and
-# `schemars` (which pull in `chrono` and `reqwest`) do not unify into
-# workspace builds.
+# `schemars` (which pull in `reqwest`) do not unify into workspace builds.
 [workspace]
 resolver = "3"
 
@@ -43,10 +42,15 @@ rig-core = "0.42"
 
 # rmcp — the official Rust MCP SDK (github.com/modelcontextprotocol/rust-sdk).
 #
-# `client` for the agent, `server` (a default) for the bundled tool server,
-# `transport-child-process` for the stdio spawn a real MCP client does, and
-# `transport-io` so the server can speak over its own stdin/stdout.
-rmcp = { version = "3.4", features = [
+# Disable the unused default `chrono` feature (avoiding the unmaintained
+# `chrono` advisory RUSTSEC-2026-0543) while keeping `base64`, `macros`, and
+# `server` for the bundled tool server, `client` for the agent,
+# `transport-child-process` for stdio spawning, and `transport-io` for the
+# server's own stdin/stdout.
+rmcp = { version = "3.4", default-features = false, features = [
+    "base64",
+    "macros",
+    "server",
     "client",
     "transport-child-process",
     "transport-io",

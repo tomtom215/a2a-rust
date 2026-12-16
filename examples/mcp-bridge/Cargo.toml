@@ -11,8 +11,8 @@ edition      = "2024"
 rust-version = "1.94"
 license      = "Apache-2.0"
 
-# Standalone: kept outside the root workspace so `rmcp` (which pulls in
-# `chrono`) does not unify into workspace builds.
+# Standalone: kept outside the root workspace so `rmcp` does not unify into
+# workspace builds.
 [workspace]
 resolver = "3"
 
@@ -35,10 +35,14 @@ tokio      = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros"
 hyper      = { version = ">=1.4, <2", features = ["client", "server", "http1", "http2"] }
 hyper-util = { version = ">=0.1.6, <0.2", features = ["client", "client-legacy", "http1", "http2", "tokio", "server", "server-auto"] }
 
-# rmcp — the official Rust MCP SDK. `server` (a default) for the bridge,
-# `client` + `transport-child-process` for the demo driving it, and
-# `transport-io` for the bridge's own stdin/stdout.
-rmcp = { version = "3.4", features = [
+# rmcp — the official Rust MCP SDK. Disable the unused default `chrono`
+# feature (avoiding RUSTSEC-2026-0543) while keeping `base64`, `macros`, and
+# `server` for the bridge, `client` + `transport-child-process` for the demo
+# driving it, and `transport-io` for the bridge's own stdin/stdout.
+rmcp = { version = "3.4", default-features = false, features = [
+    "base64",
+    "macros",
+    "server",
     "client",
     "transport-child-process",
     "transport-io",
