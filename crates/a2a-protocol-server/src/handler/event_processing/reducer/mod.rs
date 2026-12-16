@@ -346,6 +346,7 @@ impl TaskReducer {
         let ts = update.artifact.updated_at.clone().unwrap_or_else(|| {
             a2a_protocol_types::monotonic_utc_now_iso8601(task.updated_at.as_deref())
         });
+        let ts = a2a_protocol_types::canonicalize_proto_rfc3339(&ts).unwrap_or(ts);
         let artifacts = task.artifacts.get_or_insert_with(Vec::new);
         let (effects, undo) =
             if let Some(index) = artifacts.iter().position(|a| a.id == update.artifact.id) {

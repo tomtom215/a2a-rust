@@ -343,6 +343,61 @@ const fn utc_fields(millis: i64) -> (u64, u64, u64, u64, u64, u64, u64) {
     (y - 2000, m, d, hh, mm, ss, millis % 1000)
 }
 
+/// Minimum valid `google.protobuf.Timestamp.seconds`: `0001-01-01T00:00:00Z`.
+pub(crate) const MIN_PROTO_TIMESTAMP_SECONDS: i64 = days_from_civil(1, 1, 1) * 86_400;
+
+/// Maximum valid `google.protobuf.Timestamp.seconds`: `9999-12-31T23:59:59Z`.
+pub(crate) const MAX_PROTO_TIMESTAMP_SECONDS: i64 = days_from_civil(10_000, 1, 1) * 86_400 - 1;
+
+/// Formats `(seconds, nanos)` as a canonical `ProtoJSON`
+/// `google.protobuf.Timestamp` RFC 3339 UTC string using `0`, `3`, `6`, or `9`
+/// fractional digits (e.g. `"2026-03-15T12:00:00Z"`,
+/// `"2026-03-15T12:00:00.530Z"`, `"2026-03-15T12:00:00.530100Z"`,
+/// `"2026-03-15T12:00:00.530100020Z"`).
+///
+/// `secs` must fall within `0001-01-01T00:00:00Z..=9999-12-31T23:59:59Z` and
+/// `nanos` within `0..1_000_000_000`.
+#[must_use]
+pub(crate) fn format_proto_rfc3339(secs: i64, nanos: u32) -> String {
+    use std::fmt::Write as _;
+    let clamped_secs = secs.clamp(MIN_PROTO_TIMESTAMP_SECONDS, MAX_PROTO_TIMESTAMP_SECONDS);
+    let (y, m, d, hh, mm, ss, _) = utc_fields(clamped_secs * 1000);
+    let nanos = nanos.min(999_999_999);
+    let mut out = format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}");
+    if nanos != 0 {
+        if nanos.is_multiple_of(1_000_000) {
+            let _ = write!(out, ".{:03}", nanos / 1_000_000);
+        } else if nanos.is_multiple_of(1_000) {
+            let _ = write!(out, ".{:06}", nanos / 1_000);
+        } else {
+            let _ = write!(out, ".{nanos:09}");
+        }
+    }
+    out.push('Z');
+    out
+}
+
+/// Canonicalizes an RFC 3339 timestamp string to the `ProtoJSON`
+/// `google.protobuf.Timestamp` UTC representation (`Z` suffix with `0`, `3`,
+/// `6`, or `9` fractional digits), preserving sub-millisecond precision up to
+/// nanoseconds.
+///
+/// Any string returned by this function is a strict fixed point of protobuf
+/// `Timestamp` round-trip conversion, so content signatures (such as artifact
+/// provenance) computed over JSON-RPC or REST verify identically after gRPC
+/// conversion.
+///
+/// Returns `None` if `s` is not a valid RFC 3339 timestamp within the
+/// `google.protobuf.Timestamp` range (`0001-01-01T00:00:00Z..=9999-12-31T23:59:59.999999999Z`).
+#[must_use]
+pub fn canonicalize_proto_rfc3339(s: &str) -> Option<String> {
+    let (secs, nanos) = parse_iso8601_to_unix_secs_nanos(s)?;
+    if !(MIN_PROTO_TIMESTAMP_SECONDS..=MAX_PROTO_TIMESTAMP_SECONDS).contains(&secs) {
+        return None;
+    }
+    Some(format_proto_rfc3339(secs, nanos))
+}
+
 /// Parses an RFC 3339 date-time (spec §5.6.1: ISO 8601, which RFC 3339
 /// profiles) into milliseconds since the Unix epoch.
 ///
@@ -359,8 +414,14 @@ const fn utc_fields(millis: i64) -> (u64, u64, u64, u64, u64, u64, u64) {
 /// `02-30`), and offsets without minutes so JSON and gRPC bindings agree
 /// strictly on valid RFC 3339 timestamps.
 #[must_use]
-#[allow(clippy::many_single_char_names)] // y/m/d/hh/mm/ss are the clearest names here.
 pub fn parse_iso8601_to_unix_millis(s: &str) -> Option<i64> {
+    let (secs, nanos) = parse_iso8601_to_unix_secs_nanos(s)?;
+    Some(secs * 1000 + i64::from(nanos / 1_000_000))
+}
+
+/// Parses an RFC 3339 date-time into `(unix_seconds, subsec_nanos)`.
+#[allow(clippy::many_single_char_names)] // y/m/d/hh/mm/ss are the clearest names here.
+fn parse_iso8601_to_unix_secs_nanos(s: &str) -> Option<(i64, u32)> {
     let b = s.as_bytes();
     let num = |at: usize, len: usize| -> Option<i64> {
         let digits = b.get(at..at + len)?;
@@ -386,30 +447,31 @@ pub fn parse_iso8601_to_unix_millis(s: &str) -> Option<i64> {
         return None;
     }
 
-    let (millis, rest) = fraction_millis(&b[19..])?;
+    let (nanos, rest) = fraction_nanos(&b[19..])?;
     let offset_minutes = offset_minutes(rest)?;
 
     // A leap second is read as the millisecond before the next minute.
     let leap = ss == 60;
-    let (ss, millis) = if leap { (59, 999) } else { (ss, millis) };
+    let (ss, nanos) = if leap { (59, 999_999_999) } else { (ss, nanos) };
     let local = days_from_civil(y, m, d) * 86_400 + hh * 3600 + mm * 60 + ss;
-    let total = (local - offset_minutes * 60) * 1000 + millis;
-    if !(MIN_MILLIS..=MAX_MILLIS).contains(&total) {
+    let secs = local - offset_minutes * 60;
+    let total_millis = secs * 1000 + i64::from(nanos / 1_000_000);
+    if !(MIN_MILLIS..=MAX_MILLIS).contains(&total_millis) {
         return None;
     }
     if leap {
         // Valid only where the next millisecond starts a month, in UTC.
-        let (_, _, d, hh, mm, ss, ms) = utc_fields(total + 1);
+        let (_, _, d, hh, mm, ss, ms) = utc_fields(total_millis + 1);
         if (d, hh, mm, ss, ms) != (1, 0, 0, 0, 0) {
             return None;
         }
     }
-    Some(total)
+    Some((secs, nanos))
 }
 
-/// `time-secfrac = "." 1*DIGIT`, if `rest` starts with one: its first three
-/// digits as milliseconds, and what follows it.
-fn fraction_millis(rest: &[u8]) -> Option<(i64, &[u8])> {
+/// `time-secfrac = "." 1*DIGIT`, if `rest` starts with one: its first nine
+/// digits as nanoseconds, and what follows it.
+fn fraction_nanos(rest: &[u8]) -> Option<(u32, &[u8])> {
     let Some(frac) = rest.strip_prefix(b".") else {
         return Some((0, rest));
     };
@@ -417,13 +479,24 @@ fn fraction_millis(rest: &[u8]) -> Option<(i64, &[u8])> {
     if len == 0 {
         return None;
     }
-    let millis = frac
+    let scales = [
+        100_000_000_u32,
+        10_000_000,
+        1_000_000,
+        100_000,
+        10_000,
+        1_000,
+        100,
+        10,
+        1,
+    ];
+    let nanos = frac
         .iter()
-        .zip([100, 10, 1])
+        .zip(scales)
         .take(len)
-        .map(|(digit, scale)| i64::from(digit - b'0') * scale)
+        .map(|(digit, scale)| u32::from(digit - b'0') * scale)
         .sum();
-    Some((millis, &frac[len..]))
+    Some((nanos, &frac[len..]))
 }
 
 /// `time-offset = "Z" / ("+" / "-") time-hour ":" time-minute`, the whole of
@@ -657,6 +730,83 @@ mod tests {
             parse_iso8601_to_unix_millis("2026-03-15T14:30:45.123Z"),
             Some(1_773_585_045_123)
         );
+    }
+
+    #[test]
+    fn canonicalize_proto_rfc3339_normalizes_fractions_and_offsets() {
+        for (raw, want) in [
+            ("2026-03-15T14:30:45Z", "2026-03-15T14:30:45Z"),
+            ("2026-03-15T14:30:45.000Z", "2026-03-15T14:30:45Z"),
+            ("2026-03-15T14:30:45.000000000Z", "2026-03-15T14:30:45Z"),
+            ("2026-03-15T14:30:45.5Z", "2026-03-15T14:30:45.500Z"),
+            ("2026-03-15T14:30:45.53Z", "2026-03-15T14:30:45.530Z"),
+            ("2026-03-15T14:30:45.530Z", "2026-03-15T14:30:45.530Z"),
+            ("2026-03-15T14:30:45.530000Z", "2026-03-15T14:30:45.530Z"),
+            ("2026-03-15T14:30:45.5301Z", "2026-03-15T14:30:45.530100Z"),
+            ("2026-03-15T14:30:45.530100Z", "2026-03-15T14:30:45.530100Z"),
+            (
+                "2026-03-15T14:30:45.53010002Z",
+                "2026-03-15T14:30:45.530100020Z",
+            ),
+            (
+                "2026-03-15T16:30:45.530100+02:00",
+                "2026-03-15T14:30:45.530100Z",
+            ),
+            ("2026-03-15t14:30:45.500z", "2026-03-15T14:30:45.500Z"),
+        ] {
+            assert_eq!(
+                super::canonicalize_proto_rfc3339(raw).as_deref(),
+                Some(want),
+                "raw={raw}"
+            );
+        }
+        assert_eq!(super::canonicalize_proto_rfc3339("not-a-timestamp"), None);
+    }
+
+    #[test]
+    fn canonicalize_proto_rfc3339_enforces_proto_timestamp_year_bounds_and_edges() {
+        // Pre-epoch, leap-day, non-UTC minute offsets, and >9 fractional digits.
+        for (raw, want) in [
+            ("1969-12-31T23:59:59.500Z", "1969-12-31T23:59:59.500Z"),
+            ("1969-12-31T23:59:59.000Z", "1969-12-31T23:59:59Z"),
+            ("1969-12-31T23:59:59.53Z", "1969-12-31T23:59:59.530Z"),
+            ("0001-01-01T00:00:00.000Z", "0001-01-01T00:00:00Z"),
+            ("0001-01-01T00:00:00.001Z", "0001-01-01T00:00:00.001Z"),
+            (
+                "9999-12-31T23:59:59.999999999Z",
+                "9999-12-31T23:59:59.999999999Z",
+            ),
+            ("2000-02-29T12:00:00.5Z", "2000-02-29T12:00:00.500Z"),
+            ("2026-03-15T05:30:00.500+05:30", "2026-03-15T00:00:00.500Z"),
+            (
+                "2026-03-15T12:00:00.1234567899Z",
+                "2026-03-15T12:00:00.123456789Z",
+            ),
+        ] {
+            assert_eq!(
+                super::canonicalize_proto_rfc3339(raw).as_deref(),
+                Some(want),
+                "raw={raw}"
+            );
+        }
+
+        // Year 0000 and offsets shifting outside 0001..=9999 UTC are illegal in
+        // google.protobuf.Timestamp and must return None so every Some output is
+        // guaranteed to round-trip protobuf Timestamp conversion.
+        for rejected in [
+            "0000-01-01T00:00:00Z",
+            "0000-06-15T12:00:00Z",
+            "0000-12-31T23:59:59.999999999Z",
+            "0001-01-01T00:00:00+02:00",
+            "9999-12-31T23:00:00-02:00",
+            "2100-02-29T12:00:00Z",
+        ] {
+            assert_eq!(
+                super::canonicalize_proto_rfc3339(rejected),
+                None,
+                "must reject out-of-range proto timestamp {rejected}"
+            );
+        }
     }
 
     #[test]

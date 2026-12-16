@@ -128,6 +128,7 @@ pub(super) fn apply_client_artifact_updates(
                         .as_deref()
                         .or(working.status.timestamp.as_deref()),
                 );
+                let ts = a2a_protocol_types::canonicalize_proto_rfc3339(&ts).unwrap_or(ts);
                 let start_gen = existing.start_generation.unwrap_or(next_gen);
                 // Preserve creator role across collaborative updates including
                 // `append: false` replacements.
@@ -185,6 +186,7 @@ pub(super) fn apply_client_artifact_updates(
                     .as_deref()
                     .or(working.status.timestamp.as_deref()),
             );
+            let ts = a2a_protocol_types::canonicalize_proto_rfc3339(&ts).unwrap_or(ts);
             ev.generation = Some(next_gen);
             ev.artifact.start_generation = Some(next_gen);
             ev.artifact.end_generation = Some(next_gen);

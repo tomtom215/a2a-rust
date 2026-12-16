@@ -483,6 +483,7 @@ impl InMemoryQueueWriter {
             }
             StreamResponse::ArtifactUpdate(a) => {
                 let ts = monotonic_timestamp(a.artifact.updated_at.as_deref(), floor);
+                let ts = a2a_protocol_types::canonicalize_proto_rfc3339(&ts).unwrap_or(ts);
                 let (start_gen, role, prev_parts) = state
                     .artifacts
                     .get(&a.artifact.id)

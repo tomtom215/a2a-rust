@@ -163,6 +163,12 @@ fn portable_artifact(artifact: &mut Artifact, at: &str) -> A2aResult<()> {
     unset_if_empty(&mut artifact.name);
     unset_if_empty(&mut artifact.description);
     unset_if_empty_list(&mut artifact.extensions);
+    if let Some(ts) = artifact.updated_at.as_deref()
+        && let Some(canonical) = a2a_protocol_types::canonicalize_proto_rfc3339(ts)
+        && canonical != ts
+    {
+        artifact.updated_at = Some(canonical);
+    }
     portable_parts(&mut artifact.parts, at)
 }
 

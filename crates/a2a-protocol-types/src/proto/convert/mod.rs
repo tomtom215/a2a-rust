@@ -156,12 +156,14 @@ pub(crate) fn i32_from_u32(v: u32, field: &'static str) -> Result<i32, ConvertEr
 // ── google.protobuf.Timestamp ⇄ RFC 3339 ────────────────────────────────────
 
 /// Minimum valid `google.protobuf.Timestamp.seconds`: `0001-01-01T00:00:00Z`.
-const MIN_TIMESTAMP_SECONDS: i64 = -62_135_596_800;
+const MIN_TIMESTAMP_SECONDS: i64 = crate::MIN_PROTO_TIMESTAMP_SECONDS;
 
 /// Maximum valid `google.protobuf.Timestamp.seconds`: `9999-12-31T23:59:59Z`.
-const MAX_TIMESTAMP_SECONDS: i64 = 253_402_300_799;
+const MAX_TIMESTAMP_SECONDS: i64 = crate::MAX_PROTO_TIMESTAMP_SECONDS;
 
-/// Formats a protobuf timestamp as an RFC 3339 UTC string.
+/// Formats a protobuf timestamp as a canonical `ProtoJSON` RFC 3339 UTC string
+/// using `0`, `3`, `6`, or `9` fractional digits (`Z`, `.mmmZ`, `.uuuuuuZ`, or
+/// `.nnnnnnnnnZ`).
 pub(crate) fn timestamp_to_rfc3339(
     ts: &prost_types::Timestamp,
     field: &'static str,
@@ -179,12 +181,7 @@ pub(crate) fn timestamp_to_rfc3339(
         .ok()
         .filter(|n| *n < 1_000_000_000)
         .ok_or_else(|| ConvertError::new(field, format!("nanos {} out of range", ts.nanos)))?;
-    let dt = time::OffsetDateTime::from_unix_timestamp(ts.seconds)
-        .map_err(|e| ConvertError::new(field, format!("seconds {} out of range: {e}", ts.seconds)))?
-        .replace_nanosecond(nanos)
-        .map_err(|e| ConvertError::new(field, format!("invalid nanosecond: {e}")))?;
-    dt.format(&time::format_description::well_known::Rfc3339)
-        .map_err(|e| ConvertError::new(field, format!("cannot format timestamp: {e}")))
+    Ok(crate::format_proto_rfc3339(ts.seconds, nanos))
 }
 
 /// Parses an RFC 3339 / ISO 8601 string into a protobuf timestamp.
@@ -530,6 +527,49 @@ mod tests {
             timestamp_to_rfc3339(&ts, "t").unwrap(),
             "2023-10-27T10:00:00.123Z"
         );
+    }
+
+    #[test]
+    fn timestamp_uses_canonical_protojson_0_3_6_9_fractional_digits() {
+        for (input, want) in [
+            ("2023-10-27T10:00:00Z", "2023-10-27T10:00:00Z"),
+            ("2023-10-27T10:00:00.000Z", "2023-10-27T10:00:00Z"),
+            ("2023-10-27T10:00:00.530Z", "2023-10-27T10:00:00.530Z"),
+            ("2023-10-27T10:00:00.500Z", "2023-10-27T10:00:00.500Z"),
+            ("2023-10-27T10:00:00.5Z", "2023-10-27T10:00:00.500Z"),
+            ("2023-10-27T10:00:00.010Z", "2023-10-27T10:00:00.010Z"),
+            ("2023-10-27T10:00:00.001Z", "2023-10-27T10:00:00.001Z"),
+            ("2023-10-27T10:00:00.530100Z", "2023-10-27T10:00:00.530100Z"),
+            ("2023-10-27T10:00:00.5301Z", "2023-10-27T10:00:00.530100Z"),
+            ("2023-10-27T10:00:00.000001Z", "2023-10-27T10:00:00.000001Z"),
+            (
+                "2023-10-27T10:00:00.530100020Z",
+                "2023-10-27T10:00:00.530100020Z",
+            ),
+            (
+                "2023-10-27T10:00:00.000000001Z",
+                "2023-10-27T10:00:00.000000001Z",
+            ),
+            ("1969-12-31T23:59:59.500Z", "1969-12-31T23:59:59.500Z"),
+            ("1969-12-31T23:59:59.000Z", "1969-12-31T23:59:59Z"),
+            ("1969-12-31T23:59:59.530Z", "1969-12-31T23:59:59.530Z"),
+            ("0001-01-01T00:00:00.500Z", "0001-01-01T00:00:00.500Z"),
+            ("2000-02-29T12:00:00.5Z", "2000-02-29T12:00:00.500Z"),
+            ("2026-03-15T05:30:00.530+05:30", "2026-03-15T00:00:00.530Z"),
+        ] {
+            let ts = rfc3339_to_timestamp(input, "t").unwrap();
+            let got = timestamp_to_rfc3339(&ts, "t").unwrap();
+            assert_eq!(got, want, "input={input}");
+            assert_eq!(
+                crate::canonicalize_proto_rfc3339(input).as_deref(),
+                Some(want),
+                "canonicalize_proto_rfc3339 must agree with proto round-trip for {input}"
+            );
+            // Canonical output must be a strict fixed point across repeated round-trips.
+            let ts2 = rfc3339_to_timestamp(&got, "t").unwrap();
+            assert_eq!(ts2, ts, "input={input}");
+            assert_eq!(timestamp_to_rfc3339(&ts2, "t").unwrap(), want);
+        }
     }
 
     #[test]
