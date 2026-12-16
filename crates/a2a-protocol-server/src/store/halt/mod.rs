@@ -326,6 +326,7 @@ pub fn scope_from_key(key: &str) -> Option<HaltScope> {
 /// Removing the row resumes.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 #[doc(hidden)]
+#[must_use]
 pub fn from_row(key: &str, reason: String, by: String, at_unix_ms: i64) -> StoredHalt {
     if let Some(scope) = scope_from_key(key) {
         return StoredHalt {

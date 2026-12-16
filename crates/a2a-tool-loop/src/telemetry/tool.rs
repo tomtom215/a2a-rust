@@ -83,11 +83,11 @@ pub struct GenAiSpan {
 impl GenAiSpan {
     /// Opens the span of one turn of `model` at `provider`, served at
     /// `server`.
+    #[cfg_attr(not(feature = "tracing"), allow(clippy::missing_const_for_fn))]
     #[cfg_attr(
-        not(feature = "tracing"),
-        allow(unused_variables, clippy::missing_const_for_fn)
+        any(not(feature = "tracing"), not(feature = "otel")),
+        allow(unused_variables)
     )]
-    #[cfg_attr(not(feature = "otel"), allow(unused_variables))]
     pub fn chat(
         provider: &str,
         model: &str,
@@ -143,11 +143,11 @@ impl GenAiSpan {
     /// otherwise be a new metric series and span name each time; it is
     /// `_OTHER` there, the conventions' value for one outside a known set,
     /// and stays as it was in the span's `gen_ai.tool.name`.
+    #[cfg_attr(not(feature = "tracing"), allow(clippy::missing_const_for_fn))]
     #[cfg_attr(
-        not(feature = "tracing"),
-        allow(unused_variables, clippy::missing_const_for_fn)
+        any(not(feature = "tracing"), not(feature = "otel")),
+        allow(unused_variables)
     )]
-    #[cfg_attr(not(feature = "otel"), allow(unused_variables))]
     pub fn tool(
         name: &str,
         known: bool,

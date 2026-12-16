@@ -1911,6 +1911,10 @@ impl JwtAuthInterceptor {
         self
     }
 
+    #[cfg_attr(
+        not(any(feature = "tls-rustls", feature = "grpc-tls")),
+        allow(clippy::unused_self)
+    )]
     fn peer_cert_der(&self, ctx: &CallContext) -> Option<Vec<u8>> {
         let direct = ctx.peer_certificate();
         #[cfg(any(feature = "tls-rustls", feature = "grpc-tls"))]
