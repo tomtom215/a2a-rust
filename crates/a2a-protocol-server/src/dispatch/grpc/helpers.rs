@@ -95,11 +95,11 @@ pub(super) fn request_headers<T>(
 /// Converts a [`ServerError`] into a tonic [`Status`].
 ///
 /// Per Section 5.4, each A2A error type maps to a specific gRPC status code.
-/// Per Section 10.6, A2A-specific errors additionally carry a
-/// `google.rpc.ErrorInfo` message in `status.details` with the
-/// `UPPER_SNAKE_CASE` reason and the `a2a-protocol.org` domain, so gRPC
-/// clients get the same machine-readable error identity as the JSON-RPC
-/// (`error.data`) and REST (`error.details`) bindings.
+/// Per Section 10.6, A2A-specific errors and standard JSON-RPC errors (when
+/// not overridden by an auth rejection or an operational `UNAVAILABLE` /
+/// `RESOURCE_EXHAUSTED` status) carry a `google.rpc.ErrorInfo` message in
+/// `status.details` with the `UPPER_SNAKE_CASE` reason and the
+/// `a2a-protocol.org` domain, matching the HTTP+JSON binding.
 ///
 /// A refused credential's challenge travels as `www-authenticate` metadata,
 /// as an HTTP `401` carries it as a header (spec §3.3.2: SHOULD include the
@@ -121,7 +121,21 @@ fn status_without_challenge(err: &ServerError) -> Status {
     use tonic_types::StatusExt as _;
     let a2a_err = err.to_a2a_error();
     let code = grpc_code(err, a2a_err.code);
-    let reason = a2a_err.code.a2a_reason();
+    let reason = a2a_err.code.a2a_reason().or_else(|| {
+        if err.auth_rejection().is_some()
+            || matches!(
+                code,
+                tonic::Code::Unauthenticated
+                    | tonic::Code::PermissionDenied
+                    | tonic::Code::Unavailable
+                    | tonic::Code::ResourceExhausted
+            )
+        {
+            None
+        } else {
+            crate::error::details::standard_reason(a2a_err.code)
+        }
+    });
     let retry_after = a2a_err.retry_after();
     let mut error_info_metadata = HashMap::<String, String>::new();
     let mut consumed_as_error_info = false;

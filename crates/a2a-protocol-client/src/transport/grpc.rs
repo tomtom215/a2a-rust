@@ -1662,7 +1662,17 @@ fn status_to_error(status: &tonic::Status) -> ClientError {
             use tonic_types::StatusExt as _;
             let code = status
                 .get_details_error_info()
-                .and_then(|info| a2a_protocol_types::ErrorCode::from_a2a_reason(&info.reason))
+                .and_then(|info| {
+                    a2a_protocol_types::ErrorCode::from_a2a_reason(&info.reason).or_else(|| {
+                        if info.domain.is_empty()
+                            || info.domain == a2a_protocol_types::error::A2A_ERROR_DOMAIN
+                        {
+                            standard_error_info_reason(&info.reason)
+                        } else {
+                            None
+                        }
+                    })
+                })
                 .unwrap_or_else(|| grpc_code_to_error_code(status.code()));
             let message = if status.code() == tonic::Code::Cancelled {
                 format!("gRPC call cancelled by the peer: {}", status.message())
@@ -1785,6 +1795,20 @@ fn marked_refusal(status: &tonic::Status) -> Option<ClientError> {
 /// `@type` of a `google.protobuf.Struct`, the detail an error's data
 /// travels in.
 const STRUCT_DETAIL_TYPE: &str = "type.googleapis.com/google.protobuf.Struct";
+
+/// Maps a standard JSON-RPC `google.rpc.ErrorInfo` reason in the
+/// `a2a-protocol.org` domain to its [`ErrorCode`](a2a_protocol_types::ErrorCode).
+fn standard_error_info_reason(reason: &str) -> Option<a2a_protocol_types::ErrorCode> {
+    use a2a_protocol_types::ErrorCode;
+    match reason {
+        "PARSE_ERROR" => Some(ErrorCode::ParseError),
+        "INVALID_REQUEST" => Some(ErrorCode::InvalidRequest),
+        "METHOD_NOT_FOUND" => Some(ErrorCode::MethodNotFound),
+        "INVALID_PARAMS" => Some(ErrorCode::InvalidParams),
+        "INTERNAL_ERROR" => Some(ErrorCode::InternalError),
+        _ => None,
+    }
+}
 
 /// `err` with the data a status's details carry (§5.1): a
 /// `google.protobuf.Struct` detail becomes `data`, as the REST transport
@@ -2444,6 +2468,83 @@ mod tests {
                 "unknown reason must fall back to code-based mapping"
             ),
             other => panic!("expected Protocol error, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn status_to_error_decodes_standard_error_info_reasons() {
+        use a2a_protocol_types::ErrorCode;
+        use tonic_types::StatusExt as _;
+
+        for (grpc_code, reason, want) in [
+            (
+                tonic::Code::InvalidArgument,
+                "PARSE_ERROR",
+                ErrorCode::ParseError,
+            ),
+            (
+                tonic::Code::InvalidArgument,
+                "INVALID_REQUEST",
+                ErrorCode::InvalidRequest,
+            ),
+            (
+                tonic::Code::InvalidArgument,
+                "INVALID_PARAMS",
+                ErrorCode::InvalidParams,
+            ),
+            (
+                tonic::Code::Unimplemented,
+                "METHOD_NOT_FOUND",
+                ErrorCode::MethodNotFound,
+            ),
+            (
+                tonic::Code::Internal,
+                "INTERNAL_ERROR",
+                ErrorCode::InternalError,
+            ),
+        ] {
+            let mut details = tonic_types::ErrorDetails::new();
+            details.set_error_info(
+                reason,
+                a2a_protocol_types::error::A2A_ERROR_DOMAIN,
+                std::collections::HashMap::<String, String>::new(),
+            );
+            let status = tonic::Status::with_error_details(grpc_code, "msg", details);
+            match GrpcTransport::status_to_error(&status) {
+                ClientError::Protocol(a2a) => assert_eq!(a2a.code, want, "{reason}"),
+                other => panic!("expected Protocol({want:?}) for {reason}, got: {other:?}"),
+            }
+        }
+
+        // Empty domain is accepted as a peer fallback for standard reasons.
+        let mut empty_domain = tonic_types::ErrorDetails::new();
+        empty_domain.set_error_info(
+            "PARSE_ERROR",
+            "",
+            std::collections::HashMap::<String, String>::new(),
+        );
+        let status = tonic::Status::with_error_details(
+            tonic::Code::InvalidArgument,
+            "empty domain",
+            empty_domain,
+        );
+        match GrpcTransport::status_to_error(&status) {
+            ClientError::Protocol(a2a) => assert_eq!(a2a.code, ErrorCode::ParseError),
+            other => panic!("expected Protocol(ParseError), got: {other:?}"),
+        }
+
+        // Foreign domain must not override code-based mapping.
+        let mut foreign = tonic_types::ErrorDetails::new();
+        foreign.set_error_info(
+            "PARSE_ERROR",
+            "example.com",
+            std::collections::HashMap::<String, String>::new(),
+        );
+        let status =
+            tonic::Status::with_error_details(tonic::Code::InvalidArgument, "foreign", foreign);
+        match GrpcTransport::status_to_error(&status) {
+            ClientError::Protocol(a2a) => assert_eq!(a2a.code, ErrorCode::InvalidParams),
+            other => panic!("expected Protocol(InvalidParams), got: {other:?}"),
         }
     }
 

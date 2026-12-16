@@ -127,7 +127,7 @@ fn a_refused_permission_maps_to_permission_denied() {
 // §10.6: A2A-specific errors carry google.rpc.ErrorInfo in status.details.
 
 /// §5.1: an error's `data` travels as the JSON bindings carry it, a
-/// `BadRequest` as itself; it was dropped.
+/// `BadRequest` as itself alongside its `INVALID_PARAMS` `ErrorInfo`.
 #[test]
 fn invalid_params_carry_their_field_violations() {
     use tonic_types::StatusExt as _;
@@ -138,6 +138,11 @@ fn invalid_params_carry_their_field_violations() {
     ));
     let status = server_error_to_status(&err);
     assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    let info = status
+        .get_details_error_info()
+        .expect("InvalidParams must carry google.rpc.ErrorInfo alongside BadRequest");
+    assert_eq!(info.reason, "INVALID_PARAMS");
+    assert_eq!(info.domain, a2a_protocol_types::error::A2A_ERROR_DOMAIN);
     let violations = status
         .get_details_bad_request()
         .expect("BadRequest")
@@ -192,21 +197,174 @@ fn every_a2a_reason_maps_to_error_info_detail() {
 }
 
 #[test]
-fn standard_errors_have_no_error_info_detail() {
+fn standard_errors_carry_error_info_detail_matching_rest() {
+    use a2a_protocol_types::error::{A2aError, ErrorCode};
     use tonic_types::StatusExt as _;
-    // InternalError and InvalidParams are standard JSON-RPC codes without
-    // an A2A reason — no ErrorInfo detail is attached.
-    for err in [
-        ServerError::Internal("oops".into()),
-        ServerError::InvalidParams("bad".into()),
-        ServerError::Overloaded("busy".into()),
-    ] {
+
+    let parse_err = ServerError::Serialization(
+        serde_json::from_str::<serde_json::Value>("{").expect_err("invalid json"),
+    );
+    let cases: Vec<(ServerError, tonic::Code, &str)> = vec![
+        (parse_err, tonic::Code::InvalidArgument, "PARSE_ERROR"),
+        (
+            ServerError::Protocol(A2aError::new(ErrorCode::InvalidRequest, "bad req")),
+            tonic::Code::InvalidArgument,
+            "INVALID_REQUEST",
+        ),
+        (
+            ServerError::PayloadTooLarge("too big".into()),
+            tonic::Code::InvalidArgument,
+            "INVALID_REQUEST",
+        ),
+        (
+            ServerError::MethodNotFound("Foo".into()),
+            tonic::Code::Unimplemented,
+            "METHOD_NOT_FOUND",
+        ),
+        (
+            ServerError::InvalidParams("bad".into()),
+            tonic::Code::InvalidArgument,
+            "INVALID_PARAMS",
+        ),
+        (
+            ServerError::InvalidField {
+                field: "artifactUpdates[0].artifact.artifactId".into(),
+                message: "artifact is owned by agent".into(),
+            },
+            tonic::Code::InvalidArgument,
+            "INVALID_PARAMS",
+        ),
+        (
+            ServerError::Internal("oops".into()),
+            tonic::Code::Internal,
+            "INTERNAL_ERROR",
+        ),
+    ];
+    for (err, want_code, want_reason) in cases {
         let status = server_error_to_status(&err);
-        assert!(
-            status.get_details_error_info().is_none(),
-            "standard error unexpectedly carried ErrorInfo: {err:?}"
+        assert_eq!(status.code(), want_code, "{err:?}");
+        let info = status
+            .get_details_error_info()
+            .unwrap_or_else(|| panic!("missing ErrorInfo {want_reason} for {err:?}"));
+        assert_eq!(info.reason, want_reason, "{err:?}");
+        assert_eq!(
+            info.domain,
+            a2a_protocol_types::error::A2A_ERROR_DOMAIN,
+            "{err:?}"
         );
     }
+}
+
+#[test]
+fn auth_and_operational_overrides_omit_standard_error_info() {
+    use a2a_protocol_types::error::A2aError;
+    use tonic_types::StatusExt as _;
+
+    // Credential refusals and operational/transport overrides
+    // (Unauthenticated, PermissionDenied, Overloaded, rate_limited, Halted,
+    // Unavailable) must not attach `INVALID_REQUEST` or `INTERNAL_ERROR`
+    // ErrorInfo details that could override their transport status.
+    for (err, want_code) in [
+        (
+            ServerError::Protocol(A2aError::unauthenticated("no token", "Bearer")),
+            tonic::Code::Unauthenticated,
+        ),
+        (
+            ServerError::Protocol(A2aError::permission_denied("forbidden")),
+            tonic::Code::PermissionDenied,
+        ),
+        (
+            ServerError::Overloaded("busy".into()),
+            tonic::Code::ResourceExhausted,
+        ),
+        (
+            ServerError::Protocol(A2aError::rate_limited(
+                "slow down",
+                std::time::Duration::from_secs(5),
+            )),
+            tonic::Code::ResourceExhausted,
+        ),
+        (
+            ServerError::Halted("incident".into()),
+            tonic::Code::Unavailable,
+        ),
+        (
+            ServerError::Protocol(A2aError::unavailable("db down")),
+            tonic::Code::Unavailable,
+        ),
+    ] {
+        let status = server_error_to_status(&err);
+        assert_eq!(status.code(), want_code, "{err:?}");
+        assert!(
+            status.get_details_error_info().is_none(),
+            "auth/operational error unexpectedly carried ErrorInfo: {err:?}"
+        );
+    }
+
+    // Retry-after overrides a standard InvalidParams into ResourceExhausted + RetryInfo
+    // without attaching INVALID_PARAMS ErrorInfo; auth rejection on InvalidParams
+    // likewise omits INVALID_PARAMS ErrorInfo.
+    let retry_params = ServerError::Protocol(
+        A2aError::invalid_params("slow down").with_retry_after(std::time::Duration::from_secs(3)),
+    );
+    let status = server_error_to_status(&retry_params);
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+    assert!(status.get_details_error_info().is_none());
+    assert_eq!(
+        status.get_details_retry_info().and_then(|r| r.retry_delay),
+        Some(std::time::Duration::from_secs(3))
+    );
+}
+
+#[test]
+fn standard_error_preserves_struct_and_metadata_error_info_details() {
+    use a2a_protocol_types::error::{A2aError, ErrorCode};
+    use prost::Message as _;
+    use tonic_types::StatusExt as _;
+
+    // Standard InvalidParams with arbitrary JSON data carries BOTH ErrorInfo and Struct.
+    let with_struct = ServerError::Protocol(A2aError::with_data(
+        ErrorCode::InvalidParams,
+        "bad payload",
+        serde_json::json!({ "field": "message.parts", "count": 0 }),
+    ));
+    let status = server_error_to_status(&with_struct);
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    let info = status
+        .get_details_error_info()
+        .expect("INVALID_PARAMS ErrorInfo");
+    assert_eq!(info.reason, "INVALID_PARAMS");
+    assert_eq!(info.domain, a2a_protocol_types::error::A2A_ERROR_DOMAIN);
+    let carried = tonic_types::pb::Status::decode(status.details()).expect("status details");
+    assert!(
+        carried
+            .details
+            .iter()
+            .any(|d| d.type_url == "type.googleapis.com/google.protobuf.Struct"),
+        "Struct detail must accompany standard ErrorInfo"
+    );
+
+    // Standard InvalidParams whose data is already a matching ErrorInfo merges
+    // metadata into a single ErrorInfo without duplicating a Struct detail.
+    let with_meta = ServerError::Protocol(A2aError::with_data(
+        ErrorCode::InvalidParams,
+        "bad field",
+        serde_json::json!({
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "INVALID_PARAMS",
+            "domain": a2a_protocol_types::error::A2A_ERROR_DOMAIN,
+            "metadata": { "field": "artifactUpdates[0]" },
+        }),
+    ));
+    let status = server_error_to_status(&with_meta);
+    let info = status.get_details_error_info().expect("ErrorInfo");
+    assert_eq!(info.reason, "INVALID_PARAMS");
+    assert_eq!(
+        info.metadata.get("field").map(String::as_str),
+        Some("artifactUpdates[0]")
+    );
+    let carried = tonic_types::pb::Status::decode(status.details()).expect("status details");
+    assert_eq!(carried.details.len(), 1, "no duplicate Struct detail");
 }
 
 #[test]

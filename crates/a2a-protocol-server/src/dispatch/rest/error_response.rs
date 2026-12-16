@@ -420,6 +420,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rest_error_details_deduplicates_matching_standard_error_info_with_metadata() {
+        use a2a_protocol_types::{A2aError, ErrorCode};
+        let err = A2aError::with_data(
+            ErrorCode::InvalidParams,
+            "bad field",
+            serde_json::json!({
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "INVALID_PARAMS",
+                "domain": a2a_protocol_types::error::A2A_ERROR_DOMAIN,
+                "metadata": { "field": "artifactUpdates[0]" },
+            }),
+        );
+        let details = rest_error_details(&err);
+        assert_eq!(
+            details.len(),
+            1,
+            "must not emit duplicate standard ErrorInfo alongside metadata-carrying ErrorInfo: {details:?}"
+        );
+        assert_eq!(details[0]["reason"], "INVALID_PARAMS");
+        assert_eq!(details[0]["metadata"]["field"], "artifactUpdates[0]");
+    }
+
     #[cfg(feature = "axum")]
     #[tokio::test]
     async fn params_from_slice_matches_params_from_value_and_rejects_trailing() {

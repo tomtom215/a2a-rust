@@ -111,13 +111,19 @@ where
     request.try_into()
 }
 
-/// Maps a request-side conversion failure to `INVALID_ARGUMENT`, with a
+/// Maps a request-side conversion failure to `INVALID_ARGUMENT`, with
+/// `google.rpc.ErrorInfo` (`INVALID_PARAMS`, `a2a-protocol.org`) and a
 /// `google.rpc.BadRequest` naming the field (spec §10.6 / §9.5: well-known
-/// detail types for validation errors), as the HTTP bindings now send.
+/// detail types for validation errors), matching the HTTP+JSON binding.
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn bad_request(err: ConvertError) -> Status {
     use tonic_types::StatusExt as _;
     let mut details = tonic_types::ErrorDetails::new();
+    details.set_error_info(
+        "INVALID_PARAMS",
+        a2a_protocol_types::error::A2A_ERROR_DOMAIN,
+        HashMap::new(),
+    );
     details.add_bad_request_violation(err.field, err.reason.clone());
     Status::with_error_details(tonic::Code::InvalidArgument, err.to_string(), details)
 }
@@ -142,6 +148,11 @@ mod tests {
         ));
         assert_eq!(status.code(), tonic::Code::InvalidArgument);
         assert!(status.message().contains("message.role"));
+        let info = status
+            .get_details_error_info()
+            .expect("a google.rpc.ErrorInfo detail");
+        assert_eq!(info.reason, "INVALID_PARAMS");
+        assert_eq!(info.domain, a2a_protocol_types::error::A2A_ERROR_DOMAIN);
         let violations = status
             .get_error_details()
             .bad_request()
