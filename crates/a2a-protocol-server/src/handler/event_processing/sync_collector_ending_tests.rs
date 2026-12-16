@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! How a blocking send's endings are logged and announced (ENG-07's
-//! lifecycle trace, 2026-11-29), on the path the send takes
-//! (`collect_then_follow`) where it matters.
+//! How a blocking send's endings are logged and announced (ENG-07's lifecycle
+//! trace), on the path the send takes (`collect_then_follow`) where it
+//! matters.
 //!
 //! D2: a terminal event the store refuses, because another writer (a
 //! `CancelTask` taken on another replica) stored the task's ending first.

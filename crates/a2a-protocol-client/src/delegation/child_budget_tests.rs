@@ -3,7 +3,7 @@
 
 //! A meter a handed-back turn did not report cannot be known: the turn may
 //! have spent all of it, so it is carried as exhausted (0) and kept whole at
-//! settlement (R-007; until 2026-12-02 it was carried as granted).
+//! settlement (until 2026-12-02 it was carried as granted).
 
 use std::collections::BTreeMap;
 use std::time::Duration;

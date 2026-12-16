@@ -6,7 +6,7 @@
 //! A2A v1.0.1 binds this SDK as the author of its extensions: "A new URI
 //! MUST be created for breaking changes to an extension" (§4.6.3). The URI
 //! constants all end in `/v1`, and until now nothing tied what `/v1` means to
-//! anything a machine checks: RELEASING.md asked a person to notice.
+//! anything a machine checks: `docs/releasing.md` asked a person to notice.
 //!
 //! Each test below builds the contract document for one URI from the code
 //! itself (the metadata key, the field and variant names a peer reads, a

@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What a processor does when a write failed: read the store before saying what
-//! became of the event, and keep a reservation it could not settle (adversarial
-//! review R1 and R2, 2026-11-12). Part of [`Processor`](super::Processor).
+//! became of the event, and keep a reservation it could not settle. Part of
+//! [`Processor`](super::Processor).
 
 use a2a_protocol_types::events::StreamResponse;
 
@@ -65,8 +65,7 @@ impl Processor<'_> {
 
     /// What became of an event whose write failed: **the failure does not say**.
     /// A write is applied and its acknowledgement lost as easily as it is
-    /// refused, so the store is read before anything is announced
-    /// (adversarial review R1, R2, 2026-11-12).
+    /// refused, so the store is read before anything is announced.
     ///
     /// * A terminal event: the task is stored in the state it names (the write
     ///   landed after all, or another writer made the same ending), in

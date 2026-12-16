@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A run's checkpoint to and from the body a [`StepJournal`] stores: JSON, or
-//! sealed with the loop's journal cipher (adversarial review N07,
-//! 2026-11-13).
+//! sealed with the loop's journal cipher.
 //!
 //! A sealed body is [`SEALED_CHECKPOINT_PREFIX`] then base64 of what the
 //! [`AeadCipher`](a2a_protocol_server::store::encrypted::AeadCipher) returned, with

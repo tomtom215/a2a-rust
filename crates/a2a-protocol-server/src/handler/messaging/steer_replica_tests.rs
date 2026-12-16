@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering across replicas (ADR 0036): two handlers over one store and one
-//! set of turn claims, as two replicas have, with the claims in memory. The
-//! same cases run against SQLite and PostgreSQL in `tests/turn_claims`.
+//! Steering across replicas: two handlers over one store and one set of turn
+//! claims, as two replicas have, with the claims in memory. The same cases
+//! run against SQLite and PostgreSQL in `tests/turn_claims`.
 
 #![allow(deprecated)]
 use std::sync::Arc;

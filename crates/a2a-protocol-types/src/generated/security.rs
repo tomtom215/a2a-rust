@@ -68,15 +68,10 @@ pub struct SecurityRequirement {
 ///
 /// v0.3 used the OpenAPI-style internally tagged form instead
 /// (`{"type": "apiKey", "in": "header", …}`). **Both are accepted**; only the
-/// v1.0 form is emitted, because §5.5 governs emission and the schema is the
+/// v1.0 form is emitted, because SPEC §5.5 governs emission and the schema is the
 /// normative definition of the JSON shape. `Serialize` and `Deserialize` are
-/// written by hand, beside this type, for that.
-///
-/// This changed in 0.8: earlier releases emitted the v0.3 form. A reference
-/// `a2a-sdk` client parsed that via its own legacy-compatibility shim, but a
-/// peer feeding the card straight to `ParseDict(…, ignore_unknown_fields=True)`
-/// silently got schemes with **empty contents** — it saw the agent declare
-/// authentication it could not use. See `docs/official-tck-findings.md` §7.
+/// written by hand beside this type so protobuf-JSON peers always decode
+/// populated scheme variants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SecurityScheme {

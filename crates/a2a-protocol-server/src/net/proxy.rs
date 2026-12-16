@@ -6,19 +6,11 @@
 //! the tool loop. `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, as
 //! curl, Go's `net/http` and reqwest read them.
 //!
-//! The OTLP export client dialled every collector directly and ignored all
-//! four. Measured 2026-10-26 against `hello-agent`: with `HTTP_PROXY` set and
-//! an endpoint only the proxy could resolve, the proxy received nothing. In a
-//! network whose only way out is a proxy, telemetry exported nothing and said
-//! nothing. The other outbound clients (push delivery, JWKS, the model) had
-//! the same fault until 2026-10-31 (audit N-B-1): they now share this
-//! connector. The rules and the connector are `a2a-protocol-net`'s, the one
-//! implementation the client crate uses too (until 0.16.0 each crate held a
-//! copy). What is the server's own is here: the explicit setting the OTLP
-//! builder takes ([`ProxySetting`]), the environment read as the
-//! OpenTelemetry specification asks ([`process_env`]), and the connector's
-//! resolver, [`PinResolver`](super::resolver::PinResolver), which fixes a
-//! webhook's host to the addresses that were checked (audit D-13, SEC-13).
+//! Shared proxy-aware connector (`a2a-protocol-net`) used across outbound
+//! server clients (OTLP export, push delivery, JWKS, and model endpoints).
+//! Server-specific wrappers add explicit [`ProxySetting`] for OTLP,
+//! OpenTelemetry environment parsing ([`process_env`]), and SSRF-pinning
+//! resolution via [`PinResolver`](super::resolver::PinResolver).
 //!
 //! The rules are `hyper-util`'s [`Matcher`] (curl's `NO_PROXY` semantics:
 //! comma-separated hosts, domain suffixes, CIDR ranges, `*`), fed from the

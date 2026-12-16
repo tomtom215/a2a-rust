@@ -4,13 +4,12 @@
 //! On a single-worker runtime a blocking send runs its executor in the task
 //! that collects its events; with more workers the executor has its own.
 //!
-//! Both layouts must keep every property the two-task one had: shutdown
-//! still sees and waits for the executor, a panic still fails the task, the
-//! caller is answered at an interrupted state without waiting for the
-//! executor to return, and a client that goes away does not stop the
-//! collection (N27). `#[tokio::test]` runs on a current-thread runtime, one
-//! worker, so the tests below exercise the shared task unless they say
-//! otherwise.
+//! Both layouts must keep every property the two-task one had: shutdown still
+//! sees and waits for the executor, a panic still fails the task, the caller
+//! is answered at an interrupted state without waiting for the executor to
+//! return, and a client that goes away does not stop the collection.
+//! `#[tokio::test]` runs on a current-thread runtime, one worker, so the
+//! tests below exercise the shared task unless they say otherwise.
 
 use std::sync::Arc;
 use std::time::Duration;

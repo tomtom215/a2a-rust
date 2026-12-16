@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A webhook's own answers decide what becomes of its config (audit D-05),
-//! with the real sender against real sockets and the delivery path that reads
-//! the config list afresh for each event.
+//! A webhook's own answers decide what becomes of its config, with the real
+//! sender against real sockets and the delivery path that reads the config
+//! list afresh for each event.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

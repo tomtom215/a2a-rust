@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A renewal that asks for the lease alone (ADR 0044, audit
-//! NEW-h-designs-3).
+//! A renewal that asks for the lease alone.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -38,7 +37,7 @@ agent_executor!(Produces, |ctx, queue| async {
 
 /// A renewal that activates the renewal-only extension beside the lease one
 /// renews and is answered with the status alone; one that does not, and a
-/// plain read, get the whole task (ADR 0044, audit NEW-h-designs-3).
+/// plain read, get the whole task.
 #[tokio::test]
 async fn a_renewal_only_read_renews_and_answers_with_the_status_alone() {
     let leases = InMemoryLeaseStore::new();
@@ -95,15 +94,15 @@ async fn a_renewal_only_read_renews_and_answers_with_the_status_alone() {
     }
 }
 
-/// R5 (2026-11-28): a renewal that asked for the lease alone and renewed
-/// nothing is refused, so the parent does not take its child for protected.
-/// The store holds no live lease of the task in the caller's partition: one
-/// released, one expired at the reaper's commit point, or one granted before
-/// leases were kept under the partition (only its tenant-only key exists),
-/// which a replica refused traffic by readiness still answers when a request
-/// reaches it directly. An ended task's renewal is answered, so the parent
-/// reads that it ended and stops; a plain read is answered whatever the lease.
-/// Before, each was answered as if renewed.
+/// R5: a renewal that asked for the lease alone and renewed nothing is
+/// refused, so the parent does not take its child for protected. The store
+/// holds no live lease of the task in the caller's partition: one released,
+/// one expired at the reaper's commit point, or one granted before leases were
+/// kept under the partition (only its tenant-only key exists), which a replica
+/// refused traffic by readiness still answers when a request reaches it
+/// directly. An ended task's renewal is answered, so the parent reads that it
+/// ended and stops; a plain read is answered whatever the lease. Before, each
+/// was answered as if renewed.
 #[tokio::test]
 async fn a_renewal_only_read_that_renews_nothing_is_refused() {
     let leases = InMemoryLeaseStore::new();

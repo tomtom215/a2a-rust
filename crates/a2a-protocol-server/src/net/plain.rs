@@ -8,9 +8,9 @@
 //!
 //! Until 0.16.0 this build's push sender used a bare `HttpConnector` and read
 //! no proxy variable, so in a network whose only way out is a proxy every
-//! delivery failed (audit NEW-b-3). The TLS build's connector (`proxy`) does
-//! the same for `http://` and also tunnels `https://`, which this build
-//! refuses before connecting.
+//! delivery failed. The TLS build's connector (`proxy`) does the same for
+//! `http://` and also tunnels `https://`, which this build refuses before
+//! connecting.
 
 use std::future::Future;
 use std::pin::Pin;

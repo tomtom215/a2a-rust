@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`InferenceLimit`] and [`LimitedModel`]: at most so many turns in flight
-//! at a model provider, shared by every loop that talks to it (audit H17,
-//! ADR 0048).
+//! at a model provider, shared by every loop that talks to it.
 
 use std::fmt;
 use std::future::Future;

@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A delivery's wait for a slot in the push gate does not spend the time its
-//! webhook is given (audit NEW-f-2), through the handler's own chain: the
-//! health watch outside the gate, the gate, then the sender.
+//! webhook is given, through the handler's own chain: the health watch
+//! outside the gate, the gate, then the sender.
 //!
 //! The clock is paused, so every duration below is exact.
 

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The outbox's quota (X4-4) under `DurableProduction` (X4-5), over the real
-//! stores on one SQLite file and one PostgreSQL schema: an event whose rows
-//! do not fit is not stored, nor dropped, but waits, with backoff, until room
-//! comes back, and is then stored and delivered once; an ending fits in the
-//! headroom while ordinary rows fill the quota, so the task is not stranded.
-//! The rig is `durable_stores`'s; `Flaky` only holds the worker's claims, so
-//! the row filling the quota stays until the test removes it.
+//! The outbox's quota under `DurableProduction`, over the real stores on one
+//! SQLite file and one PostgreSQL schema: an event whose rows do not fit is
+//! not stored, nor dropped, but waits, with backoff, until room comes back,
+//! and is then stored and delivered once; an ending fits in the headroom
+//! while ordinary rows fill the quota, so the task is not stranded. The rig
+//! is `durable_stores`'s; `Flaky` only holds the worker's claims, so the row
+//! filling the quota stays until the test removes it.
 //!
-//! An event no room will ever be made for (X4-4), larger than the quota allows
-//! when the outbox holds nothing, is not stored and not waited for: the run
-//! stops, and the task is failed, its ending in the headroom and delivered.
+//! An event no room will ever be made for, larger than the quota allows when
+//! the outbox holds nothing, is not stored and not waited for: the run stops,
+//! and the task is failed, its ending in the headroom and delivered.
 
 use std::sync::atomic::Ordering;
 

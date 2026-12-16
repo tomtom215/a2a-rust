@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A steering message sent twice, and how a delivery is answered (ADR 0036).
+//! A steering message sent twice, and how a delivery is answered.
 
 #![allow(deprecated)]
 use a2a_protocol_extensions::steering::{Delivery, Receipt};

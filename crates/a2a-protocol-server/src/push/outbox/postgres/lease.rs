@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Pre-allocated global quota leases for [`PostgresPushOutbox`] (`F-005`).
+//! Pre-allocated global quota leases for [`PostgresPushOutbox`].
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};

@@ -2196,8 +2196,8 @@ async fn the_sweep_keeps_an_aged_token_whose_queue_is_live() {
     handler.event_queue_manager.destroy(&aged).await;
 }
 
-/// Regression (W1-01): aged-token queue confirmation must check the candidate's
-/// own partition, not the request's partition or bare `TaskId`.
+/// Regression: aged-token queue confirmation must check the candidate's own
+/// partition, not the request's partition or bare `TaskId`.
 ///
 /// Here Alice has an aged token with NO live queue while Bob holds a live queue
 /// for the EXACT SAME colliding `TaskId` in the same tenant `"acme"`. A sweep
@@ -2451,9 +2451,9 @@ fn nul_requests() -> Vec<(&'static str, MessageSendParams)> {
 
 /// `PostgreSQL`'s `jsonb` cannot hold U+0000, so a send carrying one in a text
 /// part, a filename, a metadata key or value, an extension or a `data` value
-/// failed `-32603` there and succeeded on the other stores (hostile campaign,
-/// wave 2, `W2-hostile-4`). It is `InvalidParams` on every store now, naming
-/// no value; text that merely spells the escape is not refused.
+/// failed `-32603` there and succeeded on the other stores (`W2-hostile-4`).
+/// It is `InvalidParams` on every store now, naming no value; text that merely
+/// spells the escape is not refused.
 #[tokio::test]
 async fn a_nul_character_in_any_field_of_a_send_is_refused() {
     for (what, params) in nul_requests() {
@@ -2711,12 +2711,11 @@ agent_executor!(ReplyingExecutor, |_ctx, queue| async {
     Ok(())
 });
 
-/// An agent's message collected by a blocking send is trimmed like a
-/// send's own turn. Seeded at the 1,024-message cap, a turn adds the user's
-/// message (trimmed by the store) and the agent's (trimmed by the sync
-/// collector); both stay newest and the cap holds. No test reached the
-/// collector's trim before this one: removing it survived the library's
-/// whole suite (found 2026-10-18).
+/// An agent's message collected by a blocking send is trimmed like a send's
+/// own turn. Seeded at the 1,024-message cap, a turn adds the user's message
+/// (trimmed by the store) and the agent's (trimmed by the sync collector);
+/// both stay newest and the cap holds. No test reached the collector's trim
+/// before this one: removing it survived the library's whole suite.
 #[tokio::test]
 async fn a_collected_agent_message_is_trimmed_to_the_cap() {
     let handler = RequestHandlerBuilder::new(ReplyingExecutor)

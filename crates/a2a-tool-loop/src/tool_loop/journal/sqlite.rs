@@ -17,8 +17,8 @@ const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_run_journal (
     updated_at INTEGER NOT NULL
 )";
 
-/// Columns added on 2026-11-13 (N07): who the run is for, and whether it is
-/// finished. Added to a table an earlier build created, too.
+/// Idempotent column migrations adding run-subject attribution and completion
+/// state to existing SQLite step-journal tables.
 const OWNER_COLUMNS: [(&str, &str); 4] = [
     ("tenant", "TEXT"),
     ("principal", "TEXT"),

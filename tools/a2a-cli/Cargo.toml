@@ -3,8 +3,8 @@
 
 [package]
 name        = "a2a-cli"
-# The release's version, checked against the tag with the four library
-# crates (release.yml), so a release binary reports what it is.
+# Matches the workspace release version, checked against the tag in release.yml
+# so built binaries report the exact release version.
 version     = "0.17.0"
 description = "Command-line client for A2A agents, built on a2a-protocol-client"
 # Unpublished, like the examples: it depends on the client crate by bare
@@ -30,12 +30,8 @@ a2a-protocol-extensions = { path = "../../crates/a2a-protocol-extensions", featu
 # `--help` that lies. `grpc-tls` because the client's default policy dials a
 # bare non-loopback gRPC address over TLS and refuses to without the feature.
 a2a-protocol-client = { path = "../../crates/a2a-protocol-client", features = ["websocket", "grpc", "grpc-tls", "signing"] }
-# Pinned in the workspace style. `derive` for the declarative definitions;
-# the default feature set (help, suggestions, color) is what a user-facing
-# binary wants. Reviewed against `cargo deny check` on 2026-09-10: `clap`
-# 4.6.6 was already in the lockfile through `criterion`, and `clap_derive`'s
-# helpers (`heck` 0.5, `syn` 2, `proc-macro2`, `quote`) all resolve to the
-# versions already present — no duplicate and no new license.
+# `derive` for declarative CLI definitions with default UX features (help,
+# suggestions, color).
 clap       = { version = ">=4.5, <5", features = ["derive"] }
 # Telemetry only: the standalone `a2a-protocol-telemetry` crate, which exports
 # this process's CLIENT spans and `rpc.client.call.duration` when an OTLP

@@ -3,8 +3,8 @@
 
 //! The Agent Skills specification, as this module read it.
 //!
-//! There are no versioned releases of the specification (ADR 0035), so every
-//! number here is pinned to a date: [`SPEC_SNAPSHOT`]. The text was
+//! There are no versioned releases of the specification, so every number here
+//! is pinned to a date: [`SPEC_SNAPSHOT`]. The text was
 //! `https://agentskills.io/specification` and
 //! `https://agentskills.io/client-implementation/adding-skills-support`; the
 //! reference validator's behaviour (`skills-ref`, as summarised on that date)

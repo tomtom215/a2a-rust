@@ -143,11 +143,14 @@ pub async fn serve_with_cap(handler: Arc<RequestHandler>) -> std::io::Result<()>
 | `otel-prometheus` | No | `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` for a Prometheus that scrapes, with no collector in between (`OTEL_EXPORTER_PROMETHEUS_HOST`, default `localhost`, and `_PORT`, default 9464); off by default because it adds `opentelemetry-prometheus` and a listener (implies `otlp`) |
 | `conformance` | No | A harness that grades an `AgentExecutor` against the protocol's invariants |
 | `axum` | No | Axum integration (`RestRouter`) |
-| `tool-loop` | No | Tool calling inside a task (ADR 0022): `tool_loop::ToolLoop`, `ToolLoopExecutor`, and `OpenAiChatModel` for the chat-completions API; each tool call carries an idempotency key and a repeated call runs once (ADR 0026); HTTPS to the model needs `tls-rustls` |
-| `skills` | No | Agent Skills in the tool loop (ADR 0035): `skills::SkillCatalog` finds `SKILL.md` directories, `ToolLoopExecutor::with_skills` puts the catalog in the system prompt and adds `activate_skill` and a confined `read_skill_file`; scripts are never run; no new dependency (implies `tool-loop`) |
+| `compression` | No | Opt-in HTTP wire compression (`gzip`, `zstd`, `br`) with bounded streaming decompression on JSON-RPC and REST dispatchers |
+| `compat-v0` | No | Opt-in backwards compatibility with A2A `v0.3.0` clients across JSON-RPC, REST (`/v1/...`), gRPC (`a2a.v1.A2AService`), SSE streaming, and dual-version Agent Cards |
+| `crypto-aws-lc-rs` | Yes (via TLS/crypto) | Default `aws-lc-rs` cryptographic backend with post-quantum TLS 1.3 (`X25519MLKEM768`) preferred |
+| `crypto-ring` | No | Opt-in `ring` fallback cryptographic backend for targets where `aws-lc-rs` is unavailable |
 | `auth-jwt` | No | JWT bearer-token authentication (HS256/RS256/ES256, static or remote JWKS) |
 | `encryption` | No | Encryption at rest for task content: `store::encrypted::EncryptedTaskStore`, AES-256-GCM over a key ring, or a cipher of your own |
-| `audit` | No | Tamper-evident audit trail (`RequestHandlerBuilder::with_audit`, ADR 0015): calls, runs, task events and cancel requests in a SHA-256 hash chain per tenant, signed checkpoints, legal holds, a six-month retention floor; SQLite/PostgreSQL audit stores with those features |
+
+*(Audit trails, tool loops, and Agent Skills live in standalone crates — `a2a-audit`, `a2a-tool-loop`, and `a2a-skills` — and are also re-exported via `a2a-protocol-sdk` features.)*
 
 ## Agent Cards
 

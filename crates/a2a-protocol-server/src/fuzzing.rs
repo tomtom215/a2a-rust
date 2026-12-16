@@ -8,9 +8,8 @@
 //! the REST binding's `ListTasks` query string, and the `x-forwarded-for`
 //! header the rate limiter trusts behind a proxy. This module forwards to
 //! each unchanged. It exists under `cfg(fuzzing)`, which `cargo fuzz` sets,
-//! and under `cfg(test)`, so the forwarding itself is tested; it is in no
-//! build an adopter makes and in no published API. Audit escape class 8.
-//! With `encryption`, the readers of what is sealed at rest as well, whose
+//! and under `cfg(test)`, so the forwarding itself is tested; it is not part
+//! of any normal build or published API. With `encryption`, the readers of what is sealed at rest as well, whose
 //! input is whatever the store holds (`fuzzing_sealed.rs`).
 
 use std::collections::HashMap;

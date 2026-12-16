@@ -26,7 +26,7 @@ impl InMemoryQueueReader {
         self
     }
 
-    /// Signs each frame's content as it is read (ADR 0027).
+    /// Signs each frame's content as it is read.
     #[must_use]
     // Without `signing`, `Outbound` is empty and this could be `const`.
     #[cfg_attr(not(feature = "signing"), allow(clippy::missing_const_for_fn))]

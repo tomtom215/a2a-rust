@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The idempotency key each tool call carries (ADR 0026).
+//! The idempotency key each tool call carries.
 //!
 //! A key is HMAC-SHA256, under the loop's secret, of the run's scope, the
 //! tool's name and the call's arguments in canonical form, each field

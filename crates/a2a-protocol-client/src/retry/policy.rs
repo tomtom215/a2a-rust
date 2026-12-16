@@ -67,8 +67,8 @@ pub struct RetryPolicy {
     /// Multiplier applied to the backoff after each retry.
     pub backoff_multiplier: f64,
     /// A bound on the retries as a fraction of the calls made, so that
-    /// retries cannot multiply an overload (audit H6). `None`, the default,
-    /// puts no bound but `max_retries`.
+    /// retries cannot multiply an overload. `None`, the default, puts no
+    /// bound but `max_retries`.
     pub budget: Option<RetryBudget>,
     /// The longest a call may spend between its first attempt and the start
     /// of its last retry, backoffs included. A retry that would start after
@@ -145,8 +145,8 @@ impl RetryPolicy {
 /// The server's delay is a floor, not a schedule. Followed to the letter,
 /// every client refused in the same moment (a full server asks every one of
 /// them for the same second) came back in the same moment, and was refused
-/// again (audit NEW-h-designs-1). It is therefore never shortened, and
-/// lengthened by a random fraction up to 25%.
+/// again. It is therefore never shortened, and lengthened by a random
+/// fraction up to 25%.
 pub(super) fn retry_delay(
     last_err: Option<&ClientError>,
     backoff: Duration,

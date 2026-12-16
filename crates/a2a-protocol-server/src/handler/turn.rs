@@ -44,8 +44,8 @@ pub struct ExecutorTurn {
     /// the task's token is cancelled, so the `Canceled` the executor writes
     /// says who asked (`handler::cancel_cause`).
     cancel_requested: std::sync::atomic::AtomicBool,
-    /// Where steering messages for this turn wait (ADR 0036): `Some` when
-    /// the handler takes steering. Closed when the executor returns.
+    /// Where steering messages for this turn wait: `Some` when the handler
+    /// takes steering. Closed when the executor returns.
     inbox: Option<Arc<crate::steering::Inbox>>,
 }
 
@@ -160,7 +160,7 @@ impl ExecutorTurn {
 
     /// Whether this turn still owns its task: its claim neither lapsed nor
     /// was taken over. A turn that does not may share its task's keys (its
-    /// lease) with the turn that took the task over (ENG07-D8).
+    /// lease) with the turn that took the task over.
     pub(crate) fn owns_task(&self) -> bool {
         !self.is_lapsed() && !self.claim_lost.load(std::sync::atomic::Ordering::Acquire)
     }

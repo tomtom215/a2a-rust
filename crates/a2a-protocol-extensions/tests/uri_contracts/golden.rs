@@ -78,7 +78,7 @@ pub fn check(name: &str, uri: &str, contract: Value) {
         "the wire contract of {uri} changed, but the URI did not.\n\
          A2A v1.0.1 §4.6.3: \"A new URI MUST be created for breaking changes to an extension.\"\n\
          §5.8: \"When a breaking change is introduced to a binding, a new URI MUST be used.\"\n\
-         Decide which this is (RELEASING.md):\n\
+         Decide which this is (docs/releasing.md):\n\
          - breaking (an older peer cannot follow it: a key, field or token renamed or removed,\n  \
            a field made required, a meaning changed): bump the URI's version (/v1 -> /v2),\n  \
            keep serving the old URI, then bless the snapshot for the new one;\n\

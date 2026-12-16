@@ -147,10 +147,8 @@ pub struct AgentCard {
     /// Primary URL of the agent — **accepted on input, never emitted.**
     ///
     /// This is the v0.3 top-level URL. The v1.0 `lf.a2a.v1` `AgentCard` has no
-    /// `url` field at all; `supported_interfaces` replaced it. Emitting it made
-    /// this SDK's card fail the specification's own JSON schema —
-    /// `'url' does not match any of the regexes: …` — which is what
-    /// `CARD-EXT-001` reports (see `docs/official-tck-findings.md` §13).
+    /// `url` field; `supported_interfaces` replaced it, and omitting `url` during
+    /// serialization keeps emitted cards conformant with the v1.0 JSON Schema.
     ///
     /// It is still **parsed**, because a card published by a v0.3 peer carries
     /// it and dropping the field would fail those cards outright. The reference

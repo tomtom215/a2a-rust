@@ -6,26 +6,23 @@
 //!
 //! # Why
 //!
-//! Push delivery checks a webhook's host against the private ranges by
-//! resolving it, then connects. With the client resolving a second time, a
-//! name that answers a public address to the check and an internal one to the
-//! connect (DNS rebinding) got a TCP connection and a TLS `ClientHello` to the
-//! internal address (audit D-13, SEC-13). `http://` was closed first, by
-//! rewriting the URL to the validated address. An `https://` URL cannot be
-//! rewritten: the certificate is checked against the host name in the URL, so
-//! the connection has to ask for that name. Since 0.16.0 an `http://` one is
-//! not rewritten either: the proxy rules, `NO_PROXY` included, were then
-//! matched against the address rather than the name they were written for
-//! (audit NEW-b-4). For both, the name stays and the answer is fixed: while a [`PinGuard`] is held, the host resolves to the
-//! addresses that were checked and to nothing else, and the server's
-//! certificate is verified against the name as before.
+//! Push delivery checks a webhook's host against the private ranges by resolving it, then
+//! connects. With the client resolving a second time, a name that answers a public address to
+//! the check and an internal one to the connect (DNS rebinding) got a TCP connection and a TLS
+//! `ClientHello` to the internal address. `http://` was closed first, by rewriting the URL to
+//! the validated address. An `https://` URL cannot be rewritten: the certificate is checked
+//! against the host name in the URL, so the connection has to ask for that name. Since 0.16.0
+//! an `http://` one is not rewritten either: the proxy rules, `NO_PROXY` included, were then
+//! matched against the address rather than the name they were written for. For both, the name
+//! stays and the answer is fixed: while a [`PinGuard`] is held, the host resolves to the
+//! addresses that were checked and to nothing else, and the server's certificate is verified
+//! against the name as before.
 //!
 //! A host with no pin goes to the system resolver, so JWKS fetches, model
 //! calls and OTLP export are unchanged.
 //!
-//! The pin does not reach a delivery that goes through a proxy: the proxy
-//! resolves the name, and which names it may reach is its own policy (see
-//! `docs/audits/2026-11-01-triage/DECISIONS.md`, F16).
+//! IP pinning does not apply to deliveries routed through an HTTP proxy: the
+//! proxy resolves the target hostname and enforces its own egress policy.
 
 use std::collections::HashMap;
 use std::future::Future;

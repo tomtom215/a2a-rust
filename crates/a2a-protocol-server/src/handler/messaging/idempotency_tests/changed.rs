@@ -3,7 +3,7 @@
 
 //! A key and a message id reused for a different request are refused, and a
 //! retry that differs only in what is recomputed for every attempt is still a
-//! retry (X4-13; `handler::messaging::fingerprint`).
+//! retry (`handler::messaging::fingerprint`).
 
 use std::time::Duration;
 

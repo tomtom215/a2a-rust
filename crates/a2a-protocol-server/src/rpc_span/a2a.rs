@@ -4,16 +4,12 @@
 //! The A2A attributes on a call's `SERVER` span, as the draft OpenTelemetry
 //! A2A conventions define them.
 //!
-//! The source is `open-telemetry/semantic-conventions-genai` pull request
-//! #195 ("semconv for a2a protocol"), read at its head `842a839` on
-//! 2026-10-06: `model/a2a/{registry,common,spans}.yaml`. It is open and every
-//! attribute in it is `development`, so these names may still change; the
-//! pull request is the place to follow them. Two of its rules are applied as
-//! written: a transport's server span is *enriched* rather than a nested
-//! `a2a.server` span reported, and the gRPC span keeps its gRPC name. Its
-//! third, renaming an HTTP server span to `{a2a.method.name}`, is not: ADR
-//! 0013 gives a call one span name on every binding, and that stands until
-//! the conventions are settled.
+//! Aligned with the draft OpenTelemetry A2A semantic conventions
+//! (`open-telemetry/semantic-conventions-genai` PR #195, `development`
+//! stability). Transport server spans are enriched in place rather than
+//! emitting a nested `a2a.server` span, gRPC spans retain their gRPC names,
+//! and HTTP spans keep a consistent cross-binding naming scheme until the
+//! conventions stabilize.
 //!
 //! **Each attribute is recorded once per span.** `tracing-opentelemetry`
 //! 0.33.0 appends a field recorded twice as a second attribute with the same

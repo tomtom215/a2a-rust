@@ -18,9 +18,9 @@ fn an_error_body_is_cut_on_a_character_boundary() {
 /// The body is the provider's text, and it reaches the operator's log through
 /// `ModelError`'s `Display`: a newline in it would start a log line the
 /// provider wrote, and an escape sequence would reach the operator's terminal
-/// raw (found by the live campaign, 2026-11-08). Control characters are
-/// written as the escapes Rust gives them, so the body is one printable line,
-/// and the bound is on what is shown.
+/// raw (found by the live campaign). Control characters are written as the
+/// escapes Rust gives them, so the body is one printable line, and the bound
+/// is on what is shown.
 #[test]
 fn an_error_body_carries_no_control_character() {
     assert_eq!(
@@ -69,8 +69,8 @@ fn content_parts_and_missing_fields_are_read() {
 
 /// The token counts are the provider's own report and only a budget reads
 /// them: a count that is not a whole non-negative number is no usage, and does
-/// not cost the completion (hostile campaign, wave 2, W2-LIVE-10: a float, a
-/// negative number or a string made a good answer "unreadable").
+/// not cost the completion (W2-LIVE-10: a float, a negative number or a string
+/// made a good answer "unreadable").
 #[test]
 fn a_malformed_token_count_is_no_usage_and_not_a_refused_completion() {
     let with = |usage: &str| {

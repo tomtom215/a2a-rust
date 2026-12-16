@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The resume cursor, [`EventStream::last_event_id`] (R-010): it names the
-//! last event the stream accepted, so a resume from it replays the first
-//! event the consumer was not given. It moves when an event is delivered
-//! (decoded, and its content and REQUIRED fields checked) and when an event
-//! of a kind this client does not know is skipped, as AA22-T5 has it. It
-//! does not move for a frame that ends in an error: a malformed known
-//! payload, a value this client does not know, a frame that is not JSON, an
-//! error frame, or content refused. Until 2026-12-02 it moved before the
-//! frame was decoded, so the first three left it past an event no consumer
-//! was given, and a strict resume from it lost that event.
+//! The resume cursor, [`EventStream::last_event_id`]: it names the last event
+//! the stream accepted, so a resume from it replays the first event the
+//! consumer was not given. It moves when an event is delivered (decoded, and
+//! its content and REQUIRED fields checked) and when an event of a kind this
+//! client does not know is skipped, as AA22-T5 has it. It does not move for a
+//! frame that ends in an error: a malformed known payload, a value this
+//! client does not know, a frame that is not JSON, an error frame, or content
+//! refused. Until 2026-12-02 it moved before the frame was decoded, so the
+//! first three left it past an event no consumer was given, and a strict
+//! resume from it lost that event.
 //!
 //! After a recoverable error the stream goes on, as before; a consumer that
 //! reads on has chosen to skip the event the error reported, and the cursor
@@ -127,8 +127,8 @@ async fn a_frame_that_is_not_json_does_not_move_the_cursor() {
     both(&body, &vec![ok("1"), err("malformed", "1"), ok("3")]).await;
 }
 
-/// An unknown enum value is its own error and the stream goes on (AA22-T5);
-/// the cursor stays at the last event accepted until the consumer reads on.
+/// An unknown enum value is its own error and the stream goes on; the cursor
+/// stays at the last event accepted until the consumer reads on.
 #[tokio::test]
 async fn an_unknown_value_does_not_move_the_cursor() {
     let body = [
@@ -140,8 +140,8 @@ async fn an_unknown_value_does_not_move_the_cursor() {
     both(&body, &vec![ok("1"), err("unknown value", "1"), ok("3")]).await;
 }
 
-/// An unknown event kind is skipped deliberately (AA22-T5): the skip is
-/// committed, so the cursor moves past it, and a resume does not replay it.
+/// An unknown event kind is skipped deliberately: the skip is committed, so
+/// the cursor moves past it, and a resume does not replay it.
 #[tokio::test]
 async fn a_skipped_unknown_kind_moves_the_cursor() {
     let body = [

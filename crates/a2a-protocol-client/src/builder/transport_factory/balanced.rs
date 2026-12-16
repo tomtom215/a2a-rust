@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What `build()` adds for ADR 0050: the balanced transport, and the pool's
-//! per-origin state under a client that is not balanced.
+//! Balanced transport setup in `build()`: the balanced transport, and the
+//! pool's per-origin state under a client that is not balanced.
 
 use std::sync::Arc;
 

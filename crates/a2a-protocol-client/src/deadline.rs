@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Overflow-safe monotonic deadline arithmetic (`AUD-P1-28`).
+//! Overflow-safe monotonic deadline arithmetic.
 //!
 //! Adding an operator- or peer-supplied [`Duration`] (for example
 //! `Duration::MAX` or `OAuth2` `expires_in: u64::MAX`) to `Instant::now()` with

@@ -6,7 +6,7 @@
 //!
 //! A webhook delivery is an outbound HTTP request, so its span is the HTTP
 //! conventions' client span (`docs/http/http-spans.md`,
-//! `open-telemetry/semantic-conventions@55c98cf`, 2026-10-20):
+//! `open-telemetry/semantic-conventions@55c98cf`):
 //!
 //! * kind `CLIENT`, named `{http.request.method}` — `POST`. A webhook URL has
 //!   no low-cardinality template, and the conventions forbid falling back to
@@ -22,10 +22,9 @@
 //!   (the conventions' "HTTP request retries and redirects").
 //!
 //! `url.full` is scrubbed: a webhook URL routinely carries its receiver's
-//! secret in the path or query (audit O16), and the conventions say
-//! "Sensitive content provided in `url.full` SHOULD be scrubbed when
-//! instrumentations can identify it". The origin is kept; a path or query
-//! becomes `/REDACTED`.
+//! secret in the path or query, and the conventions say "Sensitive content
+//! provided in `url.full` SHOULD be scrubbed when instrumentations can
+//! identify it". The origin is kept; a path or query becomes `/REDACTED`.
 //!
 //! With the `otel` feature each attempt is also measured in
 //! `http.client.request.duration` (`docs/http/http-metrics.md`, same
@@ -193,8 +192,7 @@ const MAX_METRIC_HOST_LEN: usize = 128;
 /// [`MAX_METRIC_HOSTS`] hosts this process has delivered to (at most
 /// [`MAX_METRIC_HOST_LEN`] bytes each), `_OTHER` after. A push config's URL is
 /// the caller's choice, so a caller registering a webhook per task on hosts of
-/// its own made a series per host, without bound (audit C-03, `F-027`). The
-/// span keeps the host.
+/// its own made a series per host, without bound. The span keeps the host.
 #[cfg(feature = "otel")]
 fn bounded_host(host: &str) -> String {
     static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
@@ -218,7 +216,7 @@ fn bounded_host(host: &str) -> String {
 
 /// Bounds both `server.address` and `(server.address, server.port)` so
 /// overflow hosts or single-host ephemeral port fan-out cannot create
-/// unbounded series on `http.client.request.duration` (`F-027`).
+/// unbounded series on `http.client.request.duration`.
 #[cfg(feature = "otel")]
 fn bounded_endpoint(host: &str, port: u16) -> (String, Option<u16>) {
     static SEEN: std::sync::Mutex<Option<std::collections::HashSet<(String, u16)>>> =
@@ -457,8 +455,8 @@ mod bounded_host_tests {
     use super::{MAX_METRIC_HOST_LEN, MAX_METRIC_HOSTS, bounded_endpoint, bounded_host};
 
     /// However many hosts a caller's webhooks name, the metric names at most
-    /// `MAX_METRIC_HOSTS` of them (audit C-03). The set is per process, so
-    /// other tests may have filled some of it: the bound is what is checked.
+    /// `MAX_METRIC_HOSTS` of them. The set is per process, so other tests may
+    /// have filled some of it: the bound is what is checked.
     #[test]
     fn hosts_past_the_bound_are_one_series() {
         let run = uuid::Uuid::new_v4();

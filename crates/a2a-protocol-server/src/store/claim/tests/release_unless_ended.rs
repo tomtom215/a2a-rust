@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `TurnClaimStore::release_unless_ended` (ENG07-D7) on every SQL store: a
-//! claim behind a task stored ended is kept, one behind a task still running
-//! is released, and the race with the turn's own terminal write is decided
-//! by the store in both orders, run one after the other, not by timing.
+//! `TurnClaimStore::release_unless_ended` on every SQL store: a claim behind
+//! a task stored ended is kept, one behind a task still running is released,
+//! and the race with the turn's own terminal write is decided by the store in
+//! both orders, run one after the other, not by timing.
 
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 

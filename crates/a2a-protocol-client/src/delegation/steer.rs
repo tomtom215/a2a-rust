@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering a delegated child while it works (ADR 0036): a message to the
-//! child's running task, delivered to its executor's inbox.
+//! Steering a delegated child while it works: a message to the child's
+//! running task, delivered to its executor's inbox.
 //!
 //! [`Delegation::steer`] sends one, and [`steer_all`] sends one to each of
 //! several children at once, reporting what became of each. The agent must
@@ -175,7 +175,6 @@ type Sent = (
 /// one that fails or is refused does not stop the others, and the caller
 /// learns the whole outcome at once, which is what a fan-out of corrections
 /// is for. A child not yet named is reported as such, with nothing sent.
-/// ADR 0033's group of delegations will wrap this.
 ///
 /// ```rust,no_run
 /// use a2a_protocol_client::delegation::{Delegation, steer_all};

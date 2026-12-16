@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A hold that has been placed stops a purge that began before it
-//! (adversarial review A1, 2026-11-12).
+//! A hold that has been placed stops a purge that began before it.
 //!
 //! `purge` used to read the holds once, and delete from the chains it had
 //! found unheld however long afterwards; `place_hold` took the chain's lock,

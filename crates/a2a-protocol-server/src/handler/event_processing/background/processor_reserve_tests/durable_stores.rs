@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `durable`'s promise (R-005) over the real persistent stores together: a
-//! task store, a push-config store and a push outbox on one SQLite file, and
-//! on one PostgreSQL schema. The outbox is the real one behind `Flaky`, which
+//! `durable`'s promise over the real persistent stores together: a task
+//! store, a push-config store and a push outbox on one SQLite file, and on
+//! one PostgreSQL schema. The outbox is the real one behind `Flaky`, which
 //! refuses while it is down; the clock is real, since the stores do I/O.
 
 #![cfg(feature = "sqlite")]
@@ -236,12 +236,12 @@ async fn run_turns(
 }
 
 /// Two tenants' turns of one task id, on stores that partition by tenant,
-/// each past the bound of rows per webhook, while the
-/// webhook takes nothing (R-004): under `DurableProduction` every row is a
-/// delivery owed for an event already stored, so the bound displaces none of
-/// them, and each partition's webhook is told every event, in order, once
-/// it takes deliveries again. Until R-004 the bound dropped the oldest row
-/// that did not end a turn and the lanes counted the record durable.
+/// each past the bound of rows per webhook, while the webhook takes nothing:
+/// under `DurableProduction` every row is a delivery owed for an event
+/// already stored, so the bound displaces none of them, and each partition's
+/// webhook is told every event, in order, once it takes deliveries again.
+/// Until R-004 the bound dropped the oldest row that did not end a turn and
+/// the lanes counted the record durable.
 async fn the_bound_displaces_no_owed_row_on(
     tasks: Arc<dyn TaskStore>,
     configs: Arc<dyn PushConfigStore>,

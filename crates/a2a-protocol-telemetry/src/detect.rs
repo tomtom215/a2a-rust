@@ -4,11 +4,10 @@
 //! Resource attributes the process can state about itself: `host.name`,
 //! `host.arch`, `os.type`, `process.pid` and `process.executable.name`.
 //!
-//! The SDK's own resource carried the service name, an instance id and
-//! `telemetry.sdk.*`, and nothing about where the process runs. Measured
-//! 2026-10-26: a `hello-agent` export's resource held exactly those five keys.
-//! Backends group and filter by host (`host.name`) and tell a replica's
-//! restarts apart by pid; the Java, Python and Go SDKs detect them by default.
+//! Detects standard process and host resource attributes (`host.name`,
+//! `process.pid`, etc.) so telemetry backends can group by host and
+//! distinguish replica restarts, matching the Java, Python, and Go
+//! OpenTelemetry SDKs.
 //!
 //! Nothing here is read from outside the process except a hostname file, and
 //! `OTEL_RESOURCE_ATTRIBUTES` wins over every attribute (the builder adds only

@@ -4,7 +4,7 @@
 //! What the push-reservation tests of the background processor and of the
 //! blocking collector share: a task store whose writes can be made to stop as
 //! a process stops, a sender that reports what it delivered, and a metrics
-//! recorder (ADR 0037, audit H14).
+//! recorder.
 
 use std::future::Future;
 use std::pin::Pin;

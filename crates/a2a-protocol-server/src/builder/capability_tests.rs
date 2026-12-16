@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! ENG-02: the strict profiles need a store to say what they rely on. A
-//! store of the caller's own that keeps the trait's capability defaults (a
-//! volatile store written before `durability()` and `health_verified()`
-//! existed) is refused, not taken to be durable and reachable; the same store
-//! declaring both is accepted; the stores this crate ships and its wrappers
-//! answer for themselves.
+//! The strict profiles need a store to say what they rely on. A store of the
+//! caller's own that keeps the trait's capability defaults (a volatile store
+//! written before `durability()` and `health_verified()` existed) is refused,
+//! not taken to be durable and reachable; the same store declaring both is
+//! accepted; the stores this crate ships and its wrappers answer for
+//! themselves.
 
 use crate::store::TaskRepository as _;
 use std::future::Future;
@@ -420,10 +420,10 @@ mod sqlite {
 #[path = "capability_parked_tests.rs"]
 mod parked;
 
-/// A lease store that serves the reaper but gives no generation is refused
-/// by the production profile, naming the method (ENG07-D8): its release at a
-/// turn's end is by key, and deletes a grant made since by the replica that
-/// took the task over.
+/// A lease store that serves the reaper but gives no generation is refused by
+/// the production profile, naming the method: its release at a turn's end is
+/// by key, and deletes a grant made since by the replica that took the task
+/// over.
 #[test]
 fn production_refuses_a_lease_store_that_does_not_fence_its_grants() {
     struct Unfenced(crate::store::InMemoryLeaseStore);

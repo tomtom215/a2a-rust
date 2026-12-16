@@ -16,8 +16,7 @@
 //! explicit `TASK_STATE_UNSPECIFIED` or `ROLE_UNSPECIFIED`.
 //!
 //! - The server runs [`check_event`] on every event an executor writes,
-//!   before it is stored or sent (until 2026-10-23 this lived in the server
-//!   crate's event queue).
+//!   before it is stored or sent.
 //! - The client runs [`check_task`], [`check_received_event`],
 //!   [`check_response`], [`check_push_config`] and [`check_card`] on what it
 //!   receives, whichever binding carried it.

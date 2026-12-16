@@ -2,16 +2,16 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The OpenTelemetry half: the caller's trace as the span's parent, and the
-//! recorded span as the trace sent downstream (audit O2).
+//! recorded span as the trace sent downstream.
 
 use std::collections::HashMap;
 
 /// The parent context of an inbound call under `Continue`: the caller's
-/// `traceparent` as a remote parent, with the entries of its `baggage`
-/// header that `baggage` lets in (audit C-10). `None` when there is
-/// neither. The handler's propagators were applied when it was built: a
-/// `traceparent` is read only when `tracecontext` is on, which is what
-/// left the policy at `Continue`, and `baggage` is `Off` without `baggage`.
+/// `traceparent` as a remote parent, with the entries of its `baggage` header
+/// that `baggage` lets in. `None` when there is neither. The handler's
+/// propagators were applied when it was built: a `traceparent` is read only
+/// when `tracecontext` is on, which is what left the policy at `Continue`,
+/// and `baggage` is `Off` without `baggage`.
 pub fn inbound_parent(
     headers: &HashMap<String, String>,
     baggage: &a2a_protocol_types::trace_context::baggage::BaggagePolicy,

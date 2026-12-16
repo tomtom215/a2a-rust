@@ -8,11 +8,10 @@ use std::sync::{Mutex, PoisonError};
 
 /// The most bytes of one trace line: name, arguments and result together.
 ///
-/// The result goes whole to the model, which a context window bounds; the
-/// trace is a record for the caller, and with no bound a large result made
-/// every `GetTask` body as large and, past the 16 MiB event limit, failed a run
-/// that had finished (hostile campaign, wave 2, W2-LIVE-4). A longer line is
-/// cut on a character boundary and says how much it lost.
+/// The full result goes to the model (bounded by its context window), while
+/// the caller trace is capped so oversized tool outputs do not inflate
+/// `GetTask` payloads or exceed the 16 MiB event limit. Longer lines are
+/// truncated on a character boundary with a note of how many bytes were omitted.
 pub const TRACE_LINE_LIMIT: usize = 16 * 1024;
 
 /// `name(arguments) -> content`, cut to [`TRACE_LINE_LIMIT`] bytes.

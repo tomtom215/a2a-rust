@@ -5,10 +5,9 @@
 //!
 //! Spec §3.1.1 lists `ContentTypeNotSupportedError` among `SendMessage`'s
 //! errors: "A Media Type provided in the request's message parts is not
-//! supported by the agent." What the agent supports is what its card
-//! declares — `defaultInputModes`, and each skill's `inputModes`. The ACTS
-//! conformance suite checks it as a MUST (CORE-SEND-004); until 2026-09-25
-//! this server accepted any media type and left the executor to cope.
+//! supported by the agent." What the agent supports is what its card declares
+//! — `defaultInputModes`, and each skill's `inputModes`. The ACTS conformance
+//! suite checks it as a MUST (CORE-SEND-004).
 //!
 //! The rules, all chosen to refuse only what the card plainly excludes:
 //!

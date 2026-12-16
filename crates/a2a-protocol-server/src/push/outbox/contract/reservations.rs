@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The reservation half of the outbox contract (ADR 0037, audit H14): reserving,
-//! arming, releasing, what is held, delivery ids as identity, and renewal. The
-//! helpers are `contract`'s.
+//! The reservation half of the outbox contract: reserving, arming, releasing,
+//! what is held, delivery ids as identity, and renewal. The helpers are
+//! `contract`'s.
 
 use super::*;
 
@@ -351,8 +351,8 @@ pub(super) async fn recording_a_duplicate_drops_no_other_row(outbox: &dyn PushOu
 
 /// Extending a hold moves a lapsed, unarmed reservation out of `held` and back
 /// in once the new hold has run out; an armed or unknown reservation has
-/// nothing to extend (adversarial review R3: a live writer keeps its
-/// reservation, a stopped one does not).
+/// nothing to extend (so a live writer keeps its reservation while a stopped
+/// one expires).
 pub(super) async fn extend_hold_keeps_a_live_reservation_out_of_held(outbox: &dyn PushOutbox) {
     outbox
         .reserve(

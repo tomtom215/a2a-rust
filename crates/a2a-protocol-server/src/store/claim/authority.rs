@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Which turn claims a lease grant's fence checks (X4-32).
+//! Which turn claims a lease grant's fence checks.
 //!
 //! A SQL lease store checks a turn's claim in the statement that grants its
 //! lease, against the `a2a_task_claims` table of its own database. That such

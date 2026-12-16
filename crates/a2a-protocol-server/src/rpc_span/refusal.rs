@@ -9,8 +9,8 @@
 //! peer's trace context has not been read, and for most of these there is
 //! no method to name one for.
 //!
-//! The JSON-RPC and WebSocket bindings have recorded theirs since ADR 0013;
-//! gRPC, HTTP+JSON and the axum router have since 2026-10-20.
+//! Every transport binding (JSON-RPC, WebSocket, gRPC, HTTP+JSON, and Axum)
+//! records pre-handler refusals consistently via this helper.
 
 use std::time::Instant;
 

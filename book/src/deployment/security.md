@@ -356,7 +356,7 @@ Stated because a security page that lists only strengths is not one.
   earlier tag is lightweight or annotated but unsigned, so `git tag -v`
   verifies none of them. For a cryptographic link from a published version to
   this repository, use the build provenance attestations (`gh attestation
-  verify`, step 3 of `RELEASING.md`), not the tag.
+  verify`, step 4 of `docs/releasing.md`), not the tag.
 * **No rate limiting is applied unless you wire it.** `rate_limit_rps` is
   counted in an interceptor; setting the field does nothing unless a
   `RateLimitInterceptor` is installed and given the tenant configuration with

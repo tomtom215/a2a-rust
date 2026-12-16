@@ -138,7 +138,7 @@ async fn stored(store: &Stopping) -> Task {
 
 /// An update the store refused fails the task: the request is answered with
 /// the error, and the store says why the task stopped, rather than holding it
-/// `working` with nothing left to end it (until 2026-12-03).
+/// `working` with nothing left to end it.
 #[tokio::test(start_paused = true)]
 async fn a_lost_update_fails_the_task() {
     let store = Stopping::new();
@@ -213,9 +213,9 @@ async fn a_new_artifact_rides_out_a_blip() {
 }
 
 /// An ending this path writes itself (here, the failure of an update the
-/// store refused) whose deliveries the outbox did not take is not logged,
-/// and is left owed: the log's missing ending is what the reaper looks for
-/// (N06). Until 2026-12-03 it was logged and nothing was owed.
+/// store refused) whose deliveries the outbox did not take is not logged, and
+/// is left owed: the log's missing ending is what the reaper looks for. Until
+/// 2026-12-03 it was logged and nothing was owed.
 #[tokio::test(start_paused = true)]
 async fn an_ending_no_outbox_durably_took_is_left_owed_and_not_logged() {
     let store = Stopping::new();

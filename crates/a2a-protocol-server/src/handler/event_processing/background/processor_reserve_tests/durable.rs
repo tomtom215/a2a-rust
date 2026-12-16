@@ -2,10 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What `Profile::DurableProduction` promises of an event's webhook
-//! deliveries (X3-9, R-005): an event is stored only once its rows are in the
-//! outbox, so no stop, outage or shutdown leaves a stored event that no row
-//! owes. Without the profile an outbox that is down costs the event one
-//! attempt from memory, which `follow_ups` pins. The rig and helpers are
+//! deliveries: an event is stored only once its rows are in the outbox, so no
+//! stop, outage or shutdown leaves a stored event that no row owes. Without
+//! the profile an outbox that is down costs the event one attempt from
+//! memory, which `follow_ups` pins. The rig and helpers are
 //! `processor_reserve_tests`'s; the lanes of both replicas keep what they owe
 //! (`PushLanes::keep_unrecorded`), as the profile's handler does.
 

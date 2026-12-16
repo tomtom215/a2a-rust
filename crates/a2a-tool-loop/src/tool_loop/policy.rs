@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What the loop lets a model do and what it tells the caller about it
-//! (adversarial review T1, T2, T3, 2026-11-12): whether a call the model wrote
-//! as text is run, what the caller's trace carries, and a policy asked before
-//! every call runs.
+//! What the loop lets a model do and what it tells the caller about it:
+//! whether a call the model wrote as text is run, what the caller's trace
+//! carries, and a policy asked before every call runs.
 //!
 //! The defaults keep the loop's documented behaviour. [`ToolLoop::strict`] is
 //! the profile for a deployment that takes tool calls to be actions with
@@ -172,15 +171,14 @@ pub struct PolicyRequest<'a> {
 ///
 /// # Order
 ///
-/// For a call [`authorize`](Self::authorize) allows, nothing else is asked:
-/// it runs. For one it answers [`PolicyDecision::RequireApproval`], the run is
-/// parked; once a person approves exactly that call, the loop asks
-/// `authorize` again (a [`Deny`](PolicyDecision::Deny) still denies), checks
-/// the decision against the call's digest, and then, **immediately before
-/// the call runs**, tells the policy who approved it with
-/// [`approved`](Self::approved). Only that hook sees the effective decision;
-/// a policy that must record or check an approved action does it there, and
-/// an `Err` stops the call (adversarial review N02, 2026-11-13).
+/// For a call [`authorize`](Self::authorize) allows, nothing else is asked: it
+/// runs. For one it answers [`PolicyDecision::RequireApproval`], the run is
+/// parked; once a person approves exactly that call, the loop asks `authorize`
+/// again (a [`Deny`](PolicyDecision::Deny) still denies), checks the decision
+/// against the call's digest, and then, **immediately before the call runs**,
+/// tells the policy who approved it with [`approved`](Self::approved). Only
+/// that hook sees the effective decision; a policy that must record or check
+/// an approved action does it there, and an `Err` stops the call.
 pub trait ToolPolicy: Send + Sync + 'static {
     /// Whether the call may run.
     fn authorize<'a>(

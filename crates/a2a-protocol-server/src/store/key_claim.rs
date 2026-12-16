@@ -4,8 +4,8 @@
 //! The claim of an idempotency key, written once for the four SQL stores
 //! (`SqliteTaskStore`, `PostgresTaskStore` and their tenant-aware variants),
 //! each of which kept its own copy of the same transaction until the claim
-//! began binding what the send asked for (X4-13,
-//! [`RequestFingerprint`](super::task_store::RequestFingerprint)).
+//! began binding what the send asked for
+//! ([`RequestFingerprint`](super::task_store::RequestFingerprint)).
 //!
 //! One transaction around the insert and the read that follows it: the
 //! insert takes SQLite's write lock, and PostgreSQL's read is `FOR UPDATE`,
@@ -35,9 +35,9 @@ pub struct KeySql {
     pub holder: &'static str,
 }
 
-/// One claim: the tenant scope of a tenant-aware store (`None` for a store
-/// with one key space), what is claimed, and how long the claim stays pending
-/// before an abandoned pre-commit claim can be reclaimed after a crash (F-015).
+/// One claim: the tenant scope of a tenant-aware store (`None` for a store with
+/// one key space), what is claimed, and how long the claim stays pending before
+/// an abandoned pre-commit claim can be reclaimed after a crash.
 pub struct Claim<'a> {
     pub scope: Option<&'a str>,
     pub key: &'a str,

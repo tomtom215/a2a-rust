@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The reaper's operations on a lapsed lease it read, fenced by the grant it
-//! read (R-032): [`LeaseStore::lapsed_grants`] lists each lapsed lease with
-//! its generation, and [`LeaseStore::expire_grant`] and
+//! read: [`LeaseStore::lapsed_grants`] lists each lapsed lease with its
+//! generation, and [`LeaseStore::expire_grant`] and
 //! [`LeaseStore::release_lapsed`] change the row only while it is still that
 //! grant. The case the deadline alone cannot decide: a grant made after the
 //! list was read, at the same deadline (a clock that stepped back by the

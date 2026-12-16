@@ -212,7 +212,7 @@ async fn the_sqlite_outbox_shows_whether_it_seals() {
 
 /// A reservation outlives the process that made it: the file, reopened, lists
 /// it as held and arming it from there makes its row claimable. This is the
-/// state a crash between "reserve" and "arm" leaves behind (audit H14).
+/// state a crash between "reserve" and "arm" leaves behind.
 #[tokio::test]
 async fn a_reservation_outlives_the_outbox_that_made_it() {
     let db = TempDb::new("reserved");
@@ -352,7 +352,7 @@ async fn a_record_waits_for_another_writer_instead_of_failing_on_a_stale_snapsho
 }
 
 /// A corrupt / undecryptable poison-pill row is dead-lettered once and never
-/// head-of-line blocks subsequent valid deliveries for the SAME webhook (F-008).
+/// head-of-line blocks subsequent valid deliveries for the SAME webhook.
 #[tokio::test]
 async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveries() {
     use std::sync::atomic::{AtomicUsize, Ordering};

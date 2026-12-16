@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A refusal made before any work, said so on the wire (2026-11-28 review of
-//! decision D-1).
+//! A refusal made before any work, said so on the wire.
 //!
 //! A retry hint is not that proof. A `429`, a `503` with `Retry-After` and a
 //! `google.rpc.RetryInfo` detail each say "try later", and none says
@@ -106,10 +105,10 @@ pub fn without_mark(mut error: A2aError) -> A2aError {
 /// ([`crate::halt::is_halted`]) and a refusal of idempotency keys
 /// ([`crate::idempotency::refuses_keys`]). Any other detail stays.
 ///
-/// For an error raised once the request was accepted (R-012): one an
-/// interceptor's `after` hook, an executor's cancel hook, or the response
-/// phase of a send returns, which may carry a signal it took from another
-/// peer and which no longer says what this request did.
+/// For an error raised once the request was accepted: one an interceptor's
+/// `after` hook, an executor's cancel hook, or the response phase of a send
+/// returns, which may carry a signal it took from another peer and which no
+/// longer says what this request did.
 #[must_use]
 pub fn without_refusal_signals(mut error: A2aError) -> A2aError {
     let signal = |d: &serde_json::Value| {
@@ -369,8 +368,8 @@ mod tests {
         ]
     }
 
-    /// R-012: after acceptance, none of the three signals is left, in a list
-    /// or alone, and every other detail stays.
+    /// After acceptance, none of the three signals is left, in a list or
+    /// alone, and every other detail stays.
     #[test]
     fn without_refusal_signals_drops_the_three_and_nothing_else() {
         let [other, wrong_type, wrong_domain, wrong_reason] = non_signal_details();

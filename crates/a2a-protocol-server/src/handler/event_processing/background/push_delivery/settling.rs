@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Settling push reservations a stopped replica left (ADR 0037, audit H14): which
-//! of them were stored, from what the task store holds, and arming or removing
-//! them. The outbox worker looks every [`SETTLE_EVERY`]; the reaper settles one
-//! task's at once (`PushLanes::settle_task`).
+//! Settling push reservations a stopped replica left: which of them were stored,
+//! from what the task store holds, and arming or removing them. The outbox worker
+//! looks every [`SETTLE_EVERY`]; the reaper settles one task's at once
+//! (`PushLanes::settle_task`).
 
 use std::time::Duration;
 

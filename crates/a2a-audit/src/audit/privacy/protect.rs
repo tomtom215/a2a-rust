@@ -46,7 +46,7 @@ impl AuditPrivacy {
     /// the PostgreSQL store holds a connection for the whole of an append, so
     /// a store read while sealing needs a second one, and appends to different
     /// chains that each hold one while waiting for another exhaust the pool
-    /// between them (adversarial review A2, 2026-11-12).
+    /// between them.
     pub(in crate::audit) async fn resolve(
         &self,
         store: &dyn AuditStore,

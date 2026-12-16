@@ -5,8 +5,8 @@
 //!
 //! Each is an ordinary [`Tool`], so a call to either is traced as an
 //! `execute_tool` span, counted among the run's tool calls and bounded by the
-//! loop's turn limit like any other (ADR 0035). Both are read-only: running
-//! one again changes nothing.
+//! loop's turn limit like any other. Both are read-only: running one again
+//! changes nothing.
 
 use std::future::Future;
 use std::pin::Pin;

@@ -11,13 +11,11 @@ use std::future::Future;
 ///
 /// Pass it to [`Server::serve_with_shutdown`](super::Server::serve_with_shutdown)
 /// so the server stops accepting, lets in-flight tasks end, and *returns*;
-/// whatever follows it in `main` then runs, and a
-/// `Telemetry` guard (feature `otlp`) still alive there is dropped,
-/// which flushes. Waiting on `tokio::signal::ctrl_c()` alone is the common
-/// mistake: a pod is stopped with `SIGTERM`, which nothing then handles, so the
-/// process is ended with no drain and no flush. Measured 2026-10-26 on
-/// `hello-agent`: after `SIGTERM` the collector received no spans and no
-/// metrics.
+/// whatever follows it in `main` then runs, and a `Telemetry` guard (feature
+/// `otlp`) still alive there is dropped, which flushes. Waiting on
+/// `tokio::signal::ctrl_c()` alone is the common mistake: a pod is stopped with
+/// `SIGTERM`, which nothing then handles, so the process is ended with no drain
+/// and no flush.
 ///
 /// The handlers are registered when this is *called*, not when the future is
 /// first polled, so a signal that arrives between the two is not lost to the

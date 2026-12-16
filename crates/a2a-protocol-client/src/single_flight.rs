@@ -4,16 +4,15 @@
 //! One run of an operation at a time, its outcome shared with everyone who
 //! asked while it ran.
 //!
-//! The mechanism of the token cache (`token_provider/flight.rs`, audit C3),
-//! without the token: the first caller to find nothing running becomes the
-//! *leader*, publishes a [`watch`] channel as the run in flight, runs the
-//! operation and sends the outcome, success or failure, to everyone waiting
-//! on it. A mutex around the operation would collapse concurrent successes
-//! only: each caller queued behind a failure would run its own attempt, one
-//! after another.
+//! The mechanism of the token cache (`token_provider/flight.rs`), without the
+//! token: the first caller to find nothing running becomes the *leader*,
+//! publishes a [`watch`] channel as the run in flight, runs the operation and
+//! sends the outcome, success or failure, to everyone waiting on it. A mutex
+//! around the operation would collapse concurrent successes only: each caller
+//! queued behind a failure would run its own attempt, one after another.
 //!
-//! Used by the card resolver (ADR 0051: N callers holding a stale card make
-//! one fetch) and the balancer's endpoint refresh (ADR 0050).
+//! Used by the card resolver (so concurrent callers observing a stale card
+//! issue only a single fetch) and the balancer's endpoint refresh.
 //!
 //! # Cancellation
 //!

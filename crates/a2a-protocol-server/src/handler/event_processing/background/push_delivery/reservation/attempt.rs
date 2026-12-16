@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! One attempt at a reservation, which `PushLanes::reserve_at` makes once,
-//! or, under `DurableProduction`, until it is taken (R-005).
+//! or, under `DurableProduction`, until it is taken.
 
 use std::sync::Arc;
 

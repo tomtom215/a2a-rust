@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A call's arguments are checked against the tool's schema before the policy
-//! is asked and the tool runs (adversarial review T2).
+//! is asked and the tool runs.
 
 use super::strict::Gate;
 use super::*;

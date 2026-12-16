@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A blocking send's event no room will ever be made for (X4-4), under
+//! A blocking send's event no room will ever be made for, under
 //! `DurableProduction`: the outbox's quota is smaller than the event when it
 //! holds nothing. The event is not stored nor waited for: the run stops, the
 //! task is failed, and the caller is answered with the outbox's refusal.

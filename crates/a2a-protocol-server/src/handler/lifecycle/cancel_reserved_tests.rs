@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A cancel's ending is reserved in the push outbox before its status is
-//! written (ENG-07 step 4), so a process that stops after the write leaves
-//! rows any replica settles from the stored state.
+//! written, so a process that stops after the write leaves rows any replica
+//! settles from the stored state.
 //!
 //! Until 2026-12-04 `CancelTask` of a task no turn runs recorded the
 //! ending's deliveries only after the write. Without turn claims nothing kept

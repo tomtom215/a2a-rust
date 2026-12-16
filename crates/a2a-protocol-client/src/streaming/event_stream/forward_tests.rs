@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What a stream does with what this client does not recognise (AA22-T5,
-//! approved 2026-11-29; SPC-04). Four cases, kept apart:
+//! What a stream does with what this client does not recognise (approved
+//! 2026-11-29; SPC-04). Four cases, kept apart:
 //!
 //! - an unknown **event kind** (a `StreamResponse` member a newer peer
 //!   added): skipped, counted, and the stream goes on;

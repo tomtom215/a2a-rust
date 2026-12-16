@@ -89,10 +89,9 @@ impl SteeringConfig {
     /// behind a connection pooler in transaction mode (`PgBouncer`'s usual
     /// setting): the pooler lends the session's connection to another client,
     /// and the next notification arrives in the middle of that client's
-    /// statement. Measured against `PgBouncer` 1.26.1 on 2026-10-30, for the
-    /// halt store, which listens the same way. Turn it on only with a direct
-    /// connection to PostgreSQL. Nothing is lost by leaving it off: the
-    /// look every renewal interval delivers every message.
+    /// statement. Turn it on only with a direct connection to PostgreSQL.
+    /// Nothing is lost by leaving it off: the look every renewal interval
+    /// delivers every message.
     #[must_use]
     pub const fn with_notifications(mut self, on: bool) -> Self {
         self.notifications = on;

@@ -2,9 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A durable journal of a tool-loop run: what a restarted replica needs to
-//! carry on, and what an auditor needs to say what the run did (adversarial
-//! review, "task durability does not yet establish durable arbitrary
-//! workflows", 2026-11-12).
+//! carry on, and what an auditor needs to say what the run did ("task
+//! durability does not yet establish durable arbitrary workflows").
 //!
 //! # What was lost, and what is kept
 //!
@@ -53,19 +52,18 @@
 //!   write, before the loop returns it. A run begun again under that key
 //!   returns the stored answer, asks no model and runs no tool, so a process
 //!   that died between the answer and the task's `Completed` publishes the
-//!   same answer when the run is replayed (adversarial review N04,
-//!   2026-11-13; until then the checkpoint was deleted before the executor
-//!   published, and an unfenced delete of a stale run could remove a newer
-//!   run's checkpoint). The loop never deletes; [`StepJournal::sweep`] does,
-//!   on the deployment's retention schedule, and [`StepJournal::clear`] only
-//!   the revision it is given.
-//! * **Who a run is for, and how long it is kept** (N07). Each entry carries
-//!   its owner (tenant, authenticated caller, task) in fields of their own,
-//!   so [`StepJournal::runs_of`] can list a person's runs for an access
-//!   request, [`StepJournal::erase`] can delete them, and
-//!   [`StepJournal::sweep`] can drop completed runs past a replay window and
-//!   unfinished ones past a longer one. A run's content (the conversation,
-//!   tool arguments and results, the trace) is in the entry's body, which
+//!   same answer when the run is replayed (until then the checkpoint was
+//!   deleted before the executor published, and an unfenced delete of a stale
+//!   run could remove a newer run's checkpoint). The loop never deletes;
+//!   [`StepJournal::sweep`] does, on the deployment's retention schedule, and
+//!   [`StepJournal::clear`] only the revision it is given.
+//! * **Who a run is for, and how long it is kept**. Each entry carries its
+//!   owner (tenant, authenticated caller, task) in fields of their own, so
+//!   [`StepJournal::runs_of`] can list a person's runs for an access request,
+//!   [`StepJournal::erase`] can delete them, and [`StepJournal::sweep`] can
+//!   drop completed runs past a replay window and unfinished ones past a
+//!   longer one. A run's content (the conversation, tool arguments and
+//!   results, the trace) is in the entry's body, which
 //!   `ToolLoop::with_journal_cipher` (the `encryption` feature) seals with a
 //!   `AeadCipher`; without one the body is JSON.
 //!
@@ -140,8 +138,7 @@ pub enum ReceiptState {
 #[non_exhaustive]
 pub struct ActionReceipt {
     /// The turn whose reply asked for the call. With the id, what names one
-    /// call in a run: a provider may use an id again in a later turn
-    /// (adversarial review N08, 2026-11-13).
+    /// call in a run: a provider may use an id again in a later turn.
     #[serde(default)]
     pub turn: usize,
     /// The provider's id for the call.

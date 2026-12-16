@@ -68,15 +68,14 @@
 //! capacity pressure, because RAM is a hard bound, but disk is not.
 //!
 //! An operator whose parked tasks are abandoned by the people they wait on can
-//! opt in with [`RetentionPolicy::with_parked_max_age`] (ADR 0056, which
-//! amends ADR 0011). A parked task whose last update is older than that is
-//! then **deleted**, with its event log, as a terminal one is: a store cannot
-//! write the cancellation a handler would (the event, the push notification,
-//! the audit record), so it does not pretend to. A client that answers it
-//! afterwards is told the task was not found; a stream open on it ends
-//! without a terminal state. A task that a turn is running on right now (a
-//! live claim) is skipped, whatever its age. The count is
-//! [`PurgeReport::parked_tasks_deleted`].
+//! opt in with [`RetentionPolicy::with_parked_max_age`]. A parked task whose
+//! last update is older than that is then **deleted**, with its event log, as
+//! a terminal one is: a store cannot write the cancellation a handler would
+//! (the event, the push notification, the audit record), so it does not
+//! pretend to. A client that answers it afterwards is told the task was not
+//! found; a stream open on it ends without a terminal state. A task that a
+//! turn is running on right now (a live claim) is skipped, whatever its age.
+//! The count is [`PurgeReport::parked_tasks_deleted`].
 
 // Gated as `effective_batch_size` is: its callers are the SQL sweeps, and
 // without a backend it is dead code under `-D warnings`.
@@ -161,9 +160,9 @@ pub struct RetentionPolicy {
     pub terminal_max_age: Duration,
 
     /// Parked tasks (`input-required`, `auth-required`) whose last update is
-    /// older than this are eligible too. `None`, the default, deletes none:
-    /// a parked task is a workflow waiting on someone, and every release
-    /// before this field kept it for ever (ADR 0011; ADR 0056 amends it).
+    /// older than this are eligible too. `None`, the default, deletes none: a
+    /// parked task is a workflow waiting on someone, and every release before
+    /// this field kept it for ever (ADR 0056 amends it).
     ///
     /// # What deleting one costs
     ///
@@ -238,11 +237,11 @@ pub struct RetentionPolicy {
     ///
     /// With it, `purge_expired` also compacts the log of each live task
     /// holding more than this many events to the newest this many, dropping
-    /// only events the stored task already reflects (audit H13, ADR 0047). A
-    /// subscriber that asks to resume from a dropped position is answered
-    /// with the task's snapshot, as a lagged one is, never with a replay
-    /// that silently skips. `0` is taken as `1`: the last event is kept, as
-    /// a continued task numbers its events on from it.
+    /// only events the stored task already reflects. A subscriber that asks
+    /// to resume from a dropped position is answered with the task's
+    /// snapshot, as a lagged one is, never with a replay that silently skips.
+    /// `0` is taken as `1`: the last event is kept, as a continued task
+    /// numbers its events on from it.
     pub max_events_per_live_task: Option<u64>,
 }
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering messages in PostgreSQL (ADR 0036): the table, the statements that
-//! hand a message to the replica holding a claim, and the `LISTEN` that tells
-//! that replica one arrived.
+//! Steering messages in PostgreSQL: the table, the statements that hand a
+//! message to the replica holding a claim, and the `LISTEN` that tells that
+//! replica one arrived.
 //!
 //! The table is created the first time a replica uses steering, not with the
 //! task store's schema: a deployment that never takes steering gets no table,

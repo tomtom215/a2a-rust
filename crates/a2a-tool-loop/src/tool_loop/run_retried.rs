@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A rate-limited turn sent again (audit H17, ADR 0048): the loop's side of
-//! [`ModelRetry`]. Moved out of `run.rs`, which it took past 500 lines.
+//! A rate-limited turn sent again: the loop's side of [`ModelRetry`]. Moved
+//! out of `run.rs`, which it took past 500 lines.
 
 use a2a_protocol_extensions::budget::BudgetHandle;
 use tokio_util::sync::CancellationToken;
@@ -14,8 +14,8 @@ use super::{LoopError, ToolLoop};
 impl ToolLoop {
     /// Sends a turn the provider refused as rate limited
     /// ([`ModelError::RateLimited`]) again, as `retry` says, instead of
-    /// ending the run on it (audit H17, ADR 0048). Off by default: without
-    /// it a 429 ends the run, and the task ends `transient`.
+    /// ending the run on it. Off by default: without it a 429 ends the run,
+    /// and the task ends `transient`.
     ///
     /// The wait honours the provider's `Retry-After`, is never longer than
     /// what remains of the run's budget, and is abandoned when the run is

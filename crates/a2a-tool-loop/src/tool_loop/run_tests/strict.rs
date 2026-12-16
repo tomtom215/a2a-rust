@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The strict profile: what the caller's trace holds, which calls written as
-//! text run, and a policy asked before every call (adversarial review T1, T2,
-//! T3, 2026-11-12).
+//! text run, and a policy asked before every call.
 
 use super::*;
 use crate::tool_loop::policy::{PolicyDecision, PolicyRequest, TextCallRecovery, ToolPolicy};

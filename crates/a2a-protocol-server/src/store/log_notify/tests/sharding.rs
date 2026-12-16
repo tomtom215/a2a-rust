@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! 64-shard `LISTEN`/`NOTIFY` routing, jittered reconnect/resync, idle
-//! `UNLISTEN`, and terminal-status wake tests (`F-012`).
+//! `UNLISTEN`, and terminal-status wake tests.
 
 use super::*;
 
@@ -53,7 +53,7 @@ fn reconnect_backoff_and_stagger_stay_within_bounds() {
 }
 
 /// Terminal status updates (`save_status_delta` and `save`) wake a subscriber
-/// on another replica immediately without needing an `append_event` (`F-012`).
+/// on another replica immediately without needing an `append_event`.
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn terminal_status_writes_wake_remote_watchers_without_event_append() {
@@ -73,8 +73,8 @@ async fn terminal_status_writes_wake_remote_watchers_without_event_append() {
     db.drop_database().await;
 }
 
-/// An idle shard runs `UNLISTEN` after the grace period, releasing its
-/// subscription on PostgreSQL until a new waiter registers on that shard (`F-012`).
+/// An idle shard runs `UNLISTEN` after the grace period, releasing its subscription
+/// on PostgreSQL until a new waiter registers on that shard.
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn idle_shards_unlisten_after_grace_and_resubscribe_lazily() {

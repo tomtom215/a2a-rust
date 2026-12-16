@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `Profile::LocalDevelopment`, `Profile::DurableProduction` and the report of
-//! what a handler's profiles guarantee (adversarial review of 2026-11-13).
+//! what a handler's profiles guarantee.
 
 use crate::profile::Profile;
 use crate::store::InMemoryTaskStore;
@@ -26,7 +26,7 @@ fn authenticated() -> BearerTokenAuthInterceptor {
 }
 
 /// Turn claims of a store of your own, kept in this process, that say what
-/// they are given to say of themselves (X4-37).
+/// they are given to say of themselves.
 pub(super) struct DeclaredClaims {
     inner: crate::store::InMemoryTurnClaims,
     durability: crate::store::Durability,
@@ -221,8 +221,8 @@ fn a_disabled_guarantee_is_not_also_listed_as_checked() {
 }
 
 /// `DurableProduction` keeps the push deliveries the outbox refuses, to
-/// record them again (X3-9); without the profile they are attempted once
-/// from memory, as documented.
+/// record them again; without the profile they are attempted once from
+/// memory, as documented.
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn durable_production_keeps_the_deliveries_the_outbox_refuses() {

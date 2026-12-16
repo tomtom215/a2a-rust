@@ -3,16 +3,13 @@
 
 //! Message parts as the `GenAI` conventions' `gen_ai.{input,output}.messages`
 //! parts, within a byte budget that bounds the attribute and the memory held
-//! for it (audit NEW-c-4).
+//! for it.
 //!
-//! Until 2026-11-04 the budget was charged only for text, URIs and data: a
-//! part's `mime_type`, `filename`, its `type` and the JSON around it were
-//! free, and a part that arrived after the budget was spent still added an
-//! object (a truncation marker for each). An agent streaming 100,000
-//! `append` chunks held 100,000 values for the turn and recorded a
-//! multi-megabyte attribute. Now every byte a part adds to the serialised
-//! attribute is charged — escapes included — and once the budget is spent a
-//! part is counted, not kept: [`Budget::omitted_marker`] says how many.
+//! Every serialized byte a part contributes to the attribute — including
+//! `mime_type`, `filename`, type tags, escapes, and JSON punctuation — is
+//! charged against the budget. Once the budget is exhausted, additional parts
+//! are counted rather than appended, and [`Budget::omitted_marker`] records
+//! how many were omitted.
 //!
 //! The bound: the parts serialise to at most the budget plus
 //! `MARKER_SLACK` (41) bytes, the room a truncated text's own marker may take
@@ -245,7 +242,7 @@ mod tests {
     }
 
     /// Once the budget is spent, parts are counted, not kept: 100,000 chunks
-    /// hold what fits and one count (audit NEW-c-4).
+    /// hold what fits and one count.
     #[test]
     fn parts_past_the_budget_are_counted_not_kept() {
         let limit = 64 * 1024;

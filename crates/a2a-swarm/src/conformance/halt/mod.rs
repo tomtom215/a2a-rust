@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Kill-switch conformance: grading a [`HaltStore`], and the halt it
-//! carries between replicas (ADR 0019, ADR 0024).
+//! Kill-switch conformance: grading a [`HaltStore`], and the halt it carries
+//! between replicas.
 //!
 //! A halt is the operator's last control over agents that misbehave, so a
 //! store that loses one, or keeps one it was told to remove, fails at the
@@ -288,8 +288,8 @@ async fn removals(store: &dyn HaltStore, reopened: &dyn HaltStore, h: &Halts) ->
     vec![exact, seen]
 }
 
-/// Two job halts ([`HaltScope::Root`], ADR 0034) whose tenant and root read
-/// alike joined by a `:` are two halts, and removing one leaves the other.
+/// Two job halts ([`HaltScope::Root`]) whose tenant and root read alike
+/// joined by a `:` are two halts, and removing one leaves the other.
 async fn jobs(store: &dyn HaltStore, reopened: &dyn HaltStore) -> CheckResult {
     const NAME: &str = "job_halts_are_kept_apart";
     let a = StoredHalt::new(HaltScope::root("a:b", "c"), "job a", "dave");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Turning steering on (ADR 0036).
+//! Turning steering on.
 
 use super::RequestHandlerBuilder;
 use crate::error::{ServerError, ServerResult};

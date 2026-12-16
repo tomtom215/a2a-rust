@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The protocol checks the axum router makes before routing, and the record
-//! of each request it refuses there. Moved out of `axum_adapter.rs`, which is
-//! over the 500-line limit.
+//! Pre-routing protocol validation checks for the Axum router, and metrics
+//! recording for refused requests.
 
 use std::time::Instant;
 
@@ -14,16 +13,14 @@ use crate::rpc_span::{RpcSystem, record_if_refused, refused};
 
 /// The protocol checks `RestDispatcher` makes before routing, made here too.
 ///
-/// Until 2026-10-10 this router made neither: it served `A2A-Version: 2.0`
-/// (and an absent version) with 1.0 semantics, against §3.6.2's MUST to
-/// answer `VersionNotSupportedError`, and it accepted any request media type.
-/// Discovery and the probes stay versionless, exactly as on the REST
-/// dispatcher, so a client can read the card before it knows what to send.
+/// Enforces `A2A-Version` (SPEC §3.6.2) and request media-type validation on
+/// A2A routes. Discovery and probe endpoints stay versionless, matching
+/// `RestDispatcher`, so clients can fetch the Agent Card before negotiating a
+/// version.
 ///
 /// A request refused here, or by a route that matches no A2A method, is
-/// recorded in `rpc.server.call.duration` with the status it was answered,
-/// as `RestDispatcher` records its own (`rpc_span::refusal`); until
-/// 2026-10-20 neither was recorded.
+/// recorded in `rpc.server.call.duration` with the status it was answered, as
+/// `RestDispatcher` records its own (`rpc_span::refusal`).
 pub(super) async fn validate_a2a_request(
     State(state): State<A2aState>,
     mut req: axum::extract::Request,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering across tenants (ADR 0036): a tenant steers its own tasks only.
+//! Steering across tenants: a tenant steers its own tasks only.
 
 use std::sync::Arc;
 

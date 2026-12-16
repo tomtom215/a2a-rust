@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Capacity eviction and parked tasks (audit D-18): a task waiting for input or
+//! Capacity eviction and parked tasks: a task waiting for input or
 //! authorization is a person's pending decision, so a capacity sweep never
 //! takes one, and a store holding nothing else refuses a new task instead.
 

@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Calls spread over several endpoints of one agent, with failing ones
-//! ejected and idempotent calls optionally hedged (ADR 0050, audit H12).
+//! ejected and idempotent calls optionally hedged.
 //!
 //! A client built with [`ClientBuilder::new(url)`](crate::ClientBuilder::new)
 //! sends every call to `url`, and over `https://` all of them share one
@@ -307,8 +307,8 @@ impl EndpointSource for DnsEndpoints {
     }
 }
 
-/// When an endpoint is taken out of rotation (ADR 0050 decision 3), and, on
-/// an [`HttpPool`](crate::HttpPool), when its circuit opens.
+/// When an endpoint is taken out of rotation, and, on an
+/// [`HttpPool`](crate::HttpPool), when its circuit opens.
 ///
 /// `consecutive_failures` failures in a row (a connection error, a timeout,
 /// `502`, `503`, `504`) eject an endpoint for `base`; the n-th ejection in a
@@ -350,8 +350,7 @@ impl Ejection {
     }
 }
 
-/// Opt-in hedging: a second copy of a slow idempotent call (ADR 0050
-/// decision 5).
+/// Opt-in hedging: a second copy of a slow idempotent call.
 ///
 /// A unary call that has had no answer after `delay` is sent to a second
 /// endpoint as well, and the first answer that is not an error is returned;

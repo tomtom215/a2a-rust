@@ -314,9 +314,7 @@ impl EventQueueWriter for InMemoryQueueWriter {
     /// channel has room and no terminal verdict is awaited the write is done
     /// before this returns; the future returned then only spends the task's
     /// cooperative budget. Only a full channel or a gated terminal event
-    /// returns a future that waits. Until 2026-10-03 every write was one
-    /// 1.7 KB async block, allocated past glibc's per-thread cache — three
-    /// per echo request.
+    /// returns a future that waits.
     fn write<'a>(
         &'a self,
         event: StreamResponse,

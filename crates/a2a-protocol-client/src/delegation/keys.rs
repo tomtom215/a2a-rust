@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The key a delegation's message carries, and the start that sends it
-//! (COR-06, DEC-08 as amended 2026-11-26).
+//! The key a delegation's message carries, and the start that sends it.
 //!
 //! Every start gives a message with no idempotency key a fresh one, whatever
 //! the client believes of its agent: a send whose response was lost can then
-//! be sent again under the same key and reach the child the first created,
-//! on any agent that honours keys. An agent that ignores the extension ignores
+//! be sent again under the same key and reach the child the first created, on
+//! any agent that honours keys. An agent that ignores the extension ignores
 //! the key. A server of this SDK whose store cannot honour keys refuses the
 //! keyed send, typed ([`idempotency::refuses_keys`]), before anything is
 //! claimed or run; a key the start added itself is then taken off and the
 //! message sent once more, so that agent is no worse off than before. A key
-//! the caller set is never taken off: the caller asked for deduplication.
-//! Nor is any key under [`RefusalTrust::LocalOnly`](crate::RefusalTrust):
-//! the refusal is the agent's word, and a second, unkeyed send could start
-//! a second child if it was wrong (R-012).
+//! the caller set is never taken off: the caller asked for deduplication. Nor
+//! is any key under [`RefusalTrust::LocalOnly`](crate::RefusalTrust): the
+//! refusal is the agent's word, and a second, unkeyed send could start a
+//! second child if it was wrong.
 //!
 //! The retry rule is unchanged: a client retries a keyed send only against an
 //! agent known to honour keys (`retry::carries_idempotency_key`).

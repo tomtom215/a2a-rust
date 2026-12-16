@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The append, and the key deletions, that share the chain's advisory lock:
-//! a record is stored only while the keys it is sealed under exist, and a key
-//! is deleted only while no record stored since its scan names it, or no
-//! hold is placed (adversarial review N03 and S8, 2026-11-13). Every statement
-//! runs on the one connection of its transaction: none asks the pool for a
-//! second (A2).
+//! The append, and the key deletions, that share the chain's advisory lock: a
+//! record is stored only while the keys it is sealed under exist, and a key is
+//! deleted only while no record stored since its scan names it, or no hold is
+//! placed. Every statement runs on the one connection of its transaction: none
+//! asks the pool for a second.
 
 use a2a_protocol_extensions::audit::AuditRecord;
 use a2a_protocol_types::error::A2aResult;

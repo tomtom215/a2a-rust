@@ -3,8 +3,7 @@
 
 //! What [`Profile::LocalDevelopment`](crate::profile::Profile::LocalDevelopment)
 //! and [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
-//! ask of the builder, and the [`ProfileReport`] every profile contributes to
-//! (adversarial review of 2026-11-13).
+//! ask of the builder, and the [`ProfileReport`] every profile contributes to.
 
 use super::{CallerIsolation, CardSetting, RequestHandlerBuilder, TenantIsolation};
 use crate::error::{ServerError, ServerResult};
@@ -155,7 +154,7 @@ fn unless_persistent(durability: Durability) -> Option<Durability> {
 }
 
 /// Refuses a task store whose `health` does not say it reaches its backend:
-/// readiness over it can answer ready while the backend is down (ENG-02).
+/// readiness over it can answer ready while the backend is down.
 pub(super) fn unverified_health(profile: &str, verified: bool) -> ServerResult<()> {
     if verified {
         return Ok(());

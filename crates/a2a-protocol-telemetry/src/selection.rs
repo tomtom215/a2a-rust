@@ -4,12 +4,10 @@
 //! Which exporters a signal has: `OTEL_{TRACES,METRICS,LOGS}_EXPORTER`.
 //!
 //! The variable is a comma-separated list, so a signal can go to a collector
-//! and be printed at once (`otlp,console`). `none` anywhere turns it off.
-//! A name this crate does not have (`zipkin`, `jaeger`) is dropped, with a
+//! and be printed at once (`otlp,console`). `none` anywhere turns it off. A
+//! name this crate does not have (`zipkin`, `jaeger`) is dropped, with a
 //! notice naming it; when nothing usable is left the variable counts as unset
-//! and the default applies. Until 2026-11-01 such a value was refused, and the
-//! process with it, over a variable a fleet sets for every SDK it runs (audit
-//! C-08).
+//! and the default applies.
 
 use super::config::{Env, Notes, Signal};
 
@@ -186,7 +184,7 @@ mod tests {
     }
 
     /// A name this crate lacks is dropped with a notice that names it, and the
-    /// rest of the list is used (audit C-08).
+    /// rest of the list is used.
     #[test]
     fn an_exporter_this_crate_lacks_is_dropped_and_named() {
         let e = env(&[("OTEL_TRACES_EXPORTER", "console,zipkin")]);

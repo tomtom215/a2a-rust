@@ -20,12 +20,11 @@ use crate::portable::inexact_number;
 /// Refuses a NUL character (U+0000) in any string of the request, in an
 /// object key as well as a value. A `jsonb` column cannot hold one, so a
 /// PostgreSQL store answered `-32603` (with its own message) and created no
-/// task, where the in-memory and `SQLite` stores took the same request: the
-/// stores disagreed on what a client may send (hostile campaign, wave 2,
-/// `W2-hostile-4`). Refused once, here, for every store, as the ids already
-/// refuse every control character. An escaped backslash and `u0000` is text,
-/// not a NUL, and is not refused. The error names no field and repeats no
-/// value.
+/// task, whereas in-memory and `SQLite` stores would accept the same request.
+/// Rejecting NUL bytes once at ingress keeps behavior uniform across all stores,
+/// matching the control-character check on IDs.
+/// An escaped backslash and `u0000` is text, not a NUL, and is not refused.
+/// The error names no field and repeats no value.
 fn refuse_nul(params: &MessageSendParams) -> ServerResult<()> {
     fn str_has_nul(s: &str) -> bool {
         s.as_bytes().contains(&0)
@@ -425,13 +424,10 @@ impl RequestHandler {
 
 /// The rest of cross-binding portability (spec §4: every binding MUST
 /// represent the same thing). A part's `raw` is protobuf `bytes`: it must be
-/// base64, read as the gRPC conversion reads it (standard or URL-safe,
-/// padded or not), and is kept in the standard padded form a gRPC read
-/// gives. The numbers in metadata and in a `data` part are protobuf
-/// doubles, which the gRPC conversion refuses beyond ±2^53 rather than
-/// round. Until 2026-10-13 any `raw` string and any integer were stored,
-/// and the task holding them could not be read over gRPC: `GetTask`, every
-/// `ListTasks` page with it and `SubscribeToTask` answered `INTERNAL`.
+/// base64, read as the gRPC conversion reads it (standard or URL-safe, padded
+/// or not), and is kept in the standard padded form a gRPC read gives. The
+/// numbers in metadata and in a `data` part are protobuf doubles, which the
+/// gRPC conversion refuses beyond ±2^53 rather than round.
 fn make_portable(params: &MessageSendParams) -> ServerResult<()> {
     let inexact = |value: Option<&serde_json::Value>, field: &dyn Fn() -> String| {
         value.and_then(inexact_number).map_or(Ok(()), |n| {
@@ -509,17 +505,12 @@ fn check_metadata_size(
 /// message's `contextId` and `taskId`, each part's `mediaType` and
 /// `filename`, and the inline push config's `id` and `token`.
 ///
-/// The A2A JSON bindings are `ProtoJSON`, and these are proto3 strings
-/// without presence: an empty string *is* the unset value, as the gRPC
-/// conversion reads it. A client that prints every field — a2a-java's
-/// JSON-RPC transport uses `alwaysPrintFieldsWithNoPresence` — therefore
-/// sends `"contextId": ""` for "none", and until 2026-09-09 this server
-/// rejected that as an invalid id, failing every JSON-RPC pairing with the
-/// Java SDK in the official ITK while the same peer passed over gRPC and
-/// HTTP+JSON, whose printers omit defaults. Until 2026-10-13 the rest were
-/// read as set: a part's `"mediaType": ""` was checked against the card's
-/// input modes and refused. Whitespace-only is left alone and still rejected
-/// by `validate_id`: no printer produces it for "unset".
+/// In A2A `ProtoJSON` bindings, proto3 strings have no presence, so an empty
+/// string (`""`) represents an unset field (matching gRPC conversion).
+/// Clients that serialize default fields — such as `a2a-java` using
+/// `alwaysPrintFieldsWithNoPresence` — send `""` for absent IDs and media
+/// types, which are normalized to `None`. Whitespace-only strings are not
+/// normalized and remain rejected by `validate_id`.
 fn unset_proto3_defaults(params: &mut MessageSendParams) {
     if let Some(message) = params.message.as_mut() {
         if message.context_id.as_ref().is_some_and(|c| c.0.is_empty()) {

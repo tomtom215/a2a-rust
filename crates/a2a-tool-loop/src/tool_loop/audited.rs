@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A tool call is on the audit record before it runs
-//! (adversarial review A3, 2026-11-12).
+//! A tool call is on the audit record before it runs.
 //!
 //! A [required](a2a_audit::audit::AuditLog::require_record) log makes sure a call
 //! is recorded as it starts and keeps the record of how it ended. A tool call
@@ -46,11 +45,10 @@ const NOT_RECORDED: &str = "this action was not run: it could not be recorded in
 ///   run resumes, since the policy is asked again.
 /// * `approved`: a person approved exactly this call (`detail.approvedBy`, the
 ///   identity the approval gate verified, which [`AuditPrivacy`] seals) and it
-///   is about to run. Written durably like `allow`, immediately before the
-///   call ([`ToolPolicy::approved`]): **an approved call whose record the store
-///   refuses is not run** (adversarial review N02, 2026-11-13; until then an
-///   approved call ran with no record of running, and a healthy store said
-///   `deny` for it).
+///   is about to run. Written durably like `allow`, immediately before the call
+///   ([`ToolPolicy::approved`]): **an approved call whose record the store
+///   refuses is not run** (until then an approved call ran with no record of
+///   running, and a healthy store said `deny` for it).
 ///
 /// Install it with [`ToolLoop::with_policy`](super::ToolLoop::with_policy).
 /// Records are written by the loop's own task, in the tenant of the request,

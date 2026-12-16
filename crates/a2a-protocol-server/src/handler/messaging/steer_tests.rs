@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering a running task through its inbox (ADR 0036), on one handler: who
-//! is refused, what is delivered, and what a peer that does not ask for it
-//! keeps getting.
+//! Steering a running task through its inbox, on one handler: who is refused,
+//! what is delivered, and what a peer that does not ask for it keeps getting.
 
 #![allow(deprecated)]
 use std::future::Future;

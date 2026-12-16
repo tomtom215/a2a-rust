@@ -138,8 +138,8 @@ async fn next_error(
 
 /// No verdict within the write timeout: nothing says the store holds the
 /// event, so subscribers are told the completion is unconfirmed (an
-/// `UNAVAILABLE` error), not that the task completed (adversarial review R1,
-/// 2026-11-12). Until then the event went out unchanged.
+/// `UNAVAILABLE` error), not that the task completed. Until then the event
+/// went out unchanged.
 #[tokio::test(start_paused = true)]
 async fn no_verdict_in_time_tells_subscribers_it_is_unconfirmed() {
     let (writer, mut reader, mut rx) = gated();

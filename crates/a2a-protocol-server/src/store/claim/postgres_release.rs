@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `PostgresTurnClaims::release_unless_ended` (ENG07-D7).
+//! `PostgresTurnClaims::release_unless_ended`.
 
 use a2a_protocol_types::error::A2aResult;
 

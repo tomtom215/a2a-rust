@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Verifying the provenance signatures on what an agent sends back
-//! (ADR 0027).
+//! Verifying the provenance signatures on what an agent sends back.
 //!
 //! With keys set
 //! ([`ClientBuilder::with_content_keys`](crate::ClientBuilder::with_content_keys),
@@ -39,8 +38,7 @@ pub struct ContentKeys {
     #[cfg(feature = "signing")]
     require_signed: bool,
     /// What the agent's cards are verified against: the keys the public card
-    /// was verified with, which an extended card must verify against too
-    /// (adversarial review N10, 2026-11-13).
+    /// was verified with, which an extended card must verify against too.
     #[cfg(feature = "signing")]
     card: Option<std::sync::Arc<a2a_protocol_types::signing::Jwks>>,
     /// Signature policy enforced on content provenance and extended cards.

@@ -5,24 +5,19 @@
 //!
 //! Spec §5.6.1 says timestamps are ISO 8601 UTC strings, and §3.1.4 orders
 //! `ListTasks` by each task's status timestamp, so a status without one can
-//! neither be read as "when" nor be ordered. `TaskStatus::new` leaves the
-//! field empty, and until 2026-09-25 this crate's own `EventEmitter::status`
-//! used it: every agent built on the recommended helper served statuses with
-//! no timestamp, and failed ACTS DM-SERIAL-001 (a MUST).
+//! neither be read as "when" nor be ordered. Ensures every emitted status
+//! carries a canonical UTC timestamp.
 //!
 //! Stamping here, on the one writer every event passes through before it is
 //! persisted or broadcast, covers the helper and hand-written executors
 //! alike.
 //!
 //! A timestamp the executor set is kept when it is already in the canonical
-//! UTC shape (`T`, `Z`). One with another offset, or a lower-case `t` or
-//! `z`, is rewritten to the same instant in UTC, at millisecond precision:
-//! §5.6.1 says timestamps MUST NOT carry an offset other than `Z`. One that
-//! is not RFC 3339, as the gRPC conversion reads it, is refused, as an
-//! oversized event is. Until 2026-10-10 both went out unchanged on the JSON
-//! bindings, while the gRPC binding refused the malformed one at encoding,
-//! and until 2026-10-13 an unpadded field or a date such as `02-30` still
-//! did.
+//! UTC shape (`T`, `Z`). One with another offset, or a lower-case `t` or `z`,
+//! is rewritten to the same instant in UTC, at millisecond precision: §5.6.1
+//! says timestamps MUST NOT carry an offset other than `Z`. One that is not
+//! RFC 3339, as the gRPC conversion reads it, is refused, as an oversized
+//! event is.
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
@@ -112,10 +107,9 @@ pub(super) fn stamp_status(event: &mut StreamResponse) -> A2aResult<()> {
 
 /// Gives an agent message the task's ids where it carries none. a2a.proto,
 /// `Message`: "For server messages, `context_id` must be provided, and
-/// `task_id` only if a task was created"; a message on a task's status or
-/// in its history belongs to a task that exists. Ids the executor set are
-/// kept as written. Until 2026-10-18 only a direct reply was stamped
-/// (`respond.rs`).
+/// `task_id` only if a task was created"; a message on a task's status or in
+/// its history belongs to a task that exists. Ids the executor set are kept
+/// as written.
 fn stamp_ids(message: &mut Message, task_id: &TaskId, context_id: &ContextId) {
     if message.role != MessageRole::Agent {
         return;

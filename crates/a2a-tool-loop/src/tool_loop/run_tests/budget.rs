@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A run held to the caller's budget (ADR 0023): reported usage charged to
-//! the tokens meter, and the run ended once that or the deadline is spent.
+//! A run held to the caller's budget: reported usage charged to the tokens
+//! meter, and the run ended once that or the deadline is spent.
 
 use std::time::{Duration, Instant};
 

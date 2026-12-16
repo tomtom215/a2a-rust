@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Writing rows into the PostgreSQL outbox: per-tenant advisory locks,
-//! per-webhook eviction, and batched `unnest` inserts (`F-005`).
+//! per-webhook eviction, and batched `unnest` inserts.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
@@ -70,9 +70,9 @@ fn apply_eviction(
     }
 }
 
-/// What the quota reads: a tenant's use and the total, from the counts
-/// alone (X4-4). The large-backlog test checks through `EXPLAIN` that it reads
-/// no row of the outbox itself.
+/// What the quota reads: a tenant's use and the total, from the counts alone.
+/// The large-backlog test checks through `EXPLAIN` that it reads no row of the
+/// outbox itself.
 #[cfg(test)]
 pub(in crate::push::outbox) const USAGE_READ: &str =
     "SELECT COALESCE(SUM(rows) FILTER (WHERE scope = 't:' || $1), 0)::BIGINT,
@@ -147,8 +147,7 @@ async fn db_webhook_count<'a>(
 }
 
 impl PostgresPushOutbox {
-    /// Bounds each tenant's rows, and every tenant's together, by `quota`
-    /// (X4-4).
+    /// Bounds each tenant's rows, and every tenant's together, by `quota`.
     #[must_use]
     pub const fn with_quota(mut self, quota: OutboxQuota) -> Self {
         self.quota = Some(quota);
@@ -173,8 +172,8 @@ impl PostgresPushOutbox {
     }
 
     /// Takes per-tenant transaction-scoped advisory locks in deterministic
-    /// sorted order so concurrent writers for different tenants never serialize
-    /// (`F-005`).
+    /// sorted order so concurrent writers for different tenants never
+    /// serialize.
     async fn lock_tenants(
         tx: &mut sqlx::PgConnection,
         tenants: &BTreeSet<&str>,
@@ -405,7 +404,7 @@ impl PostgresPushOutbox {
 
     /// Atomically quarantines an undecryptable / corrupt poison-pill row so it
     /// is never re-claimed and never head-of-line blocks subsequent deliveries
-    /// for the same webhook (F-008).
+    /// for the same webhook.
     pub(super) async fn quarantine(&self, seq: i64, _task_id: &str, reason: &str) {
         let res = crate::store::pg_retry::retry(self.metrics.as_ref(), || {
             sqlx::query(

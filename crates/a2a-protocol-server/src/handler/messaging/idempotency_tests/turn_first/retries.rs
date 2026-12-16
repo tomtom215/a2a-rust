@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Retries and duplicates met while a send runs (audit E-F24).
+//! Retries and duplicates met while a send runs.
 
 use super::*;
 

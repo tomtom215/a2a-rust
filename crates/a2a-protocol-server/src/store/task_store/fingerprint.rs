@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What a keyed send asked for, kept beside its idempotency key (X4-13).
+//! What a keyed send asked for, kept beside its idempotency key.
 //!
 //! A key once bound only `(key, message id, task id)`: a send that reused a
 //! key and a message id with another body, another task or another

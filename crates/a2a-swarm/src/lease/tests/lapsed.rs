@@ -6,12 +6,12 @@
 
 use super::super::{LapsedLease, LeaseStore};
 
-/// COR-08: the leases lapsed at `now_ms`, in every tenant, the most recently
-/// lapsed first and then by tenant and task, at most `limit`, and after
-/// `after` when given; a lease is not lapsed through its deadline's
-/// millisecond. Paging from each page's last lease reads every lapsed lease
-/// once, however many share a deadline. A store that keeps the trait's
-/// default lists nothing and fails here.
+/// The leases lapsed at `now_ms`, in every tenant, the most recently lapsed
+/// first and then by tenant and task, at most `limit`, and after `after` when
+/// given; a lease is not lapsed through its deadline's millisecond. Paging
+/// from each page's last lease reads every lapsed lease once, however many
+/// share a deadline. A store that keeps the trait's default lists nothing and
+/// fails here.
 pub(super) async fn contract(store: &dyn LeaseStore) {
     let lease = |t: &str, k: &str, d: i64| LapsedLease {
         tenant: t.to_owned(),

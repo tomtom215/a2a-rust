@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What the fingerprint of a keyed send covers and leaves out (X4-13).
+//! What the fingerprint of a keyed send covers and leaves out.
 
 use a2a_protocol_types::message::{Message, Part};
 use serde_json::json;

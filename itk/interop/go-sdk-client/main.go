@@ -3,7 +3,7 @@
 //
 // The official Go SDK's CLIENT, driven against this repository's SERVER.
 //
-// CI already runs a2a-go as a server (tck.yml, the go-sdk leg), but until this
+// CI already runs a2a-go as a server (.github/workflows/nightly.yml, interop), but until this
 // program nothing ran a2a-go as a client against a Rust server, and nothing
 // ran either direction over gRPC. Every check below is one that the Rust
 // server's own tests pass while a Go client — the most common peer a Rust

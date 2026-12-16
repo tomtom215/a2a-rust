@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Constructors and builders for the protocol objects that are
-//! `#[non_exhaustive]` (audit G-10).
+//! `#[non_exhaustive]`.
 //!
 //! A struct marked `#[non_exhaustive]` cannot be written as a struct literal
 //! outside its crate, so a field the A2A specification adds later is not a

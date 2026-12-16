@@ -6,7 +6,7 @@
 //! One type and one [`trim`](HistoryLimit::trim), used by every place a
 //! history grows — a send's turn appended by the store, and an agent's
 //! messages appended by the event processors. There were four copies of a
-//! count-only trim, and none bounded bytes (release audit F2).
+//! count-only trim, and none bounded bytes.
 
 use a2a_protocol_types::message::Message;
 
@@ -56,12 +56,8 @@ impl HistoryLimit {
     /// bounded by `max_bytes` (plus one message) however long the history
     /// was.
     ///
-    /// Measured 2026-10-18 (release build, 4-vCPU Xeon at 2.8 GHz, 60 runs
-    /// each, a timing harness not kept in the tree): 1,024 messages of 100
-    /// bytes, median 10.2 µs (p90 16.6) with the bound against 108 µs (p90
-    /// 149) for the exact walk alone, which every turn of a long conversation
-    /// would otherwise pay; a history of sixteen 1 MiB messages, which the
-    /// bound cannot clear, median 11.0 ms either way.
+    /// The fast upper bound avoids walking large message histories on every
+    /// turn when the history is well below the byte limit.
     pub fn trim(self, history: &mut Vec<Message>) {
         let _dropped = self.trim_returning(history);
     }
@@ -208,8 +204,7 @@ fn serialized_len(message: &Message) -> usize {
 /// further truncates what is returned to clients.
 pub const MAX_TASK_HISTORY_MESSAGES: usize = 1024;
 
-/// Hard cap on the serialized bytes retained in `Task.history` (release audit
-/// F2).
+/// Hard cap on the serialized bytes retained in `Task.history`.
 ///
 /// The count above bounds nothing in bytes: 1,024 messages at the default
 /// 4 MiB request body is 4 GiB in one task, from remote input. 16 MiB keeps at

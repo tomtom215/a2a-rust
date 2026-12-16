@@ -3,8 +3,8 @@
 
 //! [`ContentCheck`], re-exported as `request_context::ContentCheck`.
 
-/// What the server found when it checked the message's provenance
-/// signature (`a2a_protocol_extensions::provenance`, ADR 0027).
+/// What the server found when it checked the message's provenance signature
+/// (`a2a_protocol_extensions::provenance`).
 ///
 /// A message whose signature does not verify never reaches the executor:
 /// the send is refused. Anyone able to alter a message can also remove its

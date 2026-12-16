@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A message to a running task: put in its turn's inbox instead of refused
-//! (ADR 0036, [`crate::steering`]).
+//! ([`crate::steering`]).
 //!
 //! The decision is taken after the message has been validated and before the
 //! tenant's slot, the admission gate and the per-context lock: a steering

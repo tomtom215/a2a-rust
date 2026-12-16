@@ -45,7 +45,7 @@ pub(super) type CancellationTokens =
 
 /// Releases a task's event queue and cancellation token when the executor's
 /// future is dropped before reaching its explicit cleanup — a panic, or an
-/// abort of the `JoinHandle` (FIX(L5)).
+/// abort of the `JoinHandle` (FIX).
 ///
 /// # Lifetime
 ///
@@ -186,9 +186,9 @@ impl RequestHandler {
 
     /// The executor span of the turn `ctx`. Opened before `ctx` moves into
     /// the executor's future: the span records the ids, the agent, the turn's
-    /// lineage (ADR 0034) and — when captured — the request's message when it
-    /// is created. The call's own span learns the task and context here too,
-    /// the first point both are known.
+    /// lineage and — when captured — the request's message when it is
+    /// created. The call's own span learns the task and context here too, the
+    /// first point both are known.
     fn open_executor_span(&self, ctx: &RequestContext) -> crate::rpc_span::ExecutorSpan {
         #[cfg(feature = "tracing")]
         crate::rpc_span::record_task(&ctx.task_id.0, Some(ctx.context_id.as_ref()));
@@ -323,12 +323,12 @@ impl RequestHandler {
 
 /// Runs the executor under the resolved timeout, if there is one.
 ///
-/// A timeout is reported as an internal error, so it takes the same failure
-/// path as an executor that returned `Err`. An executor's own error is
-/// classified by [`error_class`]: a class the executor recorded on it with
-/// `set_error_class` (as the client's `From<ClientError>` does for a
-/// delegated call's timeout) wins over the one its code implies.
-/// An executor's internal error has its text withheld (SEC-07); a deadline's stays.
+/// A timeout is reported as an internal error, so it takes the same failure path as
+/// an executor that returned `Err`. An executor's own error is classified by
+/// [`error_class`]: a class the executor recorded on it with `set_error_class` (as
+/// the client's `From<ClientError>` does for a delegated call's timeout) wins over
+/// the one its code implies. An executor's internal error has its text withheld; a
+/// deadline's stays.
 async fn run_executor(
     executor: &dyn AgentExecutor,
     ctx: &RequestContext,

@@ -101,7 +101,7 @@ assert_eq!(A2A_VERSION_HEADER, "A2A-Version");
 ## Design Notes
 
 - **ID newtypes** for type safety: `TaskId`, `ContextId`, `MessageId`, `ArtifactId`
-- **Generated from the proto**: the message and enum types are generated from the vendored `a2a.proto` (ADR 0016) and checked for drift in CI
+- **Generated from the proto**: the message and enum types are generated from the vendored `a2a.proto` and checked for drift in CI
 - **`#[non_exhaustive]`** on enums for forward-compatible additions, except three closed sets fixed by their standards: `ApiKeyLocation`, `JsonRpcRequestId` and `JsonRpcResponse`
 - **ProtoJSON naming**: `TaskState::Completed` serializes as `"TASK_STATE_COMPLETED"`
 - **No unsafe code**: `#![forbid(unsafe_code)]` covers the entire crate, with no `build.rs` and no `unsafe` anywhere in `a2a-protocol-types`

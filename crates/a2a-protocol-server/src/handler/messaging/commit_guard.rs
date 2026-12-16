@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Releasing what a send took when its request is dropped mid-commit (N26).
+//! Releasing what a send took when its request is dropped mid-commit.
 //!
 //! hyper drops a request's future when its client goes away, so every await
 //! between claiming an idempotency key and spawning the executor is a point
@@ -16,7 +16,7 @@
 //! on success the spawned executor owns the release (see `execute`), and on
 //! failure the failing step already released. So it fires only on a drop.
 //!
-//! # The task row (release audit F9)
+//! # The task row
 //!
 //! A new task's row is saved before its inline push config is registered,
 //! because the config store checks that the task exists; a drop in that await
@@ -35,9 +35,9 @@
 //!
 //! The release runs in a spawned task, and the tenant-aware stores read the
 //! tenant and caller from task-locals a spawned task does not inherit. They
-//! are captured when the guard is made and put back around the release; until
-//! 2026-10-18 a dropped send under a tenant released its key in the empty
-//! tenant's partition and kept it held in its own.
+//! are captured when the guard is made and put back around the release so a
+//! dropped send always releases its key in the originating tenant's
+//! partition.
 
 use std::sync::Arc;
 
@@ -73,9 +73,9 @@ pub(super) struct CommitGuard {
     leased: bool,
     /// This send's token entry, identified by its turn: only an entry whose
     /// turn is this one is removed, never a token another turn registered
-    /// under the same id — the N21 wait can leave a send waiting beside the
-    /// previous turn's executor, and dropping it there must not release that
-    /// executor's token.
+    /// under the same id — waiting for a prior turn to settle can leave a send
+    /// waiting beside the previous turn's executor, and dropping it there must
+    /// not release that executor's token.
     turn: Option<Arc<ExecutorTurn>>,
     armed: bool,
 }
@@ -223,8 +223,8 @@ mod tests {
     }
 
     /// A send dropped mid-commit where no runtime runs cannot release what it
-    /// took, and must not panic trying to (audit D-23). The context lock it
-    /// held is released with the unrun release.
+    /// took, and must not panic trying to. The context lock it held is
+    /// released with the unrun release.
     #[test]
     fn dropped_outside_a_runtime_it_does_not_panic_and_frees_the_context_lock() {
         let locks = ShardedKeyLocks::new(8);

@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The turn is claimed before the key: the window a key used to be held in,
-//! and a send whose retry took the turn first (audit E-F24).
+//! and a send whose retry took the turn first.
 
 use super::*;
 

@@ -27,15 +27,14 @@ pub use super::proxy::{Env, process_env};
 /// What the environment said that this crate did not act on, one line each,
 /// and what it did instead.
 ///
-/// The OpenTelemetry specification has an SDK warn and ignore a value it
-/// cannot use, and a fleet shares one `OTEL_*` preset among SDKs that do not
-/// all know the same exporters, so a process that refused to start over a
-/// name it does not know (`zipkin`) took the whole fleet down for it (audit
-/// C-08, maintainer's decision of 2026-11-01). `Telemetry` has no subscriber
-/// yet when it parses, so the lines wait here for
-/// [`Telemetry::notices`](super::Telemetry::notices) and
-/// `install_subscriber`, which prints them at WARN. A line is kept once however
-/// many signals read the variable.
+/// The OpenTelemetry specification has an SDK warn and ignore a value it cannot
+/// use, and a fleet shares one `OTEL_*` preset among SDKs that do not all know
+/// the same exporters, so a process that refused to start over a name it does
+/// not know (`zipkin`) took the whole fleet down for it. `Telemetry` has no
+/// subscriber yet when it parses, so the lines wait here for
+/// [`Telemetry::notices`](super::Telemetry::notices) and `install_subscriber`,
+/// which prints them at WARN. A line is kept once however many signals read the
+/// variable.
 #[derive(Debug, Default)]
 pub struct Notes(Mutex<Vec<String>>);
 
@@ -174,8 +173,8 @@ pub fn sdk_disabled(env: &Env) -> bool {
 }
 
 /// A note when `OTEL_SDK_DISABLED` is set to something that is not `true` or
-/// `false`: `1` and `yes` do not disable the SDK, and said nothing about it
-/// (audit NEW-c-5). The specification reads only `true` (any case).
+/// `false`: `1` and `yes` do not disable the SDK, and said nothing about it.
+/// The specification reads only `true` (any case).
 pub fn note_misread_sdk_disabled(env: &Env, notes: &Notes) {
     const VAR: &str = "OTEL_SDK_DISABLED";
     if let Some(value) = env(VAR)
@@ -226,11 +225,8 @@ pub fn protocol(
 
 /// `http/json`, which only the `otlp-json` feature can export.
 ///
-/// One function with the feature split inside it rather than two `#[cfg]`
-/// match arms, for the reason `build_jwks_client` gives: under
-/// `--all-features` the `not(otlp-json)` arm is compiled out, so deleting it
-/// builds and passes every test, and the mutation gate reported it as a
-/// survivor no test could reach.
+/// Resolves the HTTP/JSON OTLP protocol option, keeping the `#[cfg]` split
+/// inside one helper so non-JSON builds fall back cleanly to HTTP/protobuf.
 #[cfg_attr(feature = "otlp-json", allow(clippy::missing_const_for_fn))]
 fn http_json(notes: &Notes, var: &str, value: &str) -> OtlpProtocol {
     #[cfg(feature = "otlp-json")]

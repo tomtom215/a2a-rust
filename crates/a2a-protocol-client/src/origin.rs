@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Per-origin state: calls in flight, ejection (the circuit breaker), an
-//! in-flight cap and a retry-budget ledger (ADR 0032 decision 5, ADR 0050
-//! decision 6).
+//! in-flight cap and a retry-budget ledger.
 //!
 //! An origin is a scheme, host and port, and the address an endpoint is
 //! pinned to, if any. Its state is held by an [`HttpPool`](crate::HttpPool),
@@ -62,7 +61,7 @@ pub enum Outcome {
     Neutral,
 }
 
-/// What `result` says about the origin it came from (ADR 0050 decision 3).
+/// What `result` says about the origin it came from.
 pub const fn outcome_of<T>(result: &Result<T, ClientError>) -> Outcome {
     match result {
         Ok(_) => Outcome::Success,

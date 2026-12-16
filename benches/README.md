@@ -32,7 +32,7 @@ cargo bench -p a2a-benchmarks --bench transport_throughput
 ```
 
 `benches/Cargo.toml` declares 15 `[[bench]]` targets. The `BENCHMARKS` array
-in `run_benchmarks.sh`, and the full run in `.github/workflows/benchmarks.yml`,
+in `run_benchmarks.sh`, and the manual `benchmarks` job in `.github/workflows/nightly.yml`,
 cover 13 of them: `coordinator_chain_under_fault` and
 `send_latency_breakdown` are not included, so they run only when named
 (`cargo bench -p a2a-benchmarks --bench <name>`, or
@@ -164,10 +164,9 @@ On that page, `generate_book_page.sh` interpolates most figures from the same
 criterion estimates the tables come from, so they change whenever the page is
 regenerated. Two notes there are still hand-written in the generator, numbers
 included: streaming cross-thread scheduling and the `data_volume/save`
-confidence intervals. `scripts/check_benchmark_prose.sh` (run by `ci.yml`, and
-by `benchmarks.yml` after regenerating) checks three named claims against the
-tables — transport payload insensitivity, connection reuse impact, and the
-burst client-sharing A/B — not every number on the page.
+confidence intervals. `benches/scripts/check_benchmark_prose.sh` checks three
+named claims against the tables — transport payload insensitivity, connection
+reuse impact, and the burst client-sharing A/B — not every number on the page.
 
 What the benchmarks do about these effects:
 
@@ -318,35 +317,13 @@ python3 benches/scripts/check_regression.py --target-dir target/criterion --thre
 
 ## CI Integration
 
-The `benchmarks.yml` workflow has two jobs. Push and pull-request runs are
-path-filtered: they trigger only when `benches/**`, `crates/**`, `Cargo.toml`
-or `Cargo.lock` changes (pull requests also on changes to
-`.github/workflows/benchmarks.yml`).
+Criterion benchmarks run on demand via `workflow_dispatch` (`job: benchmarks`) in
+[`.github/workflows/nightly.yml`](../.github/workflows/nightly.yml), uploading
+Criterion reports as workflow artifacts (no automated pushes to `main`).
 
-| Trigger | Job | What it does |
-|---|---|---|
-| Push to `main` | `Run Benchmarks` | Runs the same 13 benchmark targets as `run_benchmarks.sh`, checks that streaming cost stays linear in event count (`scripts/check_streaming_linearity.py`), regenerates `book/src/reference/benchmarks.md` and `book/src/reference/benchmark-dashboard.html`, runs `scripts/check_benchmark_prose.sh`, commits and pushes the two pages (skipped while a release is in flight), and uploads `target/criterion/` as the `criterion-reports` artifact. |
-| `workflow_dispatch` | `Run Benchmarks` | Same as above, on demand. |
-| Pull request to `main` | `Regression Gate` | Runs `transport_throughput` and `protocol_overhead` twice (base branch, then PR), compares via `check_regression.py` at a 50 % threshold with `*/from_str/16384` excluded (its between-launch variance is not a usable signal; a 75 % override was tried and was not enough — see `regression-gate.md`), and fails CI on a statistically-significant regression. |
-
-### The PR Regression Gate
-
-The regression gate is the CI signal that the root
-[`README.md`](../README.md) advertises under "Regression-gated benchmarks."
-It fails a PR when any gated benchmark's 95 %-CI lower bound of the median
-change exceeds **50 %** — deliberately loose to absorb the noise floor of
-shared GitHub-hosted runners without becoming a flake.
-
-The full design — including the statistical test, the threshold
-derivation (why 50 % and not 25 %), the per-benchmark exclusions, and the
-practical limitations of benchmark-gating on shared CI runners — is documented in
-[`book/src/reference/regression-gate.md`](../book/src/reference/regression-gate.md).
-Read that page before filing an issue about a CI regression gate
-failure: the most common cause is a runner-heterogeneity artifact,
-not a real code regression.
-
-Note: CI benchmarks run on shared runners, so absolute numbers will vary.
-Use `--save` / `--compare` locally for reliable regression detection.
+Note: CI benchmarks run on shared runners, so absolute numbers vary across runs.
+Use `./benches/scripts/run_benchmarks.sh --save` / `--compare` locally for
+reliable regression detection.
 
 ## Adding New Benchmarks
 
@@ -354,9 +331,8 @@ Use `--save` / `--compare` locally for reliable regression detection.
 2. Add a `[[bench]]` entry in `benches/Cargo.toml`
 3. Use helpers from `a2a_benchmarks::{executor, fixtures, server}`
 4. Follow the existing pattern: module docstring → helpers → bench functions → criterion group
-5. Add to the `BENCHMARKS` array in `scripts/run_benchmarks.sh`, and add a step to the `bench` job in `.github/workflows/benchmarks.yml` if CI should run it
-6. To publish its results, add an `emit_table` call for its criterion group prefix in `scripts/generate_book_page.sh`
-7. Keep each new file under 500 lines (CONTRIBUTING.md's file-length rule)
+5. Add to the `BENCHMARKS` array in `benches/scripts/run_benchmarks.sh` and wire it into the `benchmarks` job in `.github/workflows/nightly.yml` if CI should run it
+6. To publish its results, add an `emit_table` call for its criterion group prefix in `benches/scripts/generate_book_page.sh`
 
 ## Dependencies
 

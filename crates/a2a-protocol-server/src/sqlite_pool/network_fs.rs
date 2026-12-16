@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Noticing a `SQLite` file on a network or FUSE file system (audit E-F26).
+//! Noticing a `SQLite` file on a network or FUSE file system.
 //!
 //! WAL mode keeps its index in a shared-memory file and relies on POSIX locks,
 //! and neither is dependable on NFS, SMB or most FUSE file systems. The

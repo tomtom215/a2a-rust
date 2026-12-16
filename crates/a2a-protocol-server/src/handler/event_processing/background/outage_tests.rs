@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A store outage longer than `store_write_retry` (COR-01, register X-10):
-//! the task's ending is written once the store returns, the events queued
-//! behind a write that spent the whole budget are not each given it again,
-//! and a shutdown during the outage leaves the ending owed to the reaper.
+//! A store outage longer than `store_write_retry` (register X-10): the task's
+//! ending is written once the store returns, the events queued behind a write
+//! that spent the whole budget are not each given it again, and a shutdown
+//! during the outage leaves the ending owed to the reaper.
 //!
 //! Every case runs on a paused clock, so each duration asserted is the one
 //! the retries waited, not a wall-clock reading.
@@ -447,9 +447,9 @@ async fn a_store_that_returns_after_shutdown_began_still_takes_the_ending() {
 
 /// A `failed` ending the processor writes itself (a panic) whose log append
 /// fails is left owed, so the turn's claim stays for the reaper, as every
-/// other path that tells an ending through `Ending` leaves it (ENG-07 step
-/// 4). It held before the processor's endings were routed through `Ending`
-/// (the append notes it owed); this keeps it held.
+/// other path that tells an ending through `Ending` leaves it. It held before
+/// the processor's endings were routed through `Ending` (the append notes it
+/// owed); this keeps it held.
 #[tokio::test(start_paused = true)]
 async fn a_panic_ending_whose_log_append_fails_is_left_owed() {
     let f = Fixture::new(TaskState::Working).await;

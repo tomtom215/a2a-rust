@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `SqliteLeaseStore::lapsed_many` reads every lease asked for in one
-//! statement (R7, 2026-11-27): the trait's default asked once per lease.
+//! statement: the trait's default asked once per lease.
 
 use std::time::Instant;
 

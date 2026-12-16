@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A call that needs approval waits in the journal for a decision on exactly that
-//! call (adversarial review S7, 2026-11-12).
+//! call.
 
 use super::journal::{KEY, journal, looped, model_fails, one_transfer, run_keyed};
 use super::strict::{identity, mutating};

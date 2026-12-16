@@ -182,11 +182,10 @@ fn monotonic_timestamp(existing: Option<&str>, floor: Option<&str>) -> String {
 pub struct InMemoryQueueWriter {
     pub(super) tx: broadcast::Sender<crate::streaming::event_queue::Shared>,
     /// Optional dedicated channel for the background persistence processor.
-    /// Unlike the broadcast channel, this mpsc channel is not affected by
-    /// slow SSE consumers, so it cannot lag in the broadcast sense — a slow
-    /// reader makes it *full*, which `write` reports, rather than making it
-    /// silently skip. It said "will never lag" until 2026-08-19, three fields
-    /// above the `write_timeout` that exists because a full one is a real state.
+    /// Unlike the broadcast channel, this mpsc channel is not affected by slow
+    /// SSE consumers, so it cannot lag in the broadcast sense — a slow reader
+    /// makes it *full*, which `write` reports, rather than making it silently
+    /// skip.
     pub(super) persistence_tx: Option<PersistenceTx>,
     /// Maximum serialized event size in bytes.
     pub(super) max_event_size: usize,
@@ -245,8 +244,8 @@ pub struct InMemoryQueueWriter {
     /// lost. See [`collected`](Self::collected).
     pub(super) collected: bool,
     /// The process-wide budget each accepted event is charged against, when
-    /// the handler has one (`HandlerLimits::max_buffered_event_bytes`; audit
-    /// H13, ADR 0047). See [`crate::streaming::event_queue::byte_budget`].
+    /// the handler has one (`HandlerLimits::max_buffered_event_bytes`). See
+    /// [`crate::streaming::event_queue::byte_budget`].
     pub(super) byte_budget: Option<crate::streaming::event_queue::byte_budget::ByteBudget>,
     /// Generation and timestamp stamping state, seeded by the request handler
     /// at turn start and mutated only under `order` once a write succeeds.
@@ -359,13 +358,14 @@ impl InMemoryQueueWriter {
     /// logged and stored the turn's last events: a stream delivers
     /// `input-required` as it is broadcast, and a client may answer at once.
     /// The continuation's queue numbers on from the log's last position, so
-    /// read early it numbered from a position the turn was still logging,
-    /// and since appends are idempotent by position every colliding event
-    /// of the continuation was dropped from the log; the two turns'
-    /// consumers also stored the task row in either order. Until 2026-10-13
-    /// nothing waited. A blocking send's collector drops its receiver once
-    /// it has its answer, and what is written after that is never stored, so
-    /// a closed channel ends the wait as well.
+    /// read early it numbered from a position the turn was still logging, and
+    /// since appends are idempotent by position every colliding event of the
+    /// continuation was dropped from the log; the two turns' consumers also
+    /// stored the task row in either order. Waiting for the background
+    /// processor to drain before releasing the queue prevents log-position
+    /// collisions and out-of-order task writes. A blocking send's collector
+    /// drops its receiver once it has its answer, and what is written after
+    /// that is never stored, so a closed channel ends the wait as well.
     pub(crate) async fn settled(&self) {
         let Some(ref persistence) = self.persistence_tx else {
             return;
@@ -671,7 +671,7 @@ impl InMemoryQueueWriter {
         self
     }
 
-    /// Charges every event this writer accepts against `budget` (ADR 0047).
+    /// Charges every event this writer accepts against `budget`.
     pub(crate) fn with_byte_budget(
         mut self,
         budget: crate::streaming::event_queue::byte_budget::ByteBudget,
@@ -690,7 +690,7 @@ impl InMemoryQueueWriter {
     }
 
     /// Creates a new reader tagged with the subscriber's negotiated
-    /// [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion) (`F-019`).
+    /// [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion).
     #[must_use]
     pub fn subscribe_versioned(
         &self,

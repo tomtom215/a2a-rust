@@ -237,7 +237,7 @@ async fn the_postgres_outbox_keeps_the_contract_across_replicas_and_restarts() {
 mod quota;
 
 /// A corrupt / undecryptable poison-pill row is dead-lettered once and never
-/// head-of-line blocks subsequent valid deliveries for the same webhook (F-008).
+/// head-of-line blocks subsequent valid deliveries for the same webhook.
 async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveries(url: &str) {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

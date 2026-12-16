@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The follow-ups to the push reservation (ADR 0037, audit H14): events kept in
-//! order while the outbox is down, a stable delivery id across a settled and
-//! recorded-again reservation, a task's reservations settled at once by the one
-//! that holds its claim, and an executor panic's ending reserved before it is
-//! saved. The rig and helpers are `processor_reserve_tests`'s.
+//! The follow-ups to the push reservation: events kept in order while the
+//! outbox is down, a stable delivery id across a settled and recorded-again
+//! reservation, a task's reservations settled at once by the one that holds its
+//! claim, and an executor panic's ending reserved before it is saved. The rig
+//! and helpers are `processor_reserve_tests`'s.
 
 use super::*;
 

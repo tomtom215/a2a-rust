@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Amortized replica-heartbeat DDL, indexed `hand_off_until` reaper queries,
-//! and atomic `FOR UPDATE OF t SKIP LOCKED` batch claiming for PostgreSQL
-//! (`F-011`).
+//! and atomic `FOR UPDATE OF t SKIP LOCKED` batch claiming for PostgreSQL.
 
 #[path = "postgres_reap_ops.rs"]
 mod ops;
@@ -46,7 +45,7 @@ pub const ADD_HAND_OFF_TENANT_SQL: &str = "DO $$ BEGIN \
 pub const CREATE_HAND_OFF_TENANT_INDEX_SQL: &str = "CREATE INDEX IF NOT EXISTS idx_tenant_tasks_hand_off \
     ON tenant_tasks(hand_off_until) WHERE hand_off_until IS NOT NULL";
 
-/// Single-script DDL for PostgreSQL migration 13 (`F-011`), including updated
+/// Single-script DDL for PostgreSQL migration 13, including updated
 /// `a2a_legacy_write_check` and `a2a_claim_turn` functions so databases
 /// upgraded via `PgMigrationRunner` alone become heartbeat-aware.
 pub const MIGRATION_13_SQL: &str = concat!(
@@ -87,7 +86,7 @@ macro_rules! claim_is_live {
 }
 
 /// Tasks left `submitted` or `working` with no live claim (tenant table),
-/// preserving `idx_tenant_tasks_state` and reading zero JSONB (`F-011`).
+/// preserving `idx_tenant_tasks_state` and reading zero JSONB.
 pub const ABANDONED_TENANT_SQL: &str = concat!(
     "SELECT t.tenant_id, t.id FROM tenant_tasks t
      WHERE t.state IN ('TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING')
@@ -159,7 +158,7 @@ pub(in crate::store::claim) const TAKE_ABANDONED_TENANT_SCOPED_SQL: &str = conca
        LEFT JOIN inserted i ON i.scope = c.scope AND i.task_id = c.task_id"
 );
 
-/// Amortized `O(R)` replica-heartbeat renewal (`F-011`):
+/// Amortized `O(R)` replica-heartbeat renewal:
 /// - Updates 1 row in `a2a_replica_heartbeats` per replica per tick.
 /// - Promotes newly claimed tokens (`NOT heartbeat_managed`) once and demotes
 ///   any previously heartbeat-managed token no longer named in `$3` (e.g.

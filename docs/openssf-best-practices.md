@@ -46,7 +46,7 @@ rather than a measurement says so.
 | Criterion | Level | Answer | Evidence |
 |---|---|---|---|
 | `repo_public` | MUST | Met | <https://github.com/tomtom215/a2a-rust> |
-| `repo_track` | MUST | Met | git: author, committer, date and DCO sign-off on every commit (`dco.yml` enforces sign-off). |
+| `repo_track` | MUST | Met | git: author, committer, date and DCO sign-off on every commit (`ci.yml` enforces sign-off via `scripts/check_dco.sh`). |
 | `repo_interim` | MUST | Met | Every pull request and its commits are public before a release. |
 | `repo_distributed` | SUGGESTED | Met | git. |
 | `version_unique` | MUST | Met | Each release has a unique SemVer version; `release.yml` refuses a tag that disagrees with the manifests. |
@@ -74,10 +74,10 @@ rather than a measurement says so.
 |---|---|---|---|
 | `build` | MUST | Met | `cargo build`; CI builds on Linux, macOS and Windows. |
 | `build_common_tools` | SUGGESTED | Met | Cargo. |
-| `build_floss_tools` | SHOULD | Met | rustc and Cargo; `protoc` is vendored (`protoc-bin-vendored`). |
+| `build_floss_tools` | SHOULD | Met | rustc and Cargo; protobuf types and gRPC bindings are generated offline in pure Rust via `tools/a2a-codegen` (`protox`) and committed (no external `protoc` required). |
 | `test` | MUST | Met | `cargo test --workspace`; documented in `CONTRIBUTING.md` "Running Tests". 4,283 passed, 0 failed with all features on 2026-10-08. |
 | `test_invocation` | SHOULD | Met | `cargo test`. |
-| `test_most` | SUGGESTED | Met | Coverage via `coverage.yml` (Codecov); per-PR mutation testing on changed lines (`mutants.yml`). |
+| `test_most` | SUGGESTED | Met | Weekly `cargo-llvm-cov` + `cargo-nextest` coverage via `nightly.yml` (Codecov); mutation testing available locally and on demand via `.config/nextest.toml`. |
 | `test_continuous_integration` | SUGGESTED | Met | `ci.yml` and the other workflows run on every pull request. |
 | `test_policy` | MUST | Met | `CONTRIBUTING.md` "Test Requirements" and the PR checklist ("New code has tests"). |
 | `tests_are_added` | MUST | Met | Enforced, not only stated: the incremental mutation gate fails a PR when a changed line can be mutated without a test failing. |
@@ -92,18 +92,18 @@ rather than a measurement says so.
 |---|---|---|---|
 | `know_secure_design` | MUST | Met (judgement) | The maintainer's self-assessment; supported by the design record in `docs/adr/` (auth, SSRF guards, tenant isolation) and the audits in `docs/`. |
 | `know_common_errors` | MUST | Met (judgement) | As above; `book/src/deployment/security.md` and `security-testing.md` name the errors this class of software makes and the mitigations. |
-| `crypto_published` | MUST | Met | Only published algorithms, all from `ring` and `rustls`: ES256 (P-256), RS256 and HS256 (JOSE), EdDSA (Ed25519, audit checkpoints), SHA-256, AES-256-GCM (sealed storage) and TLS. |
-| `crypto_call` | SHOULD | Met | All cryptography is `ring` and `rustls`; nothing is implemented in-tree. |
-| `crypto_floss` | MUST | Met | `ring` and `rustls` are FLOSS. |
-| `crypto_keylength` | MUST | Met | RSA verification is `ring`'s `RSA_PKCS1_2048_8192_SHA256`, which rejects keys under 2048 bits; ECDSA is P-256; Ed25519; AES-256-GCM; HS256 secrets under 32 bytes are refused (`MIN_HS256_SECRET_LEN`, RFC 7518 §3.2). |
+| `crypto_published` | MUST | Met | Only published algorithms, from `aws-lc-rs` (default) or opt-in `ring`, and `rustls`: Post-Quantum TLS 1.3 (`X25519MLKEM768` preferred, `MLKEM1024` CNSA 2.0), RFC 9964 / FIPS 204 `ML-DSA-44`/`ML-DSA-65`/`ML-DSA-87`, ES256/ES384, RS256, HS256, EdDSA (Ed25519), SHA-256/SHA-384, HKDF/HMAC-SHA-256/384, and AES-256-GCM (NIST SP 800-38D 2^32 seal limit). |
+| `crypto_call` | SHOULD | Met | All cryptography delegates to `aws-lc-rs` (default), opt-in `ring`, and `rustls`; zero custom cryptographic primitives are implemented in-tree. |
+| `crypto_floss` | MUST | Met | `aws-lc-rs`, `ring`, and `rustls` are FLOSS. |
+| `crypto_keylength` | MUST | Met | RSA verification uses `aws-lc-rs` (default) / `ring` (opt-in) `RSA_PKCS1_2048_8192_SHA256`, rejecting keys under 2048 bits; ECDSA uses P-256/P-384; Ed25519; ML-DSA-44/65/87 (FIPS 204); AES-256-GCM; HS256 secrets under 32 bytes are refused (`MIN_HS256_SECRET_LEN`, RFC 7518 §3.2). |
 | `crypto_working` | MUST | Met | No default mechanism of the SDK uses MD4, MD5, single DES, RC4 or Dual_EC_DRBG. Third-party dependencies include `md-5` (`sqlx-postgres`, optional `postgres` feature: PostgreSQL's MD5 password authentication, which the database server selects) and `sha1` (`tungstenite`, optional `websocket` feature: the RFC 6455 handshake's `Sec-WebSocket-Accept`, not a security use). The SDK itself calls neither. |
 | `crypto_weaknesses` | SHOULD | Met | No SHA-1 or CBC mode in any default mechanism; `rustls` offers no CBC suites. The only SHA-1 in the dependency tree is `tungstenite`'s, for the RFC 6455 handshake accept key, behind the optional `websocket` feature. |
 | `crypto_pfs` | SHOULD | Met | rustls key exchange is ephemeral (ECDHE) only. |
 | `crypto_password_storage` | MUST | N/A | The SDK stores no user passwords. API keys and bearer tokens are operator-supplied and compared in constant time; they are not a password store. |
-| `crypto_random` | MUST | Met | All randomness comes from `ring`'s `SystemRandom` (the operating system's CSPRNG): ECDSA signing (`crates/a2a-protocol-types/src/signing.rs`), AES-256-GCM nonces (`crates/a2a-protocol-server/src/store/encrypted/cipher.rs`) and the 256-bit per-subject data-encryption keys the audit-privacy module generates (`crates/a2a-protocol-server/src/audit/privacy/mod.rs`). |
+| `crypto_random` | MUST | Met | All randomness comes from `aws_lc_rs::rand::SystemRandom` (default) or `ring::rand::SystemRandom` (opt-in) backed by the operating system's CSPRNG: signing (`crates/a2a-protocol-types/src/signing.rs`), AES-256-GCM nonces (`crates/a2a-protocol-server/src/store/encrypted/cipher.rs`), and 256-bit per-subject data-encryption keys generated by the audit-privacy module (`crates/a2a-audit/src/audit/privacy/mod.rs`). |
 | `delivery_mitm` | MUST | Met | crates.io and GitHub releases over HTTPS; release artifacts carry SLSA build-provenance attestations. |
 | `delivery_unsigned` | MUST | Met | `SHA256SUMS` is published over HTTPS alongside attestations, never fetched over HTTP. |
-| `vulnerabilities_fixed_60_days` | MUST | Met, for the crates published; see the binding | The published crates: no unpatched vulnerability is known. Their lockfile has `libsqlite3-sys` 0.40.0, outside RUSTSEC-2026-0459; the root `deny.toml` waives no advisory since 2026-11-26; the root `osv-scanner.toml` waives RUSTSEC-2026-0543, `chrono` unmaintained, a notice and not a vulnerability. **The SLIMRPC binding** (`bindings/a2a-protocol-slimrpc`, `publish = true`, never published) locks `libsqlite3-sys` 0.35.0 and waives RUSTSEC-2026-0459, a vulnerability with no fixed release reachable through SLIM's dependencies, since 2026-11-11: the 60 days end on 2027-01-10. Since 2026-12-04 it also waives RUSTSEC-2026-0620 (`curve25519-dalek` 4.1.3 through `agntcy-slim-auth`, whose chain reaches no 5.x), a temporary exception the maintainer accepted while the binding pins `=4.1.3` and its `build.rs` refuses every build that would compile the affected AVX-512 backend; review by 2027-01-04 (the binding's `deny.toml`). It is not published while that holds: `scripts/package_binding.py --for-publish`, which RELEASING.md requires before its `cargo publish`, refuses a waived vulnerability no recorded, evidence-based acceptance covers (corrected 2026-11-29, DOC-03; this row said `deny.toml` carried waivers and named no binding). The one advisory the project has fixed, GHSA-hr9h-6jvf-wvg6, shipped in 0.14.1. |
+| `vulnerabilities_fixed_60_days` | MUST | Met | No unpatched vulnerability is known across the 11 publishable crates; `deny.toml` carries zero vulnerability waivers and `security.yml` runs OSV-Scanner across all 11 tracked `Cargo.lock` files. The experimental SLIMRPC binding has been retired from this repository. The one historical advisory fixed in-tree, GHSA-hr9h-6jvf-wvg6, shipped in 0.14.1. |
 | `vulnerabilities_critical_fixed` | SHOULD | Met | GHSA-hr9h-6jvf-wvg6 was fixed in a patch release. |
 | `no_leaked_credentials` | MUST | Met | gitleaks 8.28.0 over the full history on 2026-10-25 (1,976 commits scanned): 51 matches, all test material: 37 public NIST CAVP AES-256-GCM known-answer vectors, 11 JWT test vectors signed with test keys, and 3 test idempotency or retention keys. No working credential. |
 
@@ -111,11 +111,11 @@ rather than a measurement says so.
 
 | Criterion | Level | Answer | Evidence |
 |---|---|---|---|
-| `static_analysis` | MUST | Met | clippy (`pedantic`, `nursery`) on every PR; CodeQL (`codeql.yml`: Rust, Actions, Python) on every PR and weekly. |
-| `static_analysis_common_vulnerabilities` | SUGGESTED | Met | CodeQL `security-extended` queries; cargo-deny and OSV-Scanner for known-vulnerable dependencies. |
+| `static_analysis` | MUST | Met | clippy (`pedantic` + `[workspace.lints.clippy]`) on every PR (`ci.yml`); CodeQL (`security.yml`: Rust, Actions) on push to `main` and weekly. |
+| `static_analysis_common_vulnerabilities` | SUGGESTED | Met | CodeQL `security-extended` queries (`security.yml`); `cargo-deny` (`ci.yml`) and OSV-Scanner (`security.yml`) for known-vulnerable dependencies. |
 | `static_analysis_fixed` | MUST | Met | CI fails on clippy findings; CodeQL alerts are triaged in code scanning. |
-| `static_analysis_often` | SUGGESTED | Met | Every commit (clippy), every PR (CodeQL). |
-| `dynamic_analysis` | SUGGESTED | Met | 17 libFuzzer targets (`fuzz.yml`: a smoke run on every push and pull request, a nightly full run) and soak tests (`soak.yml`). |
+| `static_analysis_often` | SUGGESTED | Met | Every commit (clippy in `ci.yml`), push to `main` and weekly (CodeQL + OSV in `security.yml`). |
+| `dynamic_analysis` | SUGGESTED | Met | 27 libFuzzer targets (`nightly.yml` `fuzz` job across 6 shards) and soak tests (`nightly.yml` `soak` job). |
 | `dynamic_analysis_unsafe` | SUGGESTED | N/A | The published crates are `#![forbid(unsafe_code)]` Rust. |
-| `dynamic_analysis_enable_assertions` | SUGGESTED | Met | cargo-fuzz adds `-Cdebug-assertions` unless `-O` is passed (`src/project.rs`, `if !build.release \|\| build.debug_assertions …`); `fuzz.yml` runs `cargo +nightly fuzz run` without `-O`. |
-| `dynamic_analysis_fixed` | MUST | Met | A crash fails the fuzz job and uploads its input (`fuzz.yml`, "Upload crash artifacts on failure"); no fuzz-found defect is open in the tracker. Crashing inputs are not committed as regression seeds — the fix's own unit test is the regression test. |
+| `dynamic_analysis_enable_assertions` | SUGGESTED | Met | `cargo-fuzz` compiles with `-Cdebug-assertions` unless `-O` is passed; `nightly.yml` runs `cargo fuzz run` without `-O`. |
+| `dynamic_analysis_fixed` | MUST | Met | A crash fails the fuzz job in `nightly.yml` and uploads its crashing input artifact; crashing inputs are turned into unit regression tests. |

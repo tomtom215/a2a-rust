@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Rust source for the configured types (ADR 0016).
+//! Rust source for the configured types.
 //!
 //! The output is a pure function of the proto, its SHA-256 and the
 //! configuration: no timestamps, no map iteration order (every map is a
@@ -220,7 +220,7 @@ pub(crate) fn field(
     let _ = writeln!(out, "    pub {name}: {ty},");
 }
 
-/// The default translation of a field's type (ADR 0016's table).
+/// The default translation of a field's type.
 pub(crate) fn default_type(f: &Field, config: &Config) -> Result<String, String> {
     if f.map_key.is_some() {
         return Err("a map field needs an explicit `type`".to_owned());

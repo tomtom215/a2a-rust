@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Finding skills: the configured directories scanned into [`Skill`]s and
-//! diagnostics, never panicking and never failing (ADR 0035, decision 2).
+//! diagnostics, never panicking and never failing.
 
 use std::ffi::OsString;
 use std::fs::{self, FileType};

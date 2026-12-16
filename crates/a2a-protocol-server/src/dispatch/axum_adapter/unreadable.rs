@@ -4,12 +4,12 @@
 //! A request this router could not read, answered after admission, as
 //! `RestDispatcher` answers one (`dispatch/rest/params.rs`).
 //!
-//! Until 2026-10-20 a body that was not JSON or did not fit the method's
-//! params, or a query value that did not parse, was answered `400` before
-//! the handler ran, so a caller with no credential learned which field it got
-//! wrong where a well-formed request was refused `401`. The body's size cap
-//! and read timeout (`TimedBody`) and the media-type and version checks
-//! (`validate`) still come first: they refuse a well-formed request alike.
+//! Malformed request bodies and unparseable query parameters are admitted
+//! through the interceptor chain before returning `400`, so unauthenticated
+//! callers receive `401` rather than field-validation errors. The body size
+//! cap, read timeout (`TimedBody`), media-type check, and version check
+//! (`validate`) still run first because they reject well-formed requests
+//! identically.
 
 use std::collections::HashMap;
 

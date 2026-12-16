@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The `SERVER` span a routed HTTP+JSON call runs in (ADR 0013). A request
-//! refused before routing has no span; `RestDispatcher::dispatch` records it
-//! (`rpc_span::record_if_refused`). Moved out of `mod.rs`, which is over the
-//! 500-line limit.
+//! The `SERVER` span a routed HTTP+JSON call runs in. Requests refused before
+//! routing have no span and are recorded by `RestDispatcher::dispatch` via
+//! `rpc_span::record_if_refused`.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -23,7 +22,7 @@ pub(super) struct HttpRoute<'a> {
 
 impl RestDispatcher {
     /// Runs one routed call in its `SERVER` span, recorded with the HTTP
-    /// status it answered (ADR 0013).
+    /// status it answered.
     ///
     /// Not `async`: an `async fn` awaiting `call` would hold that future twice,
     /// and a route's future is the largest thing a request allocates.

@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What a keyed send asked for, as the [`RequestFingerprint`] its key is
-//! bound to (X4-13).
+//! bound to.
 //!
 //! # What it covers
 //!

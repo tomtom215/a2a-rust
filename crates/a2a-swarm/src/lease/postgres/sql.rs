@@ -11,21 +11,21 @@ pub(super) const CREATE_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS a2a_leases
     PRIMARY KEY (tenant, task_id)
 )";
 
-/// The deadline `LeaseStore::expire` marked (COR-08). Added to a table made
-/// before it; a 0.16.0 replica's statements name their columns, and leave
-/// it alone, and any deadline one of them writes voids the mark.
+/// The deadline `LeaseStore::expire` marked. Added to a table made before it;
+/// a 0.16.0 replica's statements name their columns, and leave it alone, and
+/// any deadline one of them writes voids the mark.
 pub(super) const ADD_EXPIRED_SQL: &str =
     "ALTER TABLE a2a_leases ADD COLUMN IF NOT EXISTS expired_deadline_ms BIGINT";
 
-/// Which key a row was granted under: 2 for the task's partition (since
-/// 2026-11-26), NULL for a row a 0.16.0 replica granted under the tenant
-/// alone (`LeaseStore::pre_partition_leases`).
+/// Which key a row was granted under: 2 for the task's partition, NULL for a
+/// row a 0.16.0 replica granted under the tenant alone
+/// (`LeaseStore::pre_partition_leases`).
 pub(super) const ADD_KEY_VERSION_SQL: &str =
     "ALTER TABLE a2a_leases ADD COLUMN IF NOT EXISTS key_version SMALLINT";
 
-/// A grant's generation (ENG07-D8), from one sequence, so a key released and
-/// granted again never repeats one. Added to a table made before it; its
-/// rows read 0, which no grant of this release gives.
+/// A grant's generation, from one sequence, so a key released and granted
+/// again never repeats one. Added to a table made before it; its rows read 0,
+/// which no grant of this release gives.
 pub(super) const ADD_GENERATION_SQL: &str =
     "ALTER TABLE a2a_leases ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0";
 pub(super) const CREATE_GENERATION_SEQUENCE_SQL: &str =
@@ -82,10 +82,10 @@ pub(super) const GRANT_SQL: &str = concat!(
 );
 
 /// [`GRANT_SQL`] for a turn holding claim token `$4`: no row is written, and
-/// none is returned, unless that token still holds the claim on the task
-/// (FUP-05). The claim row is locked `FOR SHARE`, so a takeover's `UPDATE`
-/// of it waits for this grant to commit, and a takeover committed first is
-/// seen: the row is read again at its latest version and no longer matches.
+/// none is returned, unless that token still holds the claim on the task. The
+/// claim row is locked `FOR SHARE`, so a takeover's `UPDATE` of it waits for
+/// this grant to commit, and a takeover committed first is seen: the row is
+/// read again at its latest version and no longer matches.
 pub(super) const GRANT_CLAIMED_SQL: &str = concat!(
     "WITH held AS (
         SELECT 1 FROM a2a_task_claims WHERE token = $4 AND task_id = $2 FOR SHARE
@@ -213,7 +213,7 @@ pub(super) const LAPSED_AFTER_SQL: &str = concat!(
 );
 
 /// [`EXPIRE_SQL`], while the row is still the grant of generation `$4`
-/// (`LeaseStore::expire_grant`, R-032).
+/// (`LeaseStore::expire_grant`).
 pub(super) const EXPIRE_GRANT_SQL: &str = concat!(
     "UPDATE a2a_leases l SET expired_deadline_ms = l.deadline_ms
     WHERE l.tenant = $1 AND l.task_id = $2 AND l.deadline_ms = $3 AND l.generation = $4 AND ",
@@ -228,7 +228,7 @@ pub(super) const EXPIRE_GRANT_SQL: &str = concat!(
 );
 
 /// The cleanup of a lapsed lease read with deadline `$3` and, when not NULL,
-/// generation `$4` (`LeaseStore::release_lapsed`, R-032).
+/// generation `$4` (`LeaseStore::release_lapsed`).
 pub(super) const RELEASE_LAPSED_SQL: &str = "DELETE FROM a2a_leases
     WHERE tenant = $1 AND task_id = $2 AND deadline_ms = $3
       AND ($4::BIGINT IS NULL OR generation = $4)";

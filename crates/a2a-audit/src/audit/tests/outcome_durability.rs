@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A required log does not lose the outcome of a call it admitted
-//! (adversarial review A3, 2026-11-12).
+//! A required log does not lose the outcome of a call it admitted.
 //!
 //! Required mode gated admission on the `call.started` record and nothing
 //! after it: when the store refused the `call` record that says how the call

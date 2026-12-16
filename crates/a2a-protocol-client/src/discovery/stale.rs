@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! When a stored card may be used after its revalidation failed (RFC 5861
-//! §4, stale-if-error), and the jitter that spreads revalidations (ADR 0051).
+//! When a stored card may be used after its revalidation failed (RFC 5861 §4,
+//! stale-if-error), and the jitter that spreads revalidations.
 
 use std::time::Duration;
 

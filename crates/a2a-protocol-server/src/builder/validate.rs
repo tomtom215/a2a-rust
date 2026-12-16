@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The checks `build()` makes before it moves anything out of the builder,
-//! each group a method, in the order `build()` calls them (ENG-09: `build()`
-//! was one function of about 650 lines and a cognitive complexity of 54, the
-//! highest in the most changed file; 2026-11-28). Moved as they were: what
-//! each refuses, and which refusal comes first, are unchanged.
+//! Validation checks run by `build()` before moving fields out of the
+//! builder, grouped by concern in the exact order `build()` executes them.
 
 use super::{CardSetting, RequestHandlerBuilder, TurnClaimsChoice};
 use crate::error::ServerResult;

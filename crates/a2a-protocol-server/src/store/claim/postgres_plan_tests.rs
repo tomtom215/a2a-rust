@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The plan PostgreSQL chooses for the reaper's query on the tenant-aware
-//! table (audit NEW-h-s0-8).
+//! table.
 //!
 //! The audit's conjecture was that, with `tenant_id` leading every index of
 //! `tenant_tasks` and no tenant in the query, the planner scans the whole

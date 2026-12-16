@@ -45,12 +45,12 @@ pub struct ToolInvocation {
     /// The arguments, always a JSON object: the loop answers arguments that
     /// are not one itself, without calling the tool.
     pub arguments: Value,
-    /// This call's idempotency key (ADR 0026): 64 lowercase hex digits,
-    /// the same for the same tool and arguments within one run of the loop
-    /// over one message, different otherwise, and not computable without
-    /// the loop's secret. A tool with side effects passes it to its backend
-    /// where the backend takes one (an `Idempotency-Key` header, a unique
-    /// request id), so a retried request does its work once.
+    /// This call's idempotency key: 64 lowercase hex digits, the same for the
+    /// same tool and arguments within one run of the loop over one message,
+    /// different otherwise, and not computable without the loop's secret. A
+    /// tool with side effects passes it to its backend where the backend
+    /// takes one (an `Idempotency-Key` header, a unique request id), so a
+    /// retried request does its work once.
     pub idempotency_key: String,
 }
 
@@ -84,11 +84,10 @@ pub trait Tool: Send + Sync + 'static {
     /// Whether a call changes nothing, so running it again is harmless:
     /// a lookup, a status query, a search. `false` unless a tool says so.
     ///
-    /// Within one run, a call identical to one that already succeeded —
-    /// same tool, same arguments — is not run again when the tool is not
-    /// read-only: the model is sent the earlier result, marked as such
-    /// (ADR 0026). A read-only tool is run each time, so a model can poll
-    /// it for a change.
+    /// Within one run, a call identical to one that already succeeded — same
+    /// tool, same arguments — is not run again when the tool is not
+    /// read-only: the model is sent the earlier result, marked as such. A
+    /// read-only tool is run each time, so a model can poll it for a change.
     fn read_only(&self) -> bool {
         false
     }
@@ -234,8 +233,8 @@ mod tests {
     }
 
     /// A tool that does not say it is read-only is treated as changing
-    /// something, so its repeated calls are not run again (ADR 0026). The
-    /// mutation gate found the default untested: `true` survived.
+    /// something, so its repeated calls are not run again. The mutation gate
+    /// found the default untested: `true` survived.
     #[test]
     fn a_tool_is_not_read_only_unless_it_says_so() {
         assert!(!Plain.read_only());

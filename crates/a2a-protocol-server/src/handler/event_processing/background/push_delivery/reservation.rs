@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! An event's outbox rows exist before the event is stored (ADR 0037,
-//! audit H14).
+//! An event's outbox rows exist before the event is stored.
 //!
-//! Until 2026-11-11 a lane wrote an event's rows after the event was stored,
-//! so a process that stopped between the two writes lost that event's
-//! deliveries: the window was the time the event waited in the lane, and a
-//! slow outbox database widened it. Now the background processor
-//! **reserves** the rows (`PushOutbox::reserve`: unarmed, never claimed,
-//! holding their webhooks' places) before the event's first durable write,
-//! runs the fold, and then:
+//! The background processor **reserves** outbox rows (`PushOutbox::reserve`:
+//! unarmed, unclaimable placeholders for the task's webhooks) before an
+//! event's first durable write, closing the crash window between storing an
+//! event and enqueuing its deliveries. It then runs the fold and:
 //!
 //! * if the fold asked for a push (`PushLanes::push` was called inside the
 //!   fold's scope, which is exactly when the event is stored and the state
@@ -36,8 +32,8 @@
 //!   recognised), or an outbox that keeps no reservations: both keep the
 //!   lane's after-the-fact record;
 //! * an outbox that is down when the event is reserved, unless the lanes keep
-//!   what they owe (`Profile::DurableProduction`), when the event waits for
-//!   it and is not stored until it takes the rows (R-005): the lane records it
+//!   what they owe (`Profile::DurableProduction`), when the event waits for it
+//!   and is not stored until it takes the rows: the lane records it
 //!   afterwards, as before, and the rows of two events can then reach the
 //!   outbox out of order (a webhook sees them in the order the outbox got
 //!   them);
@@ -45,13 +41,13 @@
 //!   tell (`Reaper::complete_ending`): it records after the fact, being
 //!   itself the recovery of that ending.
 //! * the blocking `SendMessage` path's events reserved as having no webhook,
-//!   which its lane batch delivers after the request (register ENG07-D13).
+//!   which its lane batch delivers after the request.
 //!
 //! An ending no queued event carries is reserved the same way, ahead of its
 //! status write, with [`reserve_ending`](PushLanes::reserve_ending) and
 //! settled by the state the task is stored in: the processor's panic ending,
-//! and, through `ending::Ending` (ENG-07 step 4), `CancelTask` of a task no
-//! turn runs and the reaper's abandoned, lapsed-lease and halted passes.
+//! and, through `ending::Ending`, `CancelTask` of a task no turn runs and the
+//! reaper's abandoned, lapsed-lease and halted passes.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -124,10 +120,10 @@ pub struct Reservation {
     event: StreamResponse,
     wanted: Arc<AtomicBool>,
     /// The lanes keep what they owe and shut down before the rows could be
-    /// reserved: the event must not be stored (R-005).
+    /// reserved: the event must not be stored.
     refused: bool,
     /// The lanes keep what they owe and the outbox refused the event's rows as
-    /// larger than its quota allows when it holds nothing (X4-4): the outbox's
+    /// larger than its quota allows when it holds nothing: the outbox's
     /// refusal. No room will be made for them, so the event cannot be promised
     /// to the task's webhooks and must not be stored.
     oversized: Option<a2a_protocol_types::error::A2aError>,
@@ -175,11 +171,10 @@ impl PushLanes {
     ///
     /// Under [`keep_unrecorded`](Self::keep_unrecorded)
     /// (`Profile::DurableProduction`) an event is not stored before its rows
-    /// are in the outbox (X3-9, R-005): configs that cannot be read and an
-    /// outbox that refuses are tried again until they answer, which holds the
-    /// task's later events behind this one, and a shutdown meanwhile answers a
-    /// [`refused`](Reservation::refused) reservation. Until R-005 the event was
-    /// stored anyway and its deliveries left to one attempt from memory.
+    /// are in the outbox: configs that cannot be read and an outbox that
+    /// refuses are tried again until they answer, which holds the task's later
+    /// events behind this one, and a shutdown meanwhile answers a
+    /// [`refused`](Reservation::refused) reservation.
     async fn reserve_at(
         &self,
         task_id: &TaskId,
@@ -274,12 +269,12 @@ impl PushLanes {
 }
 
 impl Reservation {
-    /// Runs `fold`, the event's whole processing, noting whether it pushes,
-    /// and **keeping the reservation held while it runs**: its hold is
-    /// extended every quarter of itself until the fold ends, so a worker never
-    /// settles the reservation of a writer that is alive however long its
-    /// store takes to answer (adversarial review R3, 2026-11-12). A writer that
-    /// stops stops renewing, and its hold runs out as before.
+    /// Runs `fold`, the event's whole processing, noting whether it pushes, and
+    /// **keeping the reservation held while it runs**: its hold is extended
+    /// every quarter of itself until the fold ends, so a worker never settles
+    /// the reservation of a writer that is alive however long its store takes
+    /// to answer. A writer that stops stops renewing, and its hold runs out as
+    /// before.
     pub(in crate::handler::event_processing) fn scope<F: Future>(
         &self,
         fold: F,
@@ -330,15 +325,15 @@ impl Reservation {
 
     /// The lanes keep what they owe (`Profile::DurableProduction`) and shut
     /// down before this event's rows were reserved: its caller must not store
-    /// it, as a process stopped there would not have (R-005).
+    /// it, as a process stopped there would not have.
     pub(in crate::handler::event_processing) const fn refused(&self) -> bool {
         self.refused
     }
 
     /// The lanes keep what they owe and the outbox refused this event's rows
     /// for good, as larger than its quota allows when it holds nothing: the
-    /// refusal. Its caller must not store the event, and stops the task's run
-    /// (X4-4).
+    /// refusal. Its caller must not store the event, and stops the task's
+    /// run.
     pub(in crate::handler::event_processing) const fn oversized(
         &self,
     ) -> Option<&a2a_protocol_types::error::A2aError> {

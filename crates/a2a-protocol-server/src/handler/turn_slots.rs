@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The send path's side of the admission gate (ADR 0045): taking a slot for
-//! the current tenant, and what a refusal is answered with.
+//! The send path's side of the admission gate: taking a slot for the current
+//! tenant, and what a refusal is answered with.
 
 use a2a_protocol_types::message::Message;
 use tokio::sync::OwnedSemaphorePermit;
@@ -72,7 +72,7 @@ impl RequestHandler {
         }
     }
 
-    /// What the admission gate holds now (ADR 0045), or `None` without one.
+    /// What the admission gate holds now, or `None` without one.
     #[must_use]
     pub fn admission_load(&self) -> Option<AdmissionLoad> {
         self.admission

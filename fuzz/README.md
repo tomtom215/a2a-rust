@@ -76,14 +76,10 @@ Not covered: the SQL stores' page tokens are split by
 `store::cursor::decode`, one `split_once` whose halves are bound as query
 parameters; a target for it would measure `split_once`.
 
-Every target named in `.github/workflows/fuzz.yml`'s `matrix.target` runs as a
-60-second smoke test on every PR/push and a 10-minute sweep nightly; the
-nightly sweep also persists each target's corpus between runs via GitHub
-Actions cache, so it builds on previously discovered inputs instead of starting
-from empty every night. A target registered here but missing from that matrix
-is built by nobody and run by nobody, so the target file, its `[[bin]]` in
-`fuzz/Cargo.toml` and that matrix must all agree; `scripts/check_fuzz_matrix.py`
-fails until they do.
+All 27 fuzz targets registered in `fuzz/Cargo.toml` run across 6 parallel shards
+in [`.github/workflows/nightly.yml`](../.github/workflows/nightly.yml) (`fuzz`
+job) on a nightly schedule and on manual dispatch, persisting each target's
+corpus via GitHub Actions cache.
 
 ## Running
 
@@ -125,9 +121,8 @@ cargo +nightly fuzz run json_deser path/to/corpus/
 ## Adding New Targets
 
 1. Create a new file in `fuzz_targets/`
-2. Add the target to `fuzz/Cargo.toml` and to `matrix.target` in
-   `.github/workflows/fuzz.yml` (`scripts/check_fuzz_matrix.py` fails until
-   all three agree)
+2. Add the target to `fuzz/Cargo.toml` (and wire it into the `fuzz` job shards
+   in `.github/workflows/nightly.yml`)
 3. Follow the existing pattern: accept `&[u8]`, attempt the parse, ignore
    errors; assert any property the parser promises beyond not panicking
 4. Add its row to the inventory above

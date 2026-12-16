@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A reviewer reaches a task that waits for their decision, and nothing else of
-//! the requester's (adversarial review A4, 2026-11-12).
+//! the requester's.
 //!
 //! Before, an approver reached the requester's task only if every caller
 //! shared every task (`share_tasks_across_callers`), or if the requester

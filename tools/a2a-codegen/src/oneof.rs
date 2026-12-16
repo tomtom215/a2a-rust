@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Rust source for a message with a `oneof` (ADR 0016).
+//! Rust source for a message with a `oneof`.
 //!
 //! A message that is only its `oneof` becomes an enum with one variant per
 //! member. A message with other fields becomes a struct whose field, named

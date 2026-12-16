@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Ends the parked tasks of a halted scope (X2-7).
+//! Ends the parked tasks of a halted scope.
 //!
 //! A halt fires the tokens of the turns that run; a task parked at
 //! `input-required` or `auth-required` has no turn, so nothing reached it,

@@ -30,9 +30,8 @@ crypto-ring = ["dep:ring"]
 ## Enable agent card signing (JWS, RFC 8785 canonicalization) using the default
 ## `aws-lc-rs` cryptographic backend.
 # `float_roundtrip` makes serde_json parse every float to the nearest double.
-# Without it a peer's card can parse one ULP off, so its canonical bytes — and
-# the signature over them — disagree with the signer's (RFC 8785 Appendix B;
-# audit T2).
+# Without it a peer's card can parse one ULP off, causing its canonical bytes
+# and signature to disagree with the signer's (RFC 8785 Appendix B).
 # `x509-parser` reads the certificate a JWK's `x5c` carries, so a key whose
 # certificate has expired is not used to verify (spec §8.4.3).
 signing = ["crypto-aws-lc-rs", "dep:x509-parser", "serde_json/float_roundtrip", "dep:zeroize"]

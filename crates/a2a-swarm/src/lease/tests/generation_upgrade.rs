@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The `generation` column (ENG07-D8) added to a lease table made before it,
-//! on the real stores: the existing rows, a migration interrupted between its
-//! steps, two processes migrating at once, a replica of the release before
-//! still writing (mixed versions), and a rollback to it.
+//! The `generation` column added to a lease table made before it, on the real
+//! stores: the existing rows, a migration interrupted between its steps, two
+//! processes migrating at once, a replica of the release before still writing
+//! (mixed versions), and a rollback to it.
 //!
-//! The SQLite lease store is new in this release line (2026-11-26, never
-//! published), so its "before" is the branch's own schema without the
-//! column; PostgreSQL's is 0.16.0's (`upgrade.rs`) with the columns added
-//! since.
+//! The SQLite lease store is new in this release line (never published), so
+//! its "before" is the branch's own schema without the column; PostgreSQL's
+//! is 0.16.0's (`upgrade.rs`) with the columns added since.
 
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A journal whose checkpoints are sealed (adversarial review N07,
-//! 2026-11-13): the conversation, a tool's arguments and its result are not
-//! in what the store holds, and a run still resumes through the cipher.
+//! A journal whose checkpoints are sealed: the conversation, a tool's
+//! arguments and its result are not in what the store holds, and a run still
+//! resumes through the cipher.
 //!
 //! Until then every checkpoint was JSON in a TEXT column, whatever the task
 //! store's or the audit log's encryption: the journal was a second, plaintext

@@ -53,7 +53,7 @@ const BACKFILL_CHAINS_SQL: &str = "INSERT OR IGNORE INTO a2a_audit_chains (chain
 
 /// Creates and once-backfills `a2a_audit_chains` atomically inside a single
 /// `BEGIN IMMEDIATE` transaction so concurrent startups never skip pre-existing
-/// chains (`AUD-P2-04`).
+/// chains.
 pub(super) async fn ensure_chains_catalog(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let exists: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'a2a_audit_chains'",

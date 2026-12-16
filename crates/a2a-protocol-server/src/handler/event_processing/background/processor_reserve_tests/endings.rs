@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A task's ending that no queued event carries is recorded in the outbox before it is logged (ADR 0037, audit H14); the rig and helpers are `processor_reserve_tests`'s.
+//! A task's ending that no queued event carries is recorded in the outbox before it is logged;
+//! the rig and helpers are `processor_reserve_tests`'s.
 
 use super::*;
 

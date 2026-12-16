@@ -2,10 +2,9 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A grant made after the pass read its list, at the deadline the list
-//! showed (R-032): the pass acts on the grant it read, by its generation,
-//! and leaves the new one. Until R-032 the commit point told grants apart by
-//! deadline alone and the cleanup released by key, so each changed the new
-//! grant.
+//! showed: the pass acts on the grant it read, by its generation, and leaves
+//! the new one. Until R-032 the commit point told grants apart by deadline
+//! alone and the cleanup released by key, so each changed the new grant.
 
 use super::*;
 

@@ -5,8 +5,7 @@
 //! inside the one write statement that acts on it, and `SQLite` runs one
 //! writer at a time, so a record is stored only while the keys it is sealed
 //! under exist, and a key is deleted only while no record stored since its
-//! scan names it, or no hold is placed (adversarial review N03 and S8,
-//! 2026-11-13).
+//! scan names it, or no hold is placed.
 
 use std::collections::HashMap;
 

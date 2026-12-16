@@ -21,19 +21,14 @@ your decision alongside the test and conformance evidence. Both are real.
 |---|---|---|
 | Report a security vulnerability | [`SECURITY.md`](SECURITY.md) — GitHub Security Advisories, privately | a public issue |
 | Report a bug | [GitHub Issues](https://github.com/tomtom215/a2a-rust/issues) | email |
-| Ask "how do I …?" | [GitHub Discussions](https://github.com/tomtom215/a2a-rust/discussions) — enabled, verified 2026-08-11 | email |
+| Ask "how do I …?" | [GitHub Discussions](https://github.com/tomtom215/a2a-rust/discussions) | email |
 | Propose a feature or design change | An issue first, per [`GOVERNANCE.md`](GOVERNANCE.md)'s lazy-consensus process | a surprise pull request |
 | Contribute code | [`CONTRIBUTING.md`](CONTRIBUTING.md) | — |
 | Report a conduct concern | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | — |
 
 **Do not report security vulnerabilities in public issues.** See
 [`SECURITY.md`](SECURITY.md) for the private channel and the disclosure
-timeline.
-
-**Addresses at `a2a-rust.dev` do not work.** The domain is unregistered — DNS
-returns NXDOMAIN, re-verified 2026-08-11 — so `security@a2a-rust.dev` and
-`conduct@a2a-rust.dev` are undeliverable. Anything sent there is silently lost.
-Use the GitHub channels, or `tomf@tomtomtech.net`.
+timeline. Documentation is published at [`https://a2a-rust.com`](https://a2a-rust.com).
 
 ## Read these before asking
 

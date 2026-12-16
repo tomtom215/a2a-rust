@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! An explicit binding override uses the same version-compatible interface
-//! selection `from_card` does (adversarial review P4, 2026-11-12).
+//! selection `from_card` does (adversarial review P4).
 //!
 //! `from_card` filters a card's interfaces to this SDK's protocol major, but
 //! kept the whole list, and `with_protocol_binding` searched that list by

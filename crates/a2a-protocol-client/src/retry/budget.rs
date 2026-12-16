@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A budget for retries: retries as a bounded fraction of calls (audit H6).
+//! A budget for retries: retries as a bounded fraction of calls.
 //!
 //! A client that retries multiplies the load on a peer that is already
 //! refusing it: with three retries, a saturated worker sees up to four times
@@ -13,7 +13,7 @@
 //! The budget is per client (per `ClientBuilder::build`). A thousand clients
 //! in one process each have their own, so the amplification towards one peer
 //! across clients is not bounded by this; a budget shared by the clients of a
-//! pool is the pool's business (ADR 0032).
+//! pool is the pool's business.
 
 use std::sync::{Mutex, PoisonError};
 

@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`CardCache`]: one [`CachingCardResolver`] per card URL, shared by every
-//! client that asks (ADR 0051, audit H8).
+//! client that asks.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

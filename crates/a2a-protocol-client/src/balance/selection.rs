@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Which endpoint a call goes to (ADR 0050 decisions 2 and 4).
+//! Which endpoint a call goes to.
 //!
 //! The fewest calls in flight wins; a tie goes to the endpoint chosen
 //! longest ago, so calls one after another go round the set in turn. The
@@ -53,7 +53,7 @@ pub fn choose(
 
 /// Chooses an endpoint of `set` other than `exclude`, using load-aware EWMA
 /// Power-of-Two-Choices (P2C) whenever any endpoint has reported ORCA
-/// `endpoint-load-metrics` (`F-016`), and falling back to deterministic
+/// `endpoint-load-metrics`, and falling back to deterministic
 /// fewest-in-flight / oldest-picked selection otherwise.
 pub fn choose_with_seed(
     set: &[Arc<Member>],

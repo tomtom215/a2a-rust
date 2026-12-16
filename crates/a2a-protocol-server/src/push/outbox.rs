@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A durable queue of webhook deliveries (ADR 0037, audit H14).
+//! A durable queue of webhook deliveries.
 //!
 //! Without one, push delivery is a few tries held in memory: a delivery
 //! waiting in a task's lane, or being retried, when the process stops is not
@@ -17,15 +17,14 @@
 //!
 //! # What a receiver sees
 //!
-//! At least once: a delivery whose answer was lost, or whose replica stopped
-//! after sending it, is sent again, from any replica, with the same
-//! `A2A-Delivery-Id` ([`webhook::DELIVERY_ID_HEADER`](super::webhook::DELIVERY_ID_HEADER)),
-//! which is the row's. A task's ending that no queued event carried (the
-//! reaper's, a panic's, a cancel's from another replica) has an id derived
-//! from the ending itself, so one recorded again after its replica stopped
-//! is still one delivery id (X2-26). A webhook sees a task's events in the
-//! order they were stored: a row is claimed only when no earlier row of the
-//! same webhook and task is unfinished.
+//! At least once: a delivery whose answer was lost, or whose replica stopped after sending
+//! it, is sent again, from any replica, with the same `A2A-Delivery-Id`
+//! ([`webhook::DELIVERY_ID_HEADER`](super::webhook::DELIVERY_ID_HEADER)), which is the
+//! row's. A task's ending that no queued event carried (the reaper's, a panic's, a cancel's
+//! from another replica) has an id derived from the ending itself, so one recorded again
+//! after its replica stopped is still one delivery id. A webhook sees a task's events in
+//! the order they were stored: a row is claimed only when no earlier row of the same
+//! webhook and task is unfinished.
 //!
 //! # Stores
 //!
@@ -76,19 +75,19 @@ pub trait PushOutbox: Send + Sync + 'static {
     /// Whether this outbox keeps its rows in this process alone, so that a
     /// delivery owed when the process stops is never made.
     ///
-    /// The default is `false`, as for the store traits, which says only that
-    /// the outbox does not know itself to be process-local, not that it is
-    /// durable (ENG-02). [`InMemoryPushOutbox`] answers `true`, and so does a
-    /// `SqlitePushOutbox` over `sqlite::memory:`.
+    /// The default is `false`, as for the store traits, which says only that the
+    /// outbox does not know itself to be process-local, not that it is durable.
+    /// [`InMemoryPushOutbox`] answers `true`, and so does a `SqlitePushOutbox`
+    /// over `sqlite::memory:`.
     /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
-    /// reads [`durability`](Self::durability), and refuses an outbox that
-    /// does not answer `Persistent`.
+    /// reads [`durability`](Self::durability), and refuses an outbox that does
+    /// not answer `Persistent`.
     fn is_process_local(&self) -> bool {
         false
     }
 
-    /// Whether this store's state outlives the process (ENG-02,
-    /// [`Durability`](crate::store::Durability)). The default reads only what
+    /// Whether this store's state outlives the process
+    /// ([`Durability`](crate::store::Durability)). The default reads only what
     /// [`is_process_local`](Self::is_process_local) shows, so a store that
     /// answers neither is [`Unknown`](crate::store::Durability::Unknown), and
     /// [`Profile::Production`](crate::profile::Profile::Production) and
@@ -114,9 +113,9 @@ pub trait PushOutbox: Send + Sync + 'static {
     /// not fit it whole, writing nothing, with [`outbox_full`]'s error.
     fn record(&self, deliveries: Vec<NewDelivery>, per_webhook: usize) -> OutboxFuture<'_, usize>;
 
-    /// The per-tenant bound this outbox keeps on what it holds (X4-4), if it
-    /// keeps one: past it [`record`](Self::record) and
-    /// [`reserve`](Self::reserve) refuse with [`outbox_full`]'s error.
+    /// The per-tenant bound this outbox keeps on what it holds, if it keeps one:
+    /// past it [`record`](Self::record) and [`reserve`](Self::reserve) refuse
+    /// with [`outbox_full`]'s error.
     /// [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
     /// refuses an outbox that keeps none. The default is `None`.
     fn quota(&self) -> Option<OutboxQuota> {
@@ -203,8 +202,8 @@ pub trait PushOutbox: Send + Sync + 'static {
     }
 
     /// Phase one of recording an event's deliveries *before* the event is
-    /// stored (audit H14): `deliveries`, all of one event at position
-    /// `log_seq` of its task's log, are written **unarmed**.
+    /// stored: `deliveries`, all of one event at position `log_seq` of its
+    /// task's log, are written **unarmed**.
     ///
     /// An unarmed row is not claimed, but it holds its webhook's place: no
     /// later row of the same webhook is claimed past it, so the order of a
@@ -274,10 +273,9 @@ pub trait PushOutbox: Send + Sync + 'static {
 
     /// Extends to `hold` from now the hold of `reservation`, if it is still
     /// held (not armed, not released): the heartbeat of a reserver that is
-    /// still alive and whose event is still being written (adversarial review
-    /// R3). Returns how many rows it extended; `0` means nothing of it is left
-    /// to extend (it was settled by a replica whose worker saw the hold run
-    /// out, or released).
+    /// still alive and whose event is still being written. Returns how many
+    /// rows it extended; `0` means nothing of it is left to extend (it was
+    /// settled by a replica whose worker saw the hold run out, or released).
     ///
     /// Without a heartbeat a hold is a wall-clock guess that no write outlasts;
     /// with one, a worker settles only a reservation whose reserver has stopped
@@ -334,26 +332,24 @@ pub trait PushOutbox: Send + Sync + 'static {
         })
     }
 
-    /// Whether this outbox seals stored event bodies at rest (`with_cipher`,
-    /// `AUD-P2-05`).
+    /// Whether this outbox seals stored event bodies at rest (`with_cipher`).
     fn seals_content(&self) -> bool {
         false
     }
 
-    /// Lists up to `limit` quarantined dead-letter rows ordered oldest first
-    /// (`AUD-P0-06`).
+    /// Lists up to `limit` quarantined dead-letter rows ordered oldest first.
     fn list_dead_letter(&self, _limit: usize) -> OutboxFuture<'_, Vec<DeadLetterEntry>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 
     /// Clears the dead-letter quarantine on row `seq` and marks it due again
-    /// immediately; returns `true` if a dead-lettered row was replayed (`AUD-P0-06`).
+    /// immediately; returns `true` if a dead-lettered row was replayed.
     fn replay_dead_letter(&self, _seq: i64) -> OutboxFuture<'_, bool> {
         Box::pin(async { Ok(false) })
     }
 
     /// Permanently deletes quarantined dead-letter row `seq`; returns `true` if
-    /// a dead-lettered row was removed (`AUD-P0-06`).
+    /// a dead-lettered row was removed.
     fn purge_dead_letter(&self, _seq: i64) -> OutboxFuture<'_, bool> {
         Box::pin(async { Ok(false) })
     }

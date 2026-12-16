@@ -237,8 +237,7 @@ impl RequestHandler {
     /// *after* the task is saved, because the config store rejects a config
     /// for a task that does not exist. A continuation's task exists already,
     /// so it runs before the turn touches the row, and a refusal leaves the
-    /// task as it was. Until 2026-10-13 it ran after, and the refusal's
-    /// rollback deleted the task the client was continuing.
+    /// task as it was.
     ///
     /// A no-op when the request carried no config. A failure rolls back the
     /// queue and token exactly as a store failure does, and the row when

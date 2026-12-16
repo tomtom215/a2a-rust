@@ -131,8 +131,8 @@ The three bundled dashboards under 15 minutes of load from the repository's test
 | | |
 |---|---|
 | **Mutation-tested** | `cargo-mutants` runs on a pull request labelled `mutation-test`, on the lines it changes (`--in-diff`), and fails the gate if any mutant goes undetected by the test suite or times out; an unlabelled pull request's gate fails, saying it has not run (a skipped required check would pass). A full sweep runs weekly and on demand |
-| **No `unsafe`** | `#![forbid(unsafe_code)]` at the root of all eight workspace library crates (the seven publishable crates plus `a2a-protocol-discovery`), `tools/a2a-cli`, and `benches/src`; zero `unsafe` in runtime library code. Outside `src/`, `unsafe` is confined to protobuf `build.rs` scripts (`std::env::set_var("PROTOC", …)`), allocation-counting bench/test harnesses (`GlobalAlloc`), and env-mutating integration tests under `crates/*/tests/` |
-| **Regression-gated benchmarks** | Pull requests run `transport_throughput` and `protocol_overhead` twice (base branch vs PR) and fail when the 95 %-CI lower bound of a benchmark's median regression exceeds 50 % (default; `from_str/16384` is excluded from the gate outright, with the measurements that justified it in `benchmarks.yml`, because a 75 % override was tried and was not enough) — only statistically confident, substantial regressions trip the gate. See [`book/src/reference/regression-gate.md`](book/src/reference/regression-gate.md) for the threshold's derivation and the runner-noise limitations behind it |
+| **No `unsafe`** | `#![forbid(unsafe_code)]` at the root of all 12 workspace library crates (the 11 publishable crates plus `a2a-protocol-discovery`), `tools/a2a-cli`, and `benches/src`; zero `unsafe` in runtime library code and zero external `protoc` build scripts (protobuf bindings are generated offline in pure Rust via `tools/a2a-codegen`). Outside `src/`, `unsafe` is confined to allocation-counting bench/test harnesses (`GlobalAlloc`) and env-mutating integration tests under `crates/*/tests/` |
+| **Benchmarks** | Criterion benchmark suite (`benches/`) runnable locally via `./benches/scripts/run_benchmarks.sh` and on demand via `.github/workflows/nightly.yml` (`benchmarks` job, uploading Criterion report artifacts) |
 | **Conformance-gated** | Graded on every push to `main` and every pull request against the A2A project's official `a2aproject/a2a-tck` suite and official Go `a2aproject/a2a-inspector`, plus in-repo 4-binding equivalence & raw WebSocket wire tests (`binding_equivalence`) and `a2aproject/a2a-itk` ACTS conformance. Full results and scope are reported under [Project Status](#project-status) |
 
 ## Crate Structure
@@ -331,7 +331,7 @@ cargo run -p agent-team --all-features
 
 ### Multi-Language Agent Team
 
-A Rust coordinator agent that delegates to worker agents written in Python, JavaScript, Go, and Java. It shows the shape of cross-language delegation; it does not prove it on its own — CI runs it with every worker unreachable, so a green job there means the coordinator's A2A surface works, not that four languages round-tripped. Cross-SDK interoperability is measured by `tck.yml`'s cross-language jobs and `scripts/go_sdk_interop.sh` instead:
+A Rust coordinator agent that delegates to worker agents written in Python, JavaScript, Go, and Java. It shows the shape of cross-language delegation; it does not prove it on its own — CI runs it with every worker unreachable, so a green job there means the coordinator's A2A surface works, not that four languages round-tripped. Cross-SDK interoperability is measured by `.github/workflows/nightly.yml`'s `acts` / `interop` jobs and `scripts/go_sdk_interop.sh` instead:
 
 ```bash
 # Start the ITK worker agents first (see itk/README.md), then:
@@ -340,10 +340,7 @@ cargo run -p multi-lang-team
 
 ### AI Framework Integrations
 
-Real LLM agents behind the A2A protocol — both pass the in-repo TCK (JSON-RPC
-binding: 21/21 graded, 1 N/A, gated on every push and pull request by
-`tck.yml`'s `tck-example-agents` job) and run against hosted providers or any
-local OpenAI-compatible server. Each defaults to a small local model name
+Real LLM agents behind the A2A protocol — runnable against hosted providers or any local OpenAI-compatible server. Each defaults to a small local model name
 (genai sends it to `localhost:11434`; rig also needs `OPENAI_BASE_URL` pointed
 at your local server — see each example's page), so name a hosted model to use
 a key:
@@ -501,7 +498,7 @@ Against the A2A project's official Technology Compatibility Kit (`a2a-tck@5e6f37
 | Suite | Scope | Latest Result | Evidence |
 |---|---|---|---|
 | **Official TCK** (`a2a-tck`) + **Go `a2a-inspector`** | Full + minimal/extension profiles & live inspector checks (JSON-RPC, HTTP+JSON, gRPC) | 87 / 115 MUST pass, **0 fail**; inspector 0 findings across all 3 bindings | [`docs/official-tck-findings.md`](docs/official-tck-findings.md), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
-| **ACTS** (`a2a-itk`) | JSON-RPC, gRPC, HTTP+JSON | **Conformant on all 3 bindings**: JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94 | [`acts/reports/2026-10-08/`](acts/reports/2026-10-08/), [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) |
+| **ACTS** (`a2a-itk`) | JSON-RPC, gRPC, HTTP+JSON | **Conformant on all 3 bindings (v1.0)**: JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94 | [`itk/README.md`](itk/README.md), [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) |
 | **4-Binding Equivalence & Interop** | JSON-RPC, REST, WebSocket, gRPC equivalence + official Python/Go SDK interop | Gated in CI & nightly interop | [`crates/a2a-protocol-sdk/tests/binding_equivalence/`](crates/a2a-protocol-sdk/tests/binding_equivalence/), [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) |
 
 [ROADMAP.md](ROADMAP.md) is the honest counterpart to this section: it tracks verification gaps, open design decisions, and items remaining before `1.0`.

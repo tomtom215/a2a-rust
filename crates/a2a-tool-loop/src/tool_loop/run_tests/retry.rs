@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A rate-limited turn sent again (ADR 0048): only with a policy, only a
-//! 429, after the provider's delay, within the budget, and not after a
-//! cancel.
+//! A rate-limited turn sent again: only with a policy, only a 429, after the
+//! provider's delay, within the budget, and not after a cancel.
 
 use std::time::Duration;
 

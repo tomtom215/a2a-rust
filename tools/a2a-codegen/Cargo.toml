@@ -4,11 +4,11 @@
 [package]
 name        = "a2a-codegen"
 version     = "0.0.0"
-description = "Generates a2a-protocol-types' public types and committed prost/tonic protobuf bindings from a2a.proto (ADR 0016)"
+description = "Generates a2a-protocol-types' public types and committed prost/tonic protobuf bindings from a2a.proto"
 # A repository tool, never published. Outside the workspace, with its own
 # lockfile, so `protox`, `prost-build`, `tonic-prost-build`, and their
 # dependencies stay out of the published crates' graph and their `cargo deny`
-# gate (ADR 0016).
+# gate.
 publish      = false
 edition      = "2024"
 rust-version = "1.94"

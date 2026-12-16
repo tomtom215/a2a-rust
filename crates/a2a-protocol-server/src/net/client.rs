@@ -6,8 +6,8 @@
 //! tuned for what sits in front of a receiver.
 //!
 //! Without `tls-rustls` it is the push sender's plaintext client: the same
-//! proxy rules, pins and pool, over `net::plain`'s connector,
-//! which forwards `http://` through an `http://` proxy (audit NEW-b-3).
+//! proxy rules, pins and pool, over `net::plain`'s connector, which forwards
+//! `http://` through an `http://` proxy.
 
 use bytes::Bytes;
 use http_body_util::Full;

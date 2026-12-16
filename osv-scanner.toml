@@ -6,7 +6,7 @@
 # packages the lockfile records but no build resolves — which cargo-deny,
 # reading the resolved graph, does not. Each entry below is one of those or a
 # mirror of a `deny.toml` ignore, with the evidence and a date on which the
-# entry stops applying and must be re-examined (`osv.yml`).
+# entry stops applying and must be re-examined (`security.yml`).
 #
 # No active waivers in the root workspace lockfile.
 #

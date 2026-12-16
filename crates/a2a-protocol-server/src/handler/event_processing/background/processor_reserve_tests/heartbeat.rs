@@ -2,17 +2,17 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A reservation is held while its writer lives, however long its store takes
-//! to answer, and is settled once the writer stops (adversarial review R3,
-//! 2026-11-12). The rig and helpers are `processor_reserve_tests`'s.
+//! to answer, and is settled once the writer stops. The rig and helpers are
+//! `processor_reserve_tests`'s.
 
 use super::*;
 
 /// A processor that is only slow (not stopped) keeps its reservation: the hold
 /// is extended while its write runs, so no worker settles it, and when the
-/// write completes the rows are armed, not recorded afresh (adversarial review
-/// R3). Before the heartbeat the hold ran out in the middle of the write, a
-/// worker removed the rows as "not stored", and an event that then committed
-/// depended on the process living to record it again.
+/// write completes the rows are armed, not recorded afresh. Before the
+/// heartbeat the hold ran out in the middle of the write, a worker removed the
+/// rows as "not stored", and an event that then committed depended on the
+/// process living to record it again.
 #[tokio::test(start_paused = true)]
 async fn a_processor_stalled_past_its_hold_keeps_its_reservation_and_arms_it() {
     let mut rig = Rig::new(TaskState::Working).await;

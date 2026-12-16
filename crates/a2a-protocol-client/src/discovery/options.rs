@@ -116,10 +116,8 @@ impl CardFetchOptions {
     /// from PEM). `jwks::fetch_jwks` (feature `signing`) honours it too, so
     /// the key server a signed card's keys come from can be private as well.
     ///
-    /// Until 2026-10-31 the card resolver and the JWK Set fetch had no TLS
-    /// option at all: only `SSL_CERT_FILE` reached them, so an agent behind a
-    /// private CA could be called (`ClientBuilder::with_tls_config`) but not
-    /// discovered in code (audit B-03).
+    /// Allows configuring custom TLS roots or mutual TLS directly in code for
+    /// card resolution and JWK Set fetches, in addition to `SSL_CERT_FILE`.
     #[cfg(feature = "tls-rustls")]
     #[must_use]
     pub fn with_tls_config(mut self, tls: rustls::ClientConfig) -> Self {
@@ -240,9 +238,10 @@ impl CardFetchOptions {
     /// for, such as a bearer token for a private key store. An invalid name or
     /// value is reported by the fetch as [`ClientError::Transport`](crate::error::ClientError::Transport), not here.
     ///
-    /// Until 2026-11-06 `fetch_jwks` sent the headers of `with_header` to the
-    /// key server too (RFC 8725 section 3.10 advises against cookies in a key
-    /// fetch); a caller that relied on that sets them here.
+    /// Headers configured via `with_header` are not sent to the key server by
+    /// default (RFC 8725 §3.10 advises against sending agent cookies or
+    /// credentials on key fetches); set key-server headers explicitly here if
+    /// required.
     #[cfg(feature = "signing")]
     #[must_use]
     pub fn with_jwks_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {

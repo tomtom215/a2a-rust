@@ -12,7 +12,7 @@ use a2a_protocol_types::ProtocolVersion;
 use a2a_protocol_types::error::A2aError;
 
 /// The headers-map key under which a dispatcher records the strictly parsed
-/// [`ProtocolVersion`] negotiated for a call (`F-019`).
+/// [`ProtocolVersion`] negotiated for a call.
 ///
 /// Uses a leading colon (like `":path"` and `":peer-addr"`), which is illegal
 /// in HTTP field names and gRPC metadata keys, so a peer cannot spoof it.
@@ -103,7 +103,7 @@ pub fn validate_version_header(value: Option<&str>, require: bool) -> Result<(),
 
 /// Validates and parses the `A2A-Version` parameter from binding request
 /// metadata against `supported`, returning the strictly parsed
-/// [`ProtocolVersion`] (`F-019`).
+/// [`ProtocolVersion`].
 ///
 /// Key lookup is case-insensitive. An empty `supported` slice defaults to
 /// `[ProtocolVersion::V1_0]`. When the version key is absent or empty and
@@ -130,10 +130,8 @@ pub fn negotiate_version_metadata<S: std::hash::BuildHasher>(
 ///
 /// Spec §3.6.1: "Clients MAY provide the `A2A-Version` as a request parameter
 /// instead of a header", with `GET /tasks/task-123?A2A-Version=1.0` as the
-/// example. Until 2026-10-10 only the header was read, so a client doing
-/// exactly what the example shows was taken to be speaking 0.3 and refused.
-/// A non-empty header wins over the parameter; an empty or absent one falls
-/// back to it.
+/// example. A non-empty header wins over the parameter; an empty or absent
+/// one falls back to it.
 pub fn requested_version(headers: &hyper::HeaderMap, uri: &hyper::Uri) -> Option<String> {
     let header = headers
         .get(a2a_protocol_types::A2A_VERSION_HEADER)
@@ -148,7 +146,7 @@ pub fn requested_version(headers: &hyper::HeaderMap, uri: &hyper::Uri) -> Option
 }
 
 /// Validates and parses an `A2A-Version` header value against `supported` per
-/// spec §3.6.2, returning the negotiated [`ProtocolVersion`] (`F-019`).
+/// spec §3.6.2, returning the negotiated [`ProtocolVersion`].
 ///
 /// `value` is the raw header value (`None` when the header is absent).
 /// Absent or empty MUST be interpreted as protocol 0.3; when `require` is
@@ -248,7 +246,7 @@ pub fn record_protocol_version(headers: &mut HashMap<String, String>, version: P
 }
 
 /// Updates an existing `A2A-Version` response header to echo the negotiated
-/// [`ProtocolVersion`] (`F-019`).
+/// [`ProtocolVersion`].
 pub fn stamp_response_version(headers: &mut hyper::HeaderMap, version: ProtocolVersion) {
     if headers.contains_key(a2a_protocol_types::A2A_VERSION_HEADER) {
         headers.insert(

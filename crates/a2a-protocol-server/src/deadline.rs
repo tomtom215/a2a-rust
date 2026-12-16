@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Overflow-safe monotonic deadline arithmetic (`AUD-P1-28`).
+//! Overflow-safe monotonic deadline arithmetic.
 //!
 //! Adding an operator- or peer-supplied [`Duration`] (such as `Duration::MAX`)
 //! to `Instant::now()` with `+` panics on clock overflow in both debug and

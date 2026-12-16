@@ -14,8 +14,9 @@ use super::{JournalEntry, JournalError, JournalFuture, RunOwner, RunSummary, Ste
 use a2a_protocol_server::_internal::pg_retry;
 use a2a_protocol_server::metrics::{Metrics, NoopMetrics};
 
-/// The table, and what 2026-11-13 added to it (N07): who the run is for and
-/// whether it is finished, added to a table an earlier build created too.
+/// Schema initialization for the PostgreSQL step-journal table, including
+/// idempotent column migrations (`subject` and `completed`) for existing
+/// tables.
 const SCHEMA: [&str; 8] = [
     "CREATE TABLE IF NOT EXISTS a2a_run_journal (
         run_key    TEXT PRIMARY KEY,

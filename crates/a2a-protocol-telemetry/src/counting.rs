@@ -41,10 +41,9 @@ const REPORT_EVERY: Duration = Duration::from_secs(30);
 /// `tracing` target this module's diagnostics use, which is never exported
 /// (`SELF_TARGETS`) and is shown by `Telemetry::install_subscriber`.
 ///
-/// The lost batches were silent before: the SDK logs them through `tracing`
-/// under its own target, which no subscriber of a process that only called
-/// `install_subscriber` showed. Measured 2026-10-26: a collector that was
-/// not there, nine seconds, no output at all.
+/// Export errors and dropped batches are tracked explicitly because the
+/// OpenTelemetry SDK logs them under its own target, which default
+/// application subscribers may not display.
 #[derive(Debug)]
 struct Notice {
     signal: Signal,

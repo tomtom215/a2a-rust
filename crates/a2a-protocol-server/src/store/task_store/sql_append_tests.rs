@@ -2,10 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What `save_appending_history` leaves in each SQL store: the stored history
-//! with the new messages appended and trimmed, and every other field from
-//! the new snapshot; a task with no record is inserted (audit
-//! NEW-h-designs-6). The SQL stores take the trait's default, a read and a
-//! write of the whole document, and the trait's docs say so and why.
+//! with the new messages appended and trimmed, and every other field from the
+//! new snapshot; a task with no record is inserted. The SQL stores take the
+//! trait's default, a read and a write of the whole document, and the trait's
+//! docs say so and why.
 
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 

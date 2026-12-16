@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! [`TelemetryError`]. Split out of `mod.rs` at the 500-line ratchet.
+//! Error types for telemetry configuration and exporter setup
+//! ([`TelemetryError`]).
 
 /// Why [`Telemetry`](super::Telemetry) could not be built, or lost telemetry.
 #[derive(Debug)]

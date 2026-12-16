@@ -150,10 +150,10 @@ async fn verify_demotion_and_expiry(
     }
 }
 
-/// Steady-state renewal updates 1 row in `a2a_replica_heartbeats` and 0 rows
-/// in `a2a_task_claims` (verified via exact PostgreSQL tuple `ctid` stability),
+/// Steady-state renewal updates 1 row in `a2a_replica_heartbeats` and 0 rows in
+/// `a2a_task_claims` (verified via exact PostgreSQL tuple `ctid` stability),
 /// while demoting dropped tokens (`keep_for_repair`) and blocking takeovers
-/// until the replica's heartbeat expires (`F-011`).
+/// until the replica's heartbeat expires.
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn steady_state_replica_heartbeat_renewal_creates_zero_claim_row_updates() {
@@ -263,7 +263,7 @@ async fn drain_reaper_worker(
 
 /// Four concurrent surviving replicas drain 1,000 abandoned tasks from a
 /// killed replica using `FOR UPDATE OF t SKIP LOCKED` in parallel with zero
-/// double-claims and zero lost tasks (`F-011`).
+/// double-claims and zero lost tasks.
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn parallel_skip_locked_reaper_recovers_1000_killed_replica_tasks_with_zero_double_reaps() {

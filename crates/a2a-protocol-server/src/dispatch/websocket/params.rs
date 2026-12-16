@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Reading a frame's `params`, which happens before the handler — and so
-//! before the interceptor chain — sees the call. Moved out of
-//! `websocket.rs`, which is over the 500-line limit.
+//! WebSocket JSON-RPC frame parameter parsing before handler dispatch.
 //!
-//! Until 2026-10-20 a call whose params did not parse was answered `-32602`
-//! there and then, so a caller with no credential learned which field it got
-//! wrong where a well-formed call was refused (`docs/handoff.md`, "Open
-//! engineering"), as over JSON-RPC until that morning. Such a call is now
-//! admitted first (`RequestHandler::refuse_unreadable`), per frame, since a
-//! frame is a call, and answered `-32602` only when the chain admits it.
-//! A frame that is not JSON (`-32700`) or not a request (`-32600`) names no
-//! method to admit it as, and is answered as before, as over JSON-RPC.
+//! Frames whose method parameters fail to deserialize are admitted through
+//! the interceptor chain (`RequestHandler::refuse_unreadable`) before
+//! returning `-32602`, ensuring unauthenticated callers receive an
+//! authentication refusal rather than field-validation errors. Non-JSON
+//! (`-32700`) and non-request (`-32600`) frames name no method and are
+//! refused immediately, matching JSON-RPC over HTTP.
 
 use std::collections::HashMap;
 

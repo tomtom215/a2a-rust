@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! When a processor stops writing its run: another writer's verdict, or an
-//! update the store did not take (register X-10). `processor`'s, split out
-//! for length.
+//! Termination causes for a background event processor: supersession by
+//! another writer, or a store update rejection.
 
 use a2a_protocol_types::events::StreamResponse;
 
@@ -14,17 +13,17 @@ pub(super) enum Stopped {
     /// Another writer finished the task, or took the turn over: the task as
     /// it stores it, the verdict every later ending is answered with.
     Superseded(Box<StreamResponse>),
-    /// The store did not take one of the task's updates, nor can it say it
-    /// holds it (register X-10). The executor is cancelled, nothing it still
+    /// The store did not take one of the task's updates, nor can it confirm it
+    /// holds it. The executor is cancelled, nothing it still
     /// emits is written, and the close-out fails the task
     /// ([`fail_here`](Processor::fail_here)), since its stored state is no
     /// longer the one its later events would build on.
     Diverged,
-    /// Under `DurableProduction` the push outbox refused one of the task's
-    /// events for good (X4-4): it was not stored, as it cannot be promised to
-    /// the task's webhooks. As with [`Diverged`](Self::Diverged), the executor
-    /// is cancelled, nothing it still emits is written, and the close-out fails
-    /// the task, with [`FailReason::PushOversized`](crate::handler::event_processing::end_status::FailReason::PushOversized).
+    /// Under `DurableProduction` the push outbox refused one of the task's events for good: it
+    /// was not stored, as it cannot be promised to the task's webhooks. As with
+    /// [`Diverged`](Self::Diverged), the executor is cancelled, nothing it still emits is
+    /// written, and the close-out fails the task, with
+    /// [`FailReason::PushOversized`](crate::handler::event_processing::end_status::FailReason::PushOversized).
     Oversized,
 }
 

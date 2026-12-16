@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What the worker does with many stale reservations, with a task store it cannot read, and with a log that disagrees with the task about a reserved position (ADR 0037, audit H14); the rig and helpers are `processor_reserve_tests`'s.
+//! What the worker does with many stale reservations, with a task store it cannot read, and
+//! with a log that disagrees with the task about a reserved position; the rig and helpers are
+//! `processor_reserve_tests`'s.
 
 use super::*;
 

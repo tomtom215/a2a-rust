@@ -56,7 +56,7 @@ git tag -s vX.Y.Z -m "Release vX.Y.Z"    # -s signs, and implies -a
 scripts/verify_tag_signature.sh vX.Y.Z   # the check release.yml will run
 ```
 
-The rest of the release procedure is in `RELEASING.md`.
+The rest of the release procedure is in `docs/releasing.md`.
 
 ## Verifying a release yourself
 

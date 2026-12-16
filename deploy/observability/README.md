@@ -79,7 +79,7 @@ job `otelcol` and `rules/stack-alerts.yml` watches.
 | `prometheus/rules/a2a-recording.yml` | Recording rules: call rate, error ratio and latency quantiles per binding and method, unanswered requests, push-delivery outcomes, client-side calls |
 | `prometheus/rules/a2a-alerts.yml` | Twenty-two alerts on the agents; the book's *Alerts and runbooks* page has one section for each |
 | `prometheus/rules/stack-alerts.yml` | Six alerts on the stack: the Collector down, dropping, refusing or queueing; Prometheus failing to evaluate rules or to reach Alertmanager |
-| `prometheus/tests/*.test.yml` | `promtool` unit tests: each alert fires on the input it is for and not on a control (CI: `.github/workflows/observability.yml`) |
+| `prometheus/tests/*.test.yml` | `promtool` unit tests: each alert fires on the input it is for and not on a control (CI: `.github/workflows/ci.yml` `deploy-obs` job) |
 | `scripts/check_stack.py` | What promtool cannot check: the rules' caller-class pattern against the crates' error codes, image digests, the compose Prometheus file, and the generated Kubernetes manifests (`--write-kubernetes` regenerates `deploy/kubernetes/observability/`) |
 | `grafana/dashboards/a2a-server.json`, `a2a-client.json`, `a2a-genai.json` | Three dashboards (server, client, and the tool loop's GenAI metrics), folder "A2A", data source uid `a2a-prometheus`; screenshots in `book/src/images/dashboards/` |
 | `grafana/provisioning/` | Data source and dashboard provisioning; set `PROMETHEUS_URL` and `A2A_DASHBOARDS_DIR` (both are required: unset, Grafana substitutes an empty string and the data source or the dashboards are missing) |

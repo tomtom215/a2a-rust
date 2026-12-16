@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `rpc.client.call.duration`: the client's half of the server's
-//! `rpc.server.call.duration` (ADR 0013).
+//! `rpc.server.call.duration`.
 //!
 //! The semantic conventions' `docs/rpc/rpc-metrics.md` (at `55c98cf`): a
 //! histogram in `s` with the same advisory buckets as the server's, carrying

@@ -9,8 +9,8 @@
 //! `Value` keeps the order a `HashMap` field was written in, which each map
 //! instance draws at random. The card's `ETag` hashed a `Value` on the
 //! assumption that its keys were sorted, so with the feature on the same card
-//! had a different `ETag` from one serialization to the next (8 distinct of
-//! 8 in `the_extended_card_s_etag_is_the_same_for_the_same_card`, 2026-10-20).
+//! had a different `ETag` from one serialization to the next (8 distinct of 8
+//! in `the_extended_card_s_etag_is_the_same_for_the_same_card`).
 
 use serde_json::{Map, Value};
 

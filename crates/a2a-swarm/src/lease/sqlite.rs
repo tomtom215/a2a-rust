@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`LeaseStore`] in SQLite: leases every process that opens the same
-//! database file renews and reads (COR-09).
+//! database file renews and reads.
 //!
 //! # Whose clock
 //!
@@ -123,14 +123,14 @@ impl SqliteLeaseStore {
     }
 }
 
-/// Adds the `generation` column to a table made before it (ENG07-D8). Its
-/// rows read generation 0, which no grant of this release gives: a turn
-/// that holds a generation holds one a grant of this release made. `SQLite`
-/// has no `ADD COLUMN IF NOT EXISTS`, so the column list is read first; two
-/// processes can both find it missing, and the one whose `ALTER` loses is
-/// answered "duplicate column", which is the outcome it wanted, so the list
-/// is read again rather than the error returned. One `ALTER` is one
-/// statement: interrupted, the column is there or it is not.
+/// Adds the `generation` column to a table made before it. Its rows read
+/// generation 0, which no grant of this release gives: a turn that holds a
+/// generation holds one a grant of this release made. `SQLite` has no `ADD
+/// COLUMN IF NOT EXISTS`, so the column list is read first; two processes can
+/// both find it missing, and the one whose `ALTER` loses is answered
+/// "duplicate column", which is the outcome it wanted, so the list is read
+/// again rather than the error returned. One `ALTER` is one statement:
+/// interrupted, the column is there or it is not.
 async fn add_generation(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     if group::has_column(pool, "generation").await? {
         return Ok(());

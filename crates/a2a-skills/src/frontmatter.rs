@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `SKILL.md`: split into frontmatter and body, and the frontmatter checked
-//! against the specification, leniently (ADR 0035, decision 2).
+//! leniently against the specification.
 //!
 //! The size of the frontmatter is checked before any of it is read as YAML.
 //! A finding of [`Severity::Error`] means the skill is skipped; the rest are

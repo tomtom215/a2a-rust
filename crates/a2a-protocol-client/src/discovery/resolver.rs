@@ -61,7 +61,7 @@ pub(super) struct CachedCard {
 /// [`with_always_revalidate`](Self::with_always_revalidate) revalidates
 /// even a fresh card, so a card the agent changes is seen at once.
 ///
-/// # At fleet scale (ADR 0051)
+/// # At fleet scale
 ///
 /// - A resolver builds its HTTP client once, so a revalidation reuses the
 ///   connection of the fetch before it; [`with_pool`](Self::with_pool) uses
@@ -189,9 +189,9 @@ impl CachingCardResolver {
         self
     }
 
-    /// Fetches through `pool`'s connections (ADR 0032 decision 6), shared
-    /// with every client and resolver given the same pool. The cache is
-    /// kept: the connection a response arrived on does not change it.
+    /// Fetches through `pool`'s connections, shared with every client and
+    /// resolver given the same pool. The cache is kept: the connection a
+    /// response arrived on does not change it.
     ///
     /// A pool has one TLS configuration, so options that carry their own
     /// ([`CardFetchOptions::with_tls_config`]) conflict with it: every

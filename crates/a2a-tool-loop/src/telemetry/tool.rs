@@ -142,7 +142,7 @@ impl GenAiSpan {
     /// chooses the name, so one it invented (or a prompt injected) would
     /// otherwise be a new metric series and span name each time; it is
     /// `_OTHER` there, the conventions' value for one outside a known set,
-    /// and stays as it was in the span's `gen_ai.tool.name` (audit C-02).
+    /// and stays as it was in the span's `gen_ai.tool.name`.
     #[cfg_attr(
         not(feature = "tracing"),
         allow(unused_variables, clippy::missing_const_for_fn)

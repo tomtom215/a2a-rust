@@ -3,7 +3,7 @@
 
 //! A `CancelTask` of a task no turn runs tells its log (and so a subscriber on
 //! another replica, woken at the append) that it ended; one whose turn may run
-//! elsewhere leaves that to the turn (COR-02, register E-F25).
+//! elsewhere leaves that to the turn (register E-F25).
 
 use std::sync::Arc;
 use std::time::Duration;

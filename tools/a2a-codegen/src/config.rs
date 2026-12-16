@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `codegen.toml`: where each proto type goes, and how its Rust form differs
-//! from the default translation (ADR 0016).
+//! from the default translation.
 //!
 //! Every key is checked against the proto by [`Config::validate`]: an entry
 //! for a message, enum, field or value the proto does not have is an error,
@@ -73,7 +73,7 @@ pub struct MessageConfig {
     pub oneofs: BTreeMap<String, OneofConfig>,
 }
 
-/// A `oneof`, generated as an enum with one variant per member (ADR 0016).
+/// A `oneof`, generated as an enum with one variant per member.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OneofConfig {

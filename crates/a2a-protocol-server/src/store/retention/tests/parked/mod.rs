@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `RetentionPolicy::parked_max_age` (ADR 0056, amending ADR 0011): the parked
-//! sweep of each persistent store. The scenarios are written once, against a
+//! `RetentionPolicy::parked_max_age` (amending ADR 0011): the parked sweep of
+//! each persistent store. The scenarios are written once, against a
 //! [`Harness`], and run on all four stores.
 //!
 //! Age is simulated by writing `updated_at`, as the terminal sweep's tests do:

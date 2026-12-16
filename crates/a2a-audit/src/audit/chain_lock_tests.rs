@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The append lock of a chain exists while someone holds or awaits it, and not
-//! after (audit D-19). The map grew by one entry per distinct chain name and
-//! never shrank, and the name is the tenant, which a caller chooses.
+//! after. The map grew by one entry per distinct chain name and never shrank,
+//! and the name is the tenant, which a caller chooses.
 
 use std::sync::Arc;
 use std::time::Duration;

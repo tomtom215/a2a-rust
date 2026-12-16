@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Idempotency keys and repeated calls (ADR 0026).
+//! Idempotency keys and repeated calls.
 
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::task::TaskId;

@@ -3,7 +3,7 @@
 
 //! Constructors and builders for the security objects, the push
 //! authentication object and the card signature, which are
-//! `#[non_exhaustive]` (audit G-10, the 26 wire structs).
+//! `#[non_exhaustive]` (the 26 wire structs).
 //!
 //! `new` takes the fields the protocol requires; a `with_*` method sets each
 //! optional one. Each leaves every field it is not given at the value a struct

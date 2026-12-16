@@ -8,11 +8,10 @@
 //! in a database shared with other tests, or with earlier runs that were
 //! stopped half way, the scenario's orphan can be behind a full batch of
 //! others. The scenario asked for one look and found its orphan still
-//! `working`: the PostgreSQL variants failed once in the full suite
-//! (2026-11-12, after a day of runs that were killed mid-scenario), the
-//! reaper's own history in the database showing exactly 32 tasks ended in
-//! that minute where a clean run ends 3. The scenario now looks until the task
-//! it asks about is ended.
+//! `working`: the PostgreSQL variants failed once in the full suite (after a
+//! day of runs that were killed mid-scenario), the reaper's own history in the
+//! database showing exactly 32 tasks ended in that minute where a clean run
+//! ends 3. The scenario now looks until the task it asks about is ended.
 
 #![cfg(feature = "sqlite")]
 

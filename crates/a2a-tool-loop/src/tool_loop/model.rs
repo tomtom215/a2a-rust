@@ -232,7 +232,7 @@ pub enum ModelError {
     /// The provider refused the turn as over its rate limit (HTTP 429),
     /// saying when to come back if it did. Until 0.16.0 this was
     /// [`Status`](Self::Status) with `status: 429`; it is a variant of its
-    /// own so the delay can travel with it (audit H17, ADR 0048).
+    /// own so the delay can travel with it.
     /// [`ToolLoop::with_model_retry`](super::ToolLoop::with_model_retry)
     /// retries it.
     RateLimited {
@@ -420,10 +420,10 @@ pub trait ToolModel: Send + Sync + 'static {
         request: ChatRequest<'a>,
     ) -> Pin<Box<dyn Future<Output = Result<ModelTurn, ModelError>> + Send + 'a>>;
 
-    /// Runs one turn as [`complete`](Self::complete) does, and hands
-    /// `text` each piece of the turn's text as the provider sends it, so a
-    /// caller can watch a long answer arrive (audit L5). The turn it
-    /// returns is the whole of it, its text the pieces joined.
+    /// Runs one turn as [`complete`](Self::complete) does, and hands `text`
+    /// each piece of the turn's text as the provider sends it, so a caller
+    /// can watch a long answer arrive. The turn it returns is the whole of
+    /// it, its text the pieces joined.
     ///
     /// The default runs [`complete`](Self::complete) and sends no piece: a
     /// model that cannot stream still works, and its turns arrive whole.

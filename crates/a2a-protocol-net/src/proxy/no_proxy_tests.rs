@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Loopback and the `NO_PROXY` dialect (audit NEW-b-2, B-23).
+//! Loopback and the `NO_PROXY` dialect.
 //!
 //! With `HTTP_PROXY` set and `NO_PROXY` unset, a request for
 //! `http://127.0.0.1:3000/` used to be sent to the proxy: the error never

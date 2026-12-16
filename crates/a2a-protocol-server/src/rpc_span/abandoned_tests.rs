@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A call the peer abandons is not a server failure (audit C-09; ADR 0038
-//! §2): no binding marks its span `Error`; gRPC records the status
-//! `CANCELLED` and no `error.type` (semantic conventions `docs/rpc/grpc.md`,
-//! server span: only `UNKNOWN`, `DEADLINE_EXCEEDED`, `UNIMPLEMENTED`,
-//! `INTERNAL`, `UNAVAILABLE` and `DATA_LOSS` "SHOULD be considered errors");
-//! the bindings with no status for an unanswered call keep `error.type`
-//! `cancelled` (`docs/rpc/rpc-spans.md`, `error.type`: "If the RPC fails with
-//! an error before status code is returned … a component-specific, low
-//! cardinality error identifier").
+//! A call the peer abandons is not a server failure: no binding marks its
+//! span `Error`; gRPC records the status `CANCELLED` and no `error.type`
+//! (semantic conventions `docs/rpc/grpc.md`, server span: only `UNKNOWN`,
+//! `DEADLINE_EXCEEDED`, `UNIMPLEMENTED`, `INTERNAL`, `UNAVAILABLE` and
+//! `DATA_LOSS` "SHOULD be considered errors"); the bindings with no status
+//! for an unanswered call keep `error.type` `cancelled`
+//! (`docs/rpc/rpc-spans.md`, `error.type`: "If the RPC fails with an error
+//! before status code is returned … a component-specific, low cardinality
+//! error identifier").
 
 use std::sync::Arc;
 use std::time::Duration;

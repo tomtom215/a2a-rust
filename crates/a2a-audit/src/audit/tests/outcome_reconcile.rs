@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A start with no end is found and closed (adversarial review A3,
-//! 2026-11-12).
+//! A start with no end is found and closed.
 //!
 //! The spool is memory. A process that dies with outcomes in it leaves
 //! `call.started` records whose calls have no `call` record, and nothing in

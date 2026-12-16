@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! How a delegation gets a lost stream back (audit H4, ADR 0030): the policy
-//! that bounds it. The loop that follows it is in [`resume`](super::resume).
+//! How a delegation gets a lost stream back: the policy that bounds it. The
+//! loop that follows it is in [`resume`](super::resume).
 
 use std::time::Duration;
 
@@ -28,8 +28,8 @@ use std::time::Duration;
 /// proxy rollout cut in the same instant does not come back in the same
 /// instant.
 ///
-/// [`ResumePolicy::none`] restores the behaviour before 2026-10-31: the first
-/// loss cancels the child.
+/// [`ResumePolicy::none`] disables resumption so the first stream loss
+/// cancels the child immediately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ResumePolicy {

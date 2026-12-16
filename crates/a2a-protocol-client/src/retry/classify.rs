@@ -187,17 +187,17 @@ pub(crate) fn warn_if_unhonoured_idempotency_key_typed(
 
 /// Returns `true` if a retryable `error` is safe to retry even for a
 /// **non-idempotent** method: the error proves the request was not accepted,
-/// so re-sending cannot duplicate work ([`ClientError::proves_not_accepted`],
-/// decision D-1). A refusal carrying this SDK's mark of a refusal before any
-/// work, an open circuit and a full connection qualify; a retry hint alone
-/// (`429`, a `503` with `Retry-After`, a `RetryInfo` delay) says "try later",
-/// not "nothing was done", and is ambiguous (2026-11-28 review), as are a
-/// bare 503 (2026-11-26), `Timeout`, connection errors, and `502`/`504` (a
-/// gateway may already have forwarded the request to a backend that
-/// processed it). A halt is never retried at all ([`ClientError::is_halted`]).
+/// so re-sending cannot duplicate work ([`ClientError::proves_not_accepted`]).
+/// A refusal carrying this SDK's mark of a refusal before any work, an open
+/// circuit and a full connection qualify; a retry hint alone (`429`, a `503`
+/// with `Retry-After`, a `RetryInfo` delay) says "try later", not "nothing was
+/// done", and is ambiguous, as are a bare 503, `Timeout`, connection errors,
+/// and `502`/`504` (a gateway may already have forwarded the request to a
+/// backend that processed it). A halt is never retried at all
+/// ([`ClientError::is_halted`]).
 ///
-/// Under [`RefusalTrust::LocalOnly`](crate::RefusalTrust::LocalOnly) a
-/// peer's marked refusal does not qualify (R-012).
+/// Under [`RefusalTrust::LocalOnly`](crate::RefusalTrust::LocalOnly) a peer's
+/// marked refusal does not qualify.
 pub(super) fn safe_to_retry_non_idempotent(
     error: &ClientError,
     trust: crate::RefusalTrust,

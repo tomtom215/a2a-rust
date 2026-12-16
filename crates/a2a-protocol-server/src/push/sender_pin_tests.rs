@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The delivery connects to the addresses its host was checked to resolve to,
-//! over `https://` as well as `http://` (audit D-13, SEC-13, B-13).
+//! over `https://` as well as `http://`.
 //!
 //! `deliver` takes the validated addresses as a parameter, so these tests can
 //! use a name that resolves nowhere (`*.test`) and a receiver on loopback: if

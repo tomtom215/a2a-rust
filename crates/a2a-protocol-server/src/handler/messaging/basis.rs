@@ -9,12 +9,9 @@
 //! Another replica's turn may still be folding events into the task
 //! (`tests/multi_replica.rs`: the single-writer refusal does not cross
 //! replicas); an artifact it folded after that read is gone from the stored
-//! task once the save lands. Until 2026-10-20 the save was made outside a
-//! position scope and kept the position that fold had stored, so the store
-//! said the task reflected an event it had just lost. A subscriber starting
-//! from (task, position) on a replica with no live queue replays the log
-//! after the position, and the event was in neither: missing from its
-//! stream, with no `streamLagged` (`tests/stale_write_position`).
+//! task once the save lands. Recording the read's log position scopes the
+//! save so subscribers on other replicas replay any concurrent fold instead
+//! of missing it.
 //!
 //! So the save is built from the read the queue lease already makes to
 //! number the turn (`admission::resume_after`), and records that read's

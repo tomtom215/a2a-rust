@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub(in crate::handler::event_processing) struct Flaky {
     pub(in crate::handler::event_processing) inner: Arc<dyn crate::push::outbox::PushOutbox>,
     pub(in crate::handler::event_processing) fail_reserve: std::sync::atomic::AtomicBool,
-    /// `record` fails too: the outbox takes nothing (R-005).
+    /// `record` fails too: the outbox takes nothing.
     pub(in crate::handler::event_processing) fail_record: std::sync::atomic::AtomicBool,
     /// `release` fails and removes nothing, as it does while the outbox
     /// database is down.
@@ -21,7 +21,7 @@ pub(in crate::handler::event_processing) struct Flaky {
     /// `extend_hold` fails: an outbox that cannot renew a hold, or is down.
     pub(in crate::handler::event_processing) fail_extend: std::sync::atomic::AtomicBool,
     /// `claim` finds nothing: a webhook that does not take its deliveries
-    /// yet, so its rows wait in the outbox (R-004).
+    /// yet, so its rows wait in the outbox.
     pub(in crate::handler::event_processing) hold_claims: std::sync::atomic::AtomicBool,
     /// How many times a worker asked for the reservations to settle.
     pub(in crate::handler::event_processing) held_calls: std::sync::atomic::AtomicUsize,

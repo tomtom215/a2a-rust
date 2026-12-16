@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The load signal (audit H7, ADR 0046): what a replica holds, for a
-//! balancer, and the saturation readiness that may follow it.
+//! The load signal: what a replica holds, for a balancer, and the saturation
+//! readiness that may follow it.
 //!
 //! Readiness stays a dependency check. Load is reported beside it, at
 //! `GET /load` and in the `endpoint-load-metrics` header, when the handler
@@ -21,7 +21,7 @@ use super::RequestHandler;
 /// named_metrics.queued=0`.
 pub const LOAD_HEADER: &str = "endpoint-load-metrics";
 
-/// Whether a handler reports its load (ADR 0046).
+/// Whether a handler reports its load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadReporting {
     /// No `/load`, no header: the default.
@@ -36,7 +36,7 @@ pub enum LoadReporting {
 pub struct LoadReport {
     /// Turns running: the live event queues, one per running turn.
     pub running: usize,
-    /// Sends waiting in the admission gate (ADR 0045); `0` without one.
+    /// Sends waiting in the admission gate; `0` without one.
     pub queued: usize,
     /// The admission gate's capacity when there is a gate, else the
     /// concurrent-stream cap, else `None` (unbounded).
@@ -113,8 +113,8 @@ fn next_saturated(was: bool, permille: u64, unready_at: u8, ready_at: u8) -> boo
 }
 
 impl RequestHandler {
-    /// What this replica holds now (ADR 0046). Cheap: atomics and two short
-    /// locks, no store call and no lock on the queue map.
+    /// What this replica holds now. Cheap: atomics and two short locks, no
+    /// store call and no lock on the queue map.
     #[must_use]
     pub fn load(&self) -> LoadReport {
         let admission = self.admission_load();

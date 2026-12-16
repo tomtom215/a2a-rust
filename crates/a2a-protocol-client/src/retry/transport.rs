@@ -33,12 +33,12 @@ pub(crate) struct RetryTransport {
     /// caller asserting it. Never assumed: an unkeyed peer is the default,
     /// because the cost of being wrong is a duplicated task.
     peer_honours_idempotency: bool,
-    /// Which refusals let a non-idempotent call be sent again (R-012).
+    /// Which refusals let a non-idempotent call be sent again.
     refusal_trust: crate::RefusalTrust,
     /// The policy's budget with its balance.
     pub(super) ledger: Option<budget::Ledger>,
     /// The pool's budget for this client's origin, shared by every client of
-    /// the pool (ADR 0050 decision 6); a retry needs both.
+    /// the pool; a retry needs both.
     shared: Option<std::sync::Arc<crate::origin::OriginState>>,
     /// One-shot warning latch when a keyed send hits `peer_honours_idempotency == false`.
     pub(super) warned_unhonoured_key: std::sync::atomic::AtomicBool,
@@ -92,10 +92,10 @@ impl RetryTransport {
     ///
     /// It gives up, without waiting, when the server directed a delay longer
     /// than `max_backoff` (the error carries it, for the caller to act on: to
-    /// retry sooner is to retry inside a penalty window; audit D-10), when
-    /// the attempt would start after `max_elapsed`, and when the budget
-    /// cannot pay for it. The budget is asked last, so that a retry that was
-    /// not going to be made costs nothing.
+    /// retry sooner is to retry inside a penalty window), when the attempt
+    /// would start after `max_elapsed`, and when the budget cannot pay for
+    /// it. The budget is asked last, so that a retry that was not going to be
+    /// made costs nothing.
     fn retry_in(
         &self,
         started: Instant,
@@ -673,12 +673,12 @@ impl RetryTransport {
 }
 
 /// The first attempt of a call whose outcome is unknown, kept for the error
-/// the call ends in (R6, 2026-11-27 review). Only a call of a non-idempotent
-/// method can be retried after such an attempt, and only because it carries
-/// an idempotency key the agent honours; a later refusal, from a gateway or
-/// a rate limit, refuses that later attempt alone, so the call's error says
-/// so ([`ClientError::AfterAmbiguousAttempt`]). The errors of idempotent
-/// methods are returned as they were.
+/// the call ends in. Only a call of a non-idempotent method can be retried
+/// after such an attempt, and only because it carries an idempotency key the
+/// agent honours; a later refusal, from a gateway or a rate limit, refuses
+/// that later attempt alone, so the call's error says so
+/// ([`ClientError::AfterAmbiguousAttempt`]). The errors of idempotent methods
+/// are returned as they were.
 pub(super) struct History {
     tracked: bool,
     trust: crate::RefusalTrust,

@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What a turn says when its executor returns with steering messages it never
-//! read (ADR 0036): one warning naming the task and the count, and none when
-//! nothing was left. The counter is checked with the handler, in
+//! read: one warning naming the task and the count, and none when nothing was
+//! left. The counter is checked with the handler, in
 //! `messaging::steer_tests`; this is the log line beside it.
 
 #![cfg(feature = "tracing")]

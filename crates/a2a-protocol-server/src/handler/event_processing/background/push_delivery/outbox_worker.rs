@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The push lanes' half of the durable outbox (ADR 0037): what a lane does
-//! with an event when the handler has a [`PushOutbox`], and the worker that
-//! delivers what the outbox holds.
+//! The push lanes' half of the durable outbox: what a lane does with an event
+//! when the handler has a [`PushOutbox`], and the worker that delivers what
+//! the outbox holds.
 //!
 //! A lane records a stored event's deliveries, one row per config, in the
 //! order the events were stored, and wakes the worker. The worker claims
@@ -128,7 +128,7 @@ pub async fn record(
 /// config and bytes), so that recording the same ending again keeps one row,
 /// or is delivered again under the same id: a replica that recorded it and
 /// stopped before logging it leaves the ending for the reaper to announce
-/// again, and the webhook sees a retry, not a second ending (X2-26).
+/// again, and the webhook sees a retry, not a second ending.
 pub async fn record_ending(
     lanes: &Lanes,
     outboxed: &Outboxed,

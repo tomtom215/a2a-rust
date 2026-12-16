@@ -14,10 +14,9 @@ use crate::push::outbox::NewDelivery;
 
 /// Delivers `rows`, which the outbox did not take, now: an event at a time,
 /// in order, to its configs together, each under its row's delivery id. A
-/// repeat of the same delivery later (an ending the reaper records again
-/// once it is owed) carries the same id, as the outbox promises, and the
-/// webhook can tell it from a second event (until 2026-11-29 these went with
-/// no id, and a sender made one up per attempt).
+/// repeat of the same delivery later (an ending the reaper records again once
+/// it is owed) carries the same id, as the outbox promises, and the webhook
+/// can tell it from a second event.
 pub(super) async fn deliver(
     lanes: &Lanes,
     task_id: &TaskId,
@@ -79,11 +78,11 @@ pub(super) const RECORD_AGAIN_FIRST: std::time::Duration = std::time::Duration::
 pub(super) const RECORD_AGAIN_MAX: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Records `rows` again, the same rows and so the same delivery ids, until
-/// the outbox takes them, refuses them for good (X4-4), or the handler shuts
-/// down (X3-9). The lane waits
-/// meanwhile, so the task's later deliveries stay behind them; the lane's
-/// queue is bounded as it always is. A shutdown first leaves them sent once,
-/// from memory: what a process stopped at that moment would have left.
+/// the outbox takes them, refuses them for good, or the handler shuts down.
+/// The lane waits meanwhile, so the task's later deliveries stay behind them;
+/// the lane's queue is bounded as it always is. A shutdown first leaves them
+/// sent once, from memory: what a process stopped at that moment would have
+/// left.
 pub(super) async fn record_until_taken(
     lanes: &Lanes,
     outboxed: &Outboxed,

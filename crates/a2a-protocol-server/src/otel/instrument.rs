@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`GlobalInstrument`]: an instrument on the global meter provider, built
-//! once per provider instead of once per measurement (audit C-23).
+//! once per provider instead of once per measurement.
 //!
 //! The store, card, push and tool-loop instruments used to be built at every
 //! measurement: `global::meter(..)` (a read lock on the global and a scope

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! One look of the reaper over a parked task whose lease lapsed (COR-08),
-//! against in-memory stores: what it ends, what it leaves, what it releases,
-//! and what an idle look costs the lease store.
+//! One look of the reaper over a parked task whose lease lapsed, against
+//! in-memory stores: what it ends, what it leaves, what it releases, and what
+//! an idle look costs the lease store.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -104,7 +104,7 @@ struct Counting {
     renewed_after: std::sync::Mutex<Option<bool>>,
     /// Each listed key is granted again, at the deadline listed, as soon as
     /// the list is read: a grant the pass cannot tell from the lapsed one by
-    /// its deadline (a clock that stepped back, R-032).
+    /// its deadline (a clock that stepped back).
     regrant_after_list: std::sync::atomic::AtomicBool,
 }
 

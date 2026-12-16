@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A `SubscribeToTask` stream wakes when its store says the task's log changed
-//! (audit E-F25 (b), ADR 0057), and never polls faster than its interval.
+//! (audit E-F25 (b)), and never polls faster than its interval.
 //!
 //! Time is paused, so every poll time below is on the virtual clock and the
 //! schedule is asserted exactly. The store is an in-memory one with a registry

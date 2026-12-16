@@ -57,7 +57,7 @@ Accepted before or after the subcommand.
 |---|---|
 | `--binding jsonrpc\|rest\|grpc\|websocket` | Which binding to speak to `<URL>` with. **Default: none given — the agent card is fetched from `<URL>/.well-known/agent-card.json` and the binding is chosen the way `ClientBuilder::from_card` does: the first interface the card lists that this client supports (spec §8.3.2); the card's URL for that interface is used, not `<URL>`.** When a call then cannot reach that URL (a connection, DNS or timeout failure: an in-cluster name behind `kubectl port-forward`, a card that advertises its bind address), the error names the card's URL, its binding and the `--binding` value that calls `<URL>` directly. With the flag no card is fetched and `<URL>` is the endpoint of that binding: `http(s)://` for `jsonrpc` and `rest`, `ws(s)://` for `websocket`, `host:port` or `http(s)://` for `grpc`. |
 | `--timeout <SECS>` | Per-request timeout; also bounds establishing a stream. Default 30. The TCP connect timeout stays at the library's 10 s unless this is shorter. Does not bound `send` (next row). |
-| `--send-timeout <SECS>` | How long `send` waits for the agent to finish its turn. Default 600. A blocking send is answered only when the turn ends, which for an agent calling a model takes as long as the model does; until 2026-10-29 `send` gave up at `--timeout`'s 30 s while the task went on running. `stream` shows the turn as it happens instead. |
+| `--send-timeout <SECS>` | How long `send` waits for the agent to finish its turn. Default 600. A blocking send is answered only when the turn ends, which for an agent calling a model can take minutes; `stream` shows the turn as it happens instead. |
 | `--header K=V` | Extra header on every request; repeatable. A name compares without case and a repeated name keeps the last (`X-A=1 x-a=2` sends `x-a: 2`). Split at the first `=`, so `--header "Authorization=Bearer abc=="` keeps the padding. Over gRPC the headers become request metadata; over WebSocket they go on the upgrade request. `a2a-rust-cli card` sends them too, and is bounded by `--timeout`. A value on the command line is visible to other users of the machine in the process list: for a credential use `--header-env`. |
 | `--header-env K=VAR` | Like `--header`, but the value is read from the environment variable `VAR` (`export A2A_AUTH='Bearer abc'`, then `--header-env Authorization=A2A_AUTH`). The value is the whole header value, `Bearer ` included. It never appears in the process list. An unset or empty variable is a usage error (exit 2) that names the variable. A header from the environment wins over a `--header` of the same name, and is held to the same host rule (`--follow-card-origin`). |
 | `--follow-card-origin` | Send `--header` values to the host the agent card names, even when it is not the host you typed. By default they go only to the host in the URL you gave: a card is the agent's own word, and a card naming another host would otherwise receive your credentials on every call, so with `--header` set the command fails and says so. Also lets `card verify` send them to a JWK Set on another host than the card's (without it the keys are still fetched, without the header, and a note goes to stderr). A card read from a file has no host, so a JWK Set URL given with one gets the header. |
@@ -93,16 +93,13 @@ standard error, but no startup line.
 | `1` | Protocol or transport error. An `error: …` line on stderr; when the agent answered with a structured error, the next line carries it as JSON, `{"error":{"code":…,"message":…}}`, so a script can read the code. The SDK's own log line for the same failure (`WARN a2a_protocol_client::transport::jsonrpc: JSON-RPC error response method="GetTask" code=-32001`) may come before them, because the CLI installs the SDK's subscriber (see *Telemetry*): read the last line, or the last two, and not the first. A network command prints nothing on stdout; an offline command still prints its report there. |
 | `2` | Usage error: unknown flag or command, missing argument, a value that does not parse (`--timeout 0`, `--header` without `=`), reported by `clap`; or an `OTEL_*` setting the telemetry cannot use, reported in one `error:` line. No network is touched. |
 
-## Transcript
+## Example Transcript
 
-Captured 2026-09-10 from a real run of the debug binary against
-`examples/echo-agent` in server-only mode (`A2A_BIND_ADDR=127.0.0.1:3111
-cargo run -p echo-agent`, which serves JSON-RPC and HTTP+JSON on one port and
-a card advertising both) and `cargo run -p hello-agent` on port 3000. Each
-command is followed by its exit code. Ids and timestamps are whatever the
-agents generated. The 404 from `hello-agent` below is from before it published
-a card (fixed the same day, see *What building it found*); discovery against
-it now succeeds.
+Recorded from a run against `examples/echo-agent` in server-only mode
+(`A2A_BIND_ADDR=127.0.0.1:3111 cargo run -p echo-agent`, serving JSON-RPC
+and HTTP+JSON on one port with an Agent Card advertising both) and
+`cargo run -p hello-agent` on port 3000. Each command is followed by its
+exit code; IDs and timestamps are generated per run.
 
 ```console
 $ a2a card http://127.0.0.1:3111
@@ -355,33 +352,5 @@ path, and an unreachable agent. `tests/offline.rs` runs the offline commands on
 files: a card the binary signs verifies and a changed one does not, and an
 exported audit chain verifies and an edited one does not.
 
-gRPC and WebSocket are built into the binary and reachable with `--binding`,
-but the integration test serves only the two HTTP bindings; the transcript
-above exercises the same two.
-
-## What building it found
-
-This tool uses only the client crate's public surface, which makes it a check
-of that surface from the outside. Three things it ran into, reported rather
-than worked around, and all three closed in the 0.12 batch on 2026-09-10:
-
-* ~~**`hello-agent` serves no agent card.**~~ It never called
-  `with_agent_card`, so the JSON-RPC dispatcher answered `404 {"error":"agent
-  card not configured"}` at the well-known path and the default (discovery)
-  path of this tool failed against it; `--binding jsonrpc` was the way in.
-  **Closed:** it publishes a card built with `AgentCard::new`, and a test
-  resolves it. The transcript above still shows the `--binding` form, which
-  remains the way to skip discovery on purpose.
-* ~~**`resolve_agent_card` takes no headers.**~~ `--header` reached every
-  method call through a `CallInterceptor`, but discovery had no such hook,
-  and the fetch had its own fixed 30-second budget independent of
-  `--timeout`. **Closed:** `resolve_agent_card_with_options` takes a
-  `CardFetchOptions` with headers and a budget; `connect.rs` passes
-  `--header` and `--timeout` through it, and so does `a2a card` (it did not until
-  2026-11-01).
-* ~~**The builder does not say which interface it chose.**~~ `ClientBuilder::
-  from_card` picked one, but the choice was not readable, and gRPC and
-  WebSocket need different constructors (`build_grpc`, a custom transport),
-  so the tool re-implemented the preference rule to know which to call.
-  **Closed:** `ClientBuilder::chosen_interface()`; the local copy of the
-  rule is gone.
+gRPC and WebSocket are built into the binary and reachable with `--binding`;
+the integration test suite exercises the HTTP bindings directly.

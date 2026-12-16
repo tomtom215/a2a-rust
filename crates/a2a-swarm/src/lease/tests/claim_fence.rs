@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A lease grant made under a turn claim that was taken over is refused
-//! (FUP-05): the send that granted it had read its task under its claim, but
-//! that read is not ownership at the moment of the grant. A sender that
-//! stalls between the two, past its claim's time to live, wakes after
-//! another send took the claim over and granted its own lease. Until
-//! 2026-12-03 its grant replaced that lease: a new generation and the stale
-//! sender's deadline, so the newer owner's fenced release deleted nothing
-//! and the stale turn's release deleted the lease the newer turn ran under.
-//! The SQL stores now refuse it in the grant's own statement, by the claim
-//! token the turn's writes carry (`claim::current_fence`), when the claims
-//! table is in the lease store's database.
+//! A lease grant made under a turn claim that was taken over is refused: the
+//! send that granted it had read its task under its claim, but that read is
+//! not ownership at the moment of the grant. A sender that stalls between the
+//! two, past its claim's time to live, wakes after another send took the
+//! claim over and granted its own lease. Until 2026-12-03 its grant replaced
+//! that lease: a new generation and the stale sender's deadline, so the newer
+//! owner's fenced release deleted nothing and the stale turn's release
+//! deleted the lease the newer turn ran under. The SQL stores now refuse it
+//! in the grant's own statement, by the claim token the turn's writes carry
+//! (`claim::current_fence`), when the claims table is in the lease store's
+//! database.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `abandoned` leaves out a turn handed back to its caller while its window
-//! runs, and finds it once the window has run out (ADR 0054), in each SQL
-//! claim store.
+//! runs, and finds it once the window has run out, in each SQL claim store.
 
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
@@ -73,9 +72,9 @@ async fn the_window_holds_a_handed_off_task_back(store: Arc<dyn TaskStore>) {
     the_published_vectors_mark_exactly_what_they_say(&*store).await;
 }
 
-/// The published hand-off vectors (`a2a-protocol-types/extensions/hand-off`,
-/// ADR 0049), read by this store, the marker's reader: each valid value holds
-/// a task in its window back from `abandoned`; each invalid one does not.
+/// The published hand-off vectors (`a2a-protocol-types/extensions/hand-off`),
+/// read by this store, the marker's reader: each valid value holds a task in
+/// its window back from `abandoned`; each invalid one does not.
 async fn the_published_vectors_mark_exactly_what_they_say(store: &dyn TaskStore) {
     let doc: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

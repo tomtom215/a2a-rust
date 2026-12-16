@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Admission for a WebSocket upgrade on the HTTP port (audit B-25, ADR 0055).
+//! Admission for a WebSocket upgrade on the HTTP port.
 //!
 //! The upgrade request's headers are the connection's for every call on it,
 //! and the chain sees them again on each call; admitting them once before the

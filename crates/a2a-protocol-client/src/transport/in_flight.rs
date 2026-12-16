@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A cap on the calls one client has in flight (audit H6).
+//! A cap on the calls one client has in flight.
 //!
 //! A client with nothing between it and its caller sends every call it is
 //! given, so a supervisor that fans out to a saturated peer adds to the

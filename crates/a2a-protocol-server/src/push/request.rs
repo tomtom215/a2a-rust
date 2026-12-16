@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! One webhook delivery's request, minus the address it goes to, and how an
-//! attempt's outcome is judged. Moved out of `sender.rs`, which is over the
-//! 500-line limit, when the delivery id was added.
+//! Webhook delivery request construction and attempt outcome classification.
 
 use std::time::Duration;
 
@@ -36,8 +34,8 @@ tokio::task_local! {
 /// Runs `f` with `id` as the `A2A-Delivery-Id` of the deliveries it makes.
 ///
 /// It is the outbox's row id, the same from every replica and across a
-/// restart (ADR 0037). The bundled sender sends it; a custom sender reads it
-/// with [`current_delivery_id`].
+/// restart. The bundled sender sends it; a custom sender reads it with
+/// [`current_delivery_id`].
 pub async fn with_delivery_id<F: std::future::Future>(id: String, f: F) -> F::Output {
     DELIVERY_ID.scope(id, f).await
 }

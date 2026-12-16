@@ -54,7 +54,7 @@ pub struct InMemoryQueueReader {
     /// Consulted once, when the stream reaches its terminal state, just
     /// before it closes; see [`Self::with_final_snapshot`].
     pub(super) final_snapshot: Option<FinalSnapshotFn>,
-    /// Signs each frame's content as it is read (ADR 0027).
+    /// Signs each frame's content as it is read.
     pub(super) outbound: crate::provenance::Outbound,
     /// The final-snapshot hook's answer while it is awaited, kept here for
     /// the same cancel-safety reason as `reattaching`.
@@ -78,11 +78,7 @@ pub struct InMemoryQueueReader {
     ///
     /// Recorded before the log is read and cleared only once the read has
     /// answered, so a `read` dropped while it waits leaves the replay to the
-    /// next `read`, as `reattaching` does for the hook. Until 2026-10-13 a
-    /// lag's replay was owed only by a local of `read`: a `read` dropped
-    /// while the catch-up waited for the log went back to the channel past
-    /// the events the lag had cost, with no `streamLagged`, and the next lag
-    /// awaited the stale catch-up, replaying positions already delivered.
+    /// next `read`, as `reattaching` does for the hook.
     pub(super) owed: Option<Owed>,
     /// Set by a catch-up until the next live event: that event must follow
     /// the replay directly. If it does not, the replay left a gap (a short
@@ -115,10 +111,10 @@ pub struct InMemoryQueueReader {
     /// §3.1.2 allows exactly two: a message-only stream, "exactly one
     /// `Message` object and then close immediately", or a task-lifecycle
     /// stream that "MUST begin with the Task object". Leading with the
-    /// snapshot unconditionally, as this reader did until 2026-10-10, made a
-    /// message-only agent's stream `[Task, Message]`, which is neither. Taken
-    /// only once the first event has arrived, so a `read` dropped while it
-    /// waits leaves the decision for the next one.
+    /// snapshot unconditionally made a message-only agent's stream `[Task,
+    /// Message]`, which is neither. Taken only once the first event has
+    /// arrived, so a `read` dropped while it waits leaves the decision for
+    /// the next one.
     pub(super) provisional: Option<StreamResponse>,
     /// Set once a message-only stream has delivered its one `Message`.
     pub(super) finished: bool,
@@ -129,7 +125,7 @@ pub struct InMemoryQueueReader {
     /// Counts this stream against the handler's subscriber bounds until it
     /// is dropped (`handler::subscribers`).
     pub(super) subscriber: Option<crate::streaming::subscribers::SubscriberSlot>,
-    /// Negotiated A2A protocol version for this stream subscriber (`F-019`).
+    /// Negotiated A2A protocol version for this stream subscriber.
     pub(super) protocol_version: a2a_protocol_types::ProtocolVersion,
     /// Tracks an active `A2A-Version >= 1.1` subscriber until this stream drops.
     pub(super) v11_subscriber: Option<crate::handler::generation_notify::V11SubscriberGuard>,
@@ -168,10 +164,7 @@ impl std::fmt::Debug for InMemoryQueueReader {
 /// log (spec §3.5.2: each stream MUST receive the same events in the same
 /// order). The hook polls, so a turn's events may be broadcast before it
 /// finds the turn's queue, or the whole turn may run between two polls; the
-/// reader replays them from the log before it goes on. Until 2026-10-13 it
-/// did not: a subscriber beside a client that saw every artifact of a turn
-/// saw none of them, or one synthesized terminal status, and no
-/// `streamLagged` said so.
+/// reader replays them from the log before it goes on.
 // Returned once per turn boundary at most, so the size gap between a
 // broadcast receiver and the other variants costs nothing worth an extra
 // allocation.
@@ -381,7 +374,7 @@ impl InMemoryQueueReader {
 
     /// Attaches a hook for a stream whose queue closes without the stream
     /// having delivered a terminal state, and not at an interrupted one (audit
-    /// D-03 d, F14).
+    /// D-03 d).
     ///
     /// A task's queue closes when its executor ends, and an executor that
     /// panics ends without writing a terminal status: the processor that
@@ -472,14 +465,14 @@ impl InMemoryQueueReader {
     }
 
     /// Returns the negotiated [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
-    /// for this stream subscriber (`F-019`).
+    /// for this stream subscriber.
     #[must_use]
     pub const fn protocol_version(&self) -> a2a_protocol_types::ProtocolVersion {
         self.protocol_version
     }
 
     /// Attaches the negotiated [`ProtocolVersion`](a2a_protocol_types::ProtocolVersion)
-    /// to this stream reader (`F-019`).
+    /// to this stream reader.
     #[must_use]
     pub(crate) const fn with_protocol_version(
         mut self,
@@ -599,7 +592,7 @@ impl InMemoryQueueReader {
     /// Without the rest, the positions between the page's end and the
     /// receiver's start were in neither: a client resuming more than a page
     /// behind a running task, or one whose first read the log had not caught
-    /// up with in time, lost them with no `streamLagged` (until 2026-10-15).
+    /// up with in time, lost them with no `streamLagged`.
     pub(crate) fn queue_resume_replay(&mut self, after: u64, page: CatchUpPage) {
         let reached = page.reached(after);
         let through = self.replayed_through;

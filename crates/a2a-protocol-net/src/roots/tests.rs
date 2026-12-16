@@ -215,10 +215,10 @@ async fn a_private_ca_from_the_environment_verifies_its_server() {
     );
 }
 
-/// A file named by `SSL_CERT_FILE` that holds a certificate adds it; one
-/// that holds none adds nothing and is warned of, once (audit B-18). A
-/// file found in `SSL_CERT_DIR` that holds none is the usual state of a
-/// directory of hashed links, and is only a debug record.
+/// A file named by `SSL_CERT_FILE` that holds a certificate adds it; one that
+/// holds none adds nothing and is warned of, once. A file found in
+/// `SSL_CERT_DIR` that holds none is the usual state of a directory of hashed
+/// links, and is only a debug record.
 #[cfg(feature = "tracing")]
 #[test]
 fn a_cert_file_without_a_certificate_is_warned_of() {

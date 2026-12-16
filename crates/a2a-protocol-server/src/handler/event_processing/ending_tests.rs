@@ -2,10 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! An ending announced without an outbox reaches a webhook after what the
-//! task's lane still holds for it (ENG07-D6, found by ENG-07's lifecycle
-//! trace, 2026-11-29). Until then `announce_ending` delivered it inline,
-//! outside the lane, and it could overtake a delivery of the task's last
-//! turn still waiting there: the webhook heard the task end, then work.
+//! task's lane still holds for it (found by ENG-07's lifecycle trace). Until
+//! then `announce_ending` delivered it inline, outside the lane, and it could
+//! overtake a delivery of the task's last turn still waiting there: the
+//! webhook heard the task end, then work.
 
 use std::sync::{Arc, Mutex};
 

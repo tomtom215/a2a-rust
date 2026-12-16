@@ -199,14 +199,14 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Keeps webhook deliveries in `outbox` until they are delivered, instead
-    /// of in memory (ADR 0037): a delivery waiting or being retried when the
-    /// process stops is delivered after it, by this replica or any other that
-    /// shares the outbox, with the same `A2A-Delivery-Id`, and a webhook that
-    /// is down is retried with backoff for up to
+    /// Keeps webhook deliveries in `outbox` until they are delivered, instead of
+    /// in memory: a delivery waiting or being retried when the process stops is
+    /// delivered after it, by this replica or any other that shares the outbox,
+    /// with the same `A2A-Delivery-Id`, and a webhook that is down is retried with
+    /// backoff for up to
     /// [`push_outbox_max_age`](crate::limits::HandlerLimits::push_outbox_max_age).
-    /// Delivery is then at least once. Needs a push sender; without one there
-    /// is nothing to deliver with and the outbox is not used.
+    /// Delivery is then at least once. Needs a push sender; without one there is
+    /// nothing to deliver with and the outbox is not used.
     ///
     /// The handler's worker claims rows from the moment the handler is built
     /// inside a Tokio runtime (or, built outside one, from its first event),
@@ -473,13 +473,13 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Which entries of a caller's W3C `baggage` header the call's
-    /// OpenTelemetry context takes, and so the executor and the calls it
-    /// makes: none by default (audit C-10). Baggage can carry user data
-    /// across a trust boundary, so a receiving agent names the keys it
-    /// accepts ([`BaggagePolicy::keys`](a2a_protocol_types::trace_context::baggage::BaggagePolicy::keys)).
-    /// Read only under [`InboundTracePolicy::Continue`](crate::handler::InboundTracePolicy::Continue),
-    /// within the W3C limits (64 members, 8192 bytes); never a metric label.
+    /// Which entries of a caller's W3C `baggage` header the call's OpenTelemetry context takes,
+    /// and so the executor and the calls it makes: none by default. Baggage can carry user data
+    /// across a trust boundary, so a receiving agent names the keys it accepts
+    /// ([`BaggagePolicy::keys`](a2a_protocol_types::trace_context::baggage::BaggagePolicy::keys)).
+    /// Read only under
+    /// [`InboundTracePolicy::Continue`](crate::handler::InboundTracePolicy::Continue), within
+    /// the W3C limits (64 members, 8192 bytes); never a metric label.
     #[must_use]
     pub fn with_baggage_propagation(
         mut self,
@@ -565,9 +565,9 @@ impl RequestHandlerBuilder {
     /// `securityRequirements` (or a skill's) ask for a credential when no
     /// registered interceptor
     /// [`authenticates`](crate::interceptor::ServerInterceptor::authenticates):
-    /// every request would otherwise be served without the credential the
-    /// card demands (spec §3.3.2, §7.4). Call this only when that credential
-    /// is checked before a request reaches this handler. Since 2026-10-18.
+    /// every request would otherwise be served without the credential the card
+    /// demands (spec §3.3.2, §7.4). Call this only when that credential is
+    /// checked before a request reaches this handler.
     #[must_use]
     pub const fn authenticated_upstream(mut self) -> Self {
         self.auth_waivers.upstream = true;
@@ -577,14 +577,14 @@ impl RequestHandlerBuilder {
     /// Sends callers the text of internal errors: what an executor, a store
     /// or an outbound call wrote, as written.
     ///
-    /// By default a caller is told only that an internal error happened,
-    /// with a reference to find its text in the log (feature `tracing`), in
-    /// the error it is answered with and in the `Failed` status of a task
-    /// whose executor returned one. That text is often not the caller's to
-    /// read: a URL with its API key, a database's table and constraint
-    /// names, an identity provider's response (audit SEC-07). Errors of any
-    /// other code, such as `InvalidParams`, are sent as they are written.
-    /// For development, or an agent whose callers are its operators.
+    /// By default a caller is told only that an internal error happened, with
+    /// a reference to find its text in the log (feature `tracing`), in the
+    /// error it is answered with and in the `Failed` status of a task whose
+    /// executor returned one. That text is often not the caller's to read: a
+    /// URL with its API key, a database's table and constraint names, an
+    /// identity provider's response. Errors of any other code, such as
+    /// `InvalidParams`, are sent as they are written. For development, or an
+    /// agent whose callers are its operators.
     #[must_use]
     pub const fn expose_internal_errors(mut self) -> Self {
         self.interceptors.expose_internal_errors();

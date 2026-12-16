@@ -284,9 +284,9 @@ fn builder_without_tenant_fields() {
     assert!(handler.tenant_config().is_none());
 }
 
-/// Regression (D4): the default builder must apply a concurrent-stream
-/// ceiling — previously it was unlimited, letting an unauthenticated
-/// caller allocate channels and spawn tasks without bound.
+/// Regression: the default builder must apply a concurrent-stream ceiling —
+/// previously it was unlimited, letting an unauthenticated caller allocate
+/// channels and spawn tasks without bound.
 #[test]
 fn builder_default_caps_concurrent_streams() {
     let handler = RequestHandlerBuilder::new(TestExecutor)

@@ -65,8 +65,8 @@ pub enum LoopError {
     TurnLimit(usize),
     /// The cancellation token fired.
     Cancelled,
-    /// The caller's budget ran out: its deadline passed, or the model's
-    /// reported usage spent the [`TOKENS_METER`](a2a_protocol_extensions::budget::TOKENS_METER) (ADR 0023).
+    /// The caller's budget ran out: its deadline passed, or the model's reported usage spent
+    /// the [`TOKENS_METER`](a2a_protocol_extensions::budget::TOKENS_METER).
     Budget(Exhausted),
     /// The model's final reply had no text: it was empty, or only
     /// whitespace. The usual cause is a reply cut at the output limit before
@@ -77,14 +77,13 @@ pub enum LoopError {
         finish_reason: Option<String>,
     },
     /// The model's reply named two calls with one id, so no result could be
-    /// told apart from the other's; no call in it was run (adversarial review
-    /// N08, 2026-11-13).
+    /// told apart from the other's; no call in it was run.
     AmbiguousCalls {
         /// The id named twice.
         id: String,
     },
     /// What the run would have sent the model was past the loop's request
-    /// limit, and was not sent (adversarial review N09, 2026-11-13).
+    /// limit, and was not sent.
     TooLarge {
         /// Its size in bytes.
         bytes: usize,
@@ -145,13 +144,13 @@ impl fmt::Display for LoopError {
 impl std::error::Error for LoopError {}
 
 impl LoopError {
-    /// Whether the run failed for a reason that may pass: the model
-    /// provider overloaded or briefly away (HTTP 429, 502, 503, 504), not
-    /// answering in time, or not reachable. The task then ends failure class
-    /// `transient`, which tells the caller a retry may succeed; any other
-    /// failure is `internal`. Seen live (2026-10-30): `llama-server` answers
-    /// `503` while it loads a model, for minutes, and every task ended
-    /// `internal`, which a client does not retry.
+    /// Whether the run failed for a reason that may pass: the model provider
+    /// overloaded or briefly away (HTTP 429, 502, 503, 504), not answering in
+    /// time, or not reachable. The task then ends failure class `transient`,
+    /// which tells the caller a retry may succeed; any other failure is
+    /// `internal`. Seen live: `llama-server` answers `503` while it loads a
+    /// model, for minutes, and every task ended `internal`, which a client
+    /// does not retry.
     pub(super) const fn is_transient(&self) -> bool {
         matches!(
             self,
@@ -290,7 +289,7 @@ mod tests {
 
     /// A rate-limited turn is a 429 to everything outside the loop: transient,
     /// told to the caller as the status alone (not the body, which can carry
-    /// the account's quota), and recorded as `429` (audit H17).
+    /// the account's quota), and recorded as `429`.
     #[test]
     fn a_rate_limited_turn_is_a_transient_429_without_its_body() {
         let limited = LoopError::Model(ModelError::RateLimited {

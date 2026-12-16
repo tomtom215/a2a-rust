@@ -27,9 +27,9 @@
 //! say it "SHOULD NOT be reported for inference operations".
 //!
 //! `gen_ai.response.model`, `gen_ai.request.model`, `gen_ai.agent.name`, and
-//! `server.address` are bounded per meter (`F-027`): each keeps up to its cap
-//! of distinct values (at most [`MAX_LABEL_LEN`] bytes each) and collapses
-//! later or oversized values to `_OTHER` (omitting `server.port` when
+//! `server.address` are bounded per meter: each keeps up to its cap of
+//! distinct values (at most [`MAX_LABEL_LEN`] bytes each) and collapses later
+//! or oversized values to `_OTHER` (omitting `server.port` when
 //! `server.address` overflows). Spans keep the values as given.
 //!
 //! `error.type`, on every instrument that takes it, is one of: for a turn,
@@ -46,8 +46,7 @@
 //! The instruments are built once per meter: for a meter given in code, when
 //! it is given; for the global provider, at the first measurement after it is
 //! installed (`otel::GlobalInstrument`), so a provider the process installs
-//! after building its loop still receives them. Until 2026-11-04 every
-//! measurement built its instrument again (audit C-23).
+//! after building its loop still receives them.
 //!
 //! [`ChatRequest`]: crate::tool_loop::ChatRequest
 //! [`ModelError::error_type`]: crate::tool_loop::ModelError::error_type
@@ -92,7 +91,7 @@ const TOKEN_BUCKETS: [f64; 14] = [
 const CALL_COUNT_BUCKETS: [f64; 8] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0];
 
 /// Overflow label used when a bounded metric attribute exceeds its cardinality
-/// or byte-length cap (`F-027`).
+/// or byte-length cap.
 const OVERFLOW_LABEL: &str = "_OTHER";
 /// How many distinct `gen_ai.response.model` values one meter records.
 const MAX_RESPONSE_MODELS: usize = 16;

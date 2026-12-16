@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Where a task's event log begins, and trimming it below a position (ADR
-//! 0047): the bodies of `earliest_event_seq` and `trim_event_log`, moved out
-//! of `store_impl.rs`, which the trim took past 500 lines.
+//! Where a task's event log begins, and trimming it below a position: the
+//! bodies of `earliest_event_seq` and `trim_event_log`, moved out of
+//! `store_impl.rs`, which the trim took past 500 lines.
 
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::task::TaskId;

@@ -3,7 +3,7 @@
 
 //! What [`Profile::RegulatedData`](crate::profile::Profile::RegulatedData)
 //! asks of the builder, and the check every declaration of an external control
-//! passes (adversarial review of 2026-11-13).
+//! passes.
 
 use super::{RequestHandlerBuilder, TenantIsolation};
 use crate::error::{ServerError, ServerResult};
@@ -159,7 +159,7 @@ impl RequestHandlerBuilder {
     }
 
     /// Task, push-config and push-outbox content sealed by the store, or
-    /// declared encrypted at rest (`AUD-P2-05`).
+    /// declared encrypted at rest.
     fn check_regulated_storage(&self) -> ServerResult<()> {
         if self.declared(ExternalControl::EncryptionAtRest) {
             return Ok(());

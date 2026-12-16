@@ -18,58 +18,55 @@ explicit that it grants no trademark rights:
 > reasonable and customary use in describing the origin of the Work and
 > reproducing the content of the NOTICE file.
 
-So a permission you have to *use the code* is not a permission to use a *name*.
-Those are separate grants and only one of them is in [`LICENSE`](LICENSE).
+Permission to *use the code* is not permission to use a *name*. Those are
+separate grants and only the code license is in [`LICENSE`](LICENSE).
 
 ## "A2A" and "Agent2Agent" are not this project's marks
 
 `a2a-rust` is an independent, third-party implementation of the A2A protocol.
 It is **not** an official A2A project deliverable, is not endorsed by the A2A
 project, and is not listed among the official SDKs at
-`a2a-protocol.org/latest/sdk/` — the Rust SDK listed there is
+`a2a-protocol.org/latest/sdk/` — the official Rust SDK listed there is
 [`a2aproject/a2a-rs`](https://github.com/a2aproject/a2a-rs).
 
 The A2A protocol is an open source project under the Linux Foundation,
-contributed by Google (per the A2A project's own README, re-verified
-2026-08-11). Any rights in "A2A", "Agent2Agent", and associated logos belong to
-their respective holders. This project:
+contributed by Google. Any rights in "A2A", "Agent2Agent", and associated logos
+belong to their respective holders. This project:
 
 - **claims no rights** in those names or marks;
-- uses "A2A" **descriptively**, to say truthfully which protocol this software
+- uses "A2A" **descriptively**, to state truthfully which protocol this software
   implements — the "reasonable and customary use in describing the origin of
-  the Work" that Apache-2.0 §6 preserves;
+  the Work" preserved by Apache-2.0 §6;
 - does **not** use A2A logos or branding anywhere in this repository, its
   published crates, or its documentation;
 - makes **no claim of official status, certification, or endorsement**.
 
 Where this repository reproduces upstream A2A material — the specification's
-protobuf schema and the vendored files listed in [`NOTICE`](NOTICE) — it does
-so under those files' own Apache-2.0 terms and keeps them identified in place.
-Copyright and trademark are separate: reproducing an Apache-2.0 file grants
-nothing in respect of the marks appearing in it.
+protobuf schemas and vendored files listed in [`NOTICE`](NOTICE) — it does so
+under those files' Apache-2.0 terms and keeps them identified in place.
 
 If the A2A project or the Linux Foundation considers any naming or descriptive
 use in this repository inconsistent with their trademark policy, the maintainer
-will change it on request. That is a standing commitment, not a negotiating
-position. Contact details are in [`MAINTAINERS.md`](MAINTAINERS.md).
+will change it on request. Contact details are in [`MAINTAINERS.md`](MAINTAINERS.md).
 
-## This project's own name
+## This project's own names
 
-"a2a-rust", and the published crate names `a2a-protocol-types`,
-`a2a-protocol-client`, `a2a-protocol-server` and `a2a-protocol-sdk`, are used
-by this project to identify it. **No trademark registration is claimed or held
-for any of them**, and the maintainer asserts no marks. They are names, offered
-here for accuracy rather than as a claim.
+"a2a-rust" (`https://a2a-rust.com`), the 11 publishable crate names
+(`a2a-protocol-types`, `a2a-protocol-net`, `a2a-protocol-extensions`,
+`a2a-protocol-telemetry`, `a2a-protocol-client`, `a2a-protocol-server`,
+`a2a-audit`, `a2a-swarm`, `a2a-tool-loop`, `a2a-skills`, `a2a-protocol-sdk`),
+and unpublished tooling names (`a2a-protocol-discovery`, `a2a-rust-cli`) are
+used by this project to identify it. **No trademark registration is claimed or
+held for any of them**, and the maintainer asserts no marks.
 
 You may refer to this project by name — in documentation, articles,
-comparisons, talks, or dependency lists — without asking. Two ordinary requests
-that carry no legal weight and are asked as a courtesy:
+comparisons, talks, or dependency lists — without asking. Two courtesy requests:
 
 - Do not imply endorsement by, or affiliation with, this project or its
   maintainer where none exists.
-- If you fork and redistribute a modified version, give it a name that does not
-  suggest it is this project. Apache-2.0 §4(b)-(c) already requires you to mark
-  your changes; a distinct name spares everyone the confusion.
+- If you fork and redistribute a modified version, give it a distinct name that
+  does not suggest it is this project (Apache-2.0 §4(b)–(c) requires marking
+  changes).
 
 ## Other names appearing in this repository
 
@@ -83,5 +80,5 @@ their respective holders, used descriptively and without claim.
 | Mark | Held by | This project's position |
 |---|---|---|
 | A2A, Agent2Agent, A2A logos | The A2A project / Linux Foundation / their holders | No claim. Descriptive use only. No logos used. Will change on request. |
-| a2a-rust, `a2a-protocol-*` | Names used by this project; no registration claimed | Use freely; do not imply endorsement; rename substantial forks. |
+| `a2a-rust`, `a2a-protocol-*`, `a2a-audit`, `a2a-swarm`, `a2a-tool-loop`, `a2a-skills` | Names used by this project; no registration claimed | Use freely; do not imply endorsement; rename substantial forks. |
 | Rust, Cargo, GitHub, PostgreSQL, others | Their respective holders | No claim. Descriptive use only. |

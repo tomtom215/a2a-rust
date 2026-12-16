@@ -10,9 +10,9 @@ use crate::push::outbox::NewDelivery;
 use crate::push::outbox::OutboxQuota;
 use crate::push::outbox::quota::{Admit, InUse, Usage};
 
-/// The columns of the two-phase record (audit H14) and of the quota (X4-4),
-/// added to a table an earlier build of this outbox created without them.
-/// `SQLite` has no `ADD COLUMN IF NOT EXISTS`, so each is looked for first.
+/// The columns of the two-phase record and of the quota, added to a table an
+/// earlier build of this outbox created without them. `SQLite` has no `ADD
+/// COLUMN IF NOT EXISTS`, so each is looked for first.
 const ADDED_COLUMNS: [(&str, &str); 7] = [
     (
         "armed",
@@ -100,9 +100,9 @@ macro_rules! count {
     };
 }
 
-/// The counts the quota reads (X4-4), kept by triggers in the transaction
-/// that changes a row, so they never differ from the rows, a replica of an
-/// earlier build included.
+/// The counts the quota reads, kept by triggers in the transaction that
+/// changes a row, so they never differ from the rows, a replica of an earlier
+/// build included.
 const USAGE: [&str; 4] = [
     concat!(
         "CREATE TRIGGER a2a_push_outbox_usage_insert AFTER INSERT ON a2a_push_outbox ",
@@ -190,9 +190,9 @@ pub(super) struct Reserve<'a> {
     pub(super) hold_ms: i64,
 }
 
-/// What the quota reads: a tenant's use and the total, from the counts
-/// alone (X4-4). The large-backlog test checks through `EXPLAIN` that it reads
-/// no row of the outbox itself.
+/// What the quota reads: a tenant's use and the total, from the counts alone.
+/// The large-backlog test checks through `EXPLAIN` that it reads no row of the
+/// outbox itself.
 pub(in crate::push::outbox) const USAGE_READ: &str =
     "SELECT COALESCE(SUM(CASE WHEN scope = '*' THEN 0 ELSE rows END), 0),
             COALESCE(SUM(CASE WHEN scope = '*' THEN 0 ELSE bytes END), 0),
@@ -218,7 +218,7 @@ impl SqlitePushOutbox {
 
     /// Atomically quarantines an undecryptable / corrupt poison-pill row so it
     /// is never re-claimed and never head-of-line blocks subsequent deliveries
-    /// for the same webhook (F-008).
+    /// for the same webhook.
     pub(super) async fn quarantine(&self, seq: i64, _task_id: &str, reason: &str) {
         let res = sqlx::query(concat!(
             "UPDATE a2a_push_outbox
@@ -270,8 +270,7 @@ impl SqlitePushOutbox {
         Ok(usize::try_from(n).unwrap_or(usize::MAX))
     }
 
-    /// Bounds each tenant's rows, and every tenant's together, by `quota`
-    /// (X4-4).
+    /// Bounds each tenant's rows, and every tenant's together, by `quota`.
     #[must_use]
     pub const fn with_quota(mut self, quota: OutboxQuota) -> Self {
         self.quota = Some(quota);

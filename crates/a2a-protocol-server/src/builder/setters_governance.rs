@@ -78,9 +78,9 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Signs every artifact, status message and direct reply the server
-    /// sends with `signer` (ADR 0027): stream events, pushes, and the tasks
-    /// and messages `SendMessage`, `GetTask`, `ListTasks`, `CancelTask` and
+    /// Signs every artifact, status message and direct reply the server sends
+    /// with `signer`: stream events, pushes, and the tasks and messages
+    /// `SendMessage`, `GetTask`, `ListTasks`, `CancelTask` and
     /// `SubscribeToTask` return. Each is signed over exactly what is sent, so
     /// an artifact streamed in chunks verifies chunk by chunk on the stream
     /// and whole from `GetTask`. A task's history is not signed: it holds the
@@ -117,15 +117,13 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Verifies the provenance signature of every message sent to this
-    /// agent against `keys` (ADR 0027): a message whose signature does not
-    /// verify, because it was altered or signed by a key not in the set, is
-    /// refused with `InvalidParams` before the executor runs. An unsigned
-    /// message is accepted, and the executor reads
+    /// Verifies the provenance signature of every message sent to this agent against
+    /// `keys`: a message whose signature does not verify, because it was altered or
+    /// signed by a key not in the set, is refused with `InvalidParams` before the
+    /// executor runs. An unsigned message is accepted, and the executor reads
     /// [`ContentCheck::Unsigned`](crate::request_context::ContentCheck::Unsigned)
     /// from [`RequestContext::content_check`](crate::RequestContext::content_check);
-    /// [`require_signed_content`](Self::require_signed_content) refuses it
-    /// too.
+    /// [`require_signed_content`](Self::require_signed_content) refuses it too.
     #[cfg(feature = "signing")]
     #[must_use]
     pub fn with_content_keys(mut self, keys: a2a_protocol_types::signing::Jwks) -> Self {
@@ -274,11 +272,11 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Puts an admission gate in front of the send path (audit H9, ADR
-    /// 0045): a capacity, slots reserved per tenant, a bounded wait inside
-    /// the send's budget, priority classes and weighted fairness, all set by
-    /// the server. Without one, which is the default, a send the server has
-    /// no room for is refused at once, as before.
+    /// Puts an admission gate in front of the send path: a capacity, slots
+    /// reserved per tenant, a bounded wait inside the send's budget, priority
+    /// classes and weighted fairness, all set by the server. Without one,
+    /// which is the default, a send the server has no room for is refused at
+    /// once, as before.
     ///
     /// # Errors at build
     ///
@@ -293,11 +291,11 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Reports this replica's load for balancers (audit H7, ADR 0046): `GET
-    /// /load` answers it as JSON on the HTTP+JSON binding and the axum
-    /// router, and every response the crate's server or the axum router
-    /// sends carries it in [`LOAD_HEADER`](crate::LOAD_HEADER). Off by
-    /// default; readiness does not change with it.
+    /// Reports this replica's load for balancers: `GET /load` answers it as
+    /// JSON on the HTTP+JSON binding and the axum router, and every response
+    /// the crate's server or the axum router sends carries it in
+    /// [`LOAD_HEADER`](crate::LOAD_HEADER). Off by default; readiness does
+    /// not change with it.
     #[must_use]
     pub const fn with_load_reporting(mut self) -> Self {
         self.load_reporting = true;
@@ -305,8 +303,8 @@ impl RequestHandlerBuilder {
     }
 
     /// Keeps [`halt`](crate::handler::RequestHandler::halt)s in `store` as well as in this
-    /// process (ADR 0019): every handler sharing it follows a halt or resume
-    /// given to any of them, and a restarted process comes back halted.
+    /// process: every handler sharing it follows a halt or resume given to any of them,
+    /// and a restarted process comes back halted.
     ///
     /// The handler reads the store before it admits its first send, refusing
     /// sends while it cannot, then every
@@ -333,7 +331,7 @@ impl RequestHandlerBuilder {
     }
 
     /// Grants leases on delegated tasks and stops a task whose lease lapses
-    /// (ADR 0020; the lease extension, which the agent card then declares).
+    /// (the lease extension, which the agent card then declares).
     ///
     /// A send whose message carries a grant
     /// ([`Lease::attach`](a2a_protocol_extensions::lease::Lease::attach)) has it
@@ -354,13 +352,13 @@ impl RequestHandlerBuilder {
     /// accept halt, lease, push-config and audit stores that keep their state
     /// in this process, on a task store that several processes share.
     ///
-    /// Without it `build()` refuses that combination (audit E-F13, ADR 0025):
-    /// a halt given to one replica would not reach the tasks another runs, a
-    /// task delegated to one would be leased only there, a webhook registered
-    /// through one would never be sent by the replica that runs the task, and
-    /// each replica would keep an audit chain of its own. The task store
-    /// being shared is read from it: it hands out turn claims
-    /// (`TaskStore::turn_claims`), as the SQL stores do.
+    /// Without it `build()` refuses that combination: a halt given to one
+    /// replica would not reach the tasks another runs, a task delegated to
+    /// one would be leased only there, a webhook registered through one would
+    /// never be sent by the replica that runs the task, and each replica
+    /// would keep an audit chain of its own. The task store being shared is
+    /// read from it: it hands out turn claims (`TaskStore::turn_claims`), as
+    /// the SQL stores do.
     ///
     /// Call this when the process-local store is the right one: a deployment
     /// that runs on one replica at a time over a shared database, or that
@@ -590,16 +588,15 @@ impl RequestHandlerBuilder {
         self
     }
 
-    /// Declares how a control outside this process is met, for the record:
-    /// `how` says what the deployment does (`"backups: nightly pg_dump to
-    /// another region; restore rehearsed 2026-10-30"`). Nothing checks it. It
-    /// is carried into [`RequestHandler::profile_report`](crate::RequestHandler::profile_report)
-    /// as declared, not verified, so the record of what the handler was built
-    /// to promise says what the deployment said it does, beside what was
-    /// checked. Declaring a control again replaces the earlier declaration.
-    /// `build()` refuses a declaration whose text is blank, and
-    /// [`Profile::RegulatedData`](crate::profile::Profile::RegulatedData)
-    /// refuses to build without the declarations it relies on.
+    /// Declares how a control outside this process is met, for the record: `how` says what the
+    /// deployment does (`"backups: nightly pg_dump to another region; restore verified
+    /// weekly"`). Nothing checks it. It is carried into
+    /// [`RequestHandler::profile_report`](crate::RequestHandler::profile_report) as declared,
+    /// not verified, so the record of what the handler was built to promise says what the
+    /// deployment said it does, beside what was checked. Declaring a control again replaces the
+    /// earlier declaration. `build()` refuses a declaration whose text is blank, and
+    /// [`Profile::RegulatedData`](crate::profile::Profile::RegulatedData) refuses to build
+    /// without the declarations it relies on.
     #[must_use]
     pub fn declare_external_control(
         mut self,

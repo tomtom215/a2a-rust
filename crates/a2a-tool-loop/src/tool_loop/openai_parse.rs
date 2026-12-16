@@ -53,12 +53,11 @@ struct Usage {
 /// A token count as a whole, non-negative number, or `None` for anything else
 /// (a float with a fraction, a negative number, a string, `null`, an object).
 ///
-/// The counts are the provider's report of its own work, and only a budget
-/// reads them. A provider that sends `1.5`, `-3` or `"12"` for one used to have
-/// its whole completion refused as unreadable, an answer thrown away over a
-/// number nothing needed; it now reports no usage, which charges nothing, as a
-/// provider that sends none does (hostile campaign, wave 2, W2-LIVE-10). A float
-/// with no fraction (`12.0`) is the number it says.
+/// The counts are the provider's report of its own work, and only a budget reads
+/// them. If a provider sends `1.5`, `-3`, or `"12"`, deserialization yields
+/// `None` (reporting no usage rather than rejecting the whole completion),
+/// matching a provider that omits usage. A float with no fraction (`12.0`) is
+/// accepted as its integer value.
 pub fn count<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
 where
     D: serde::Deserializer<'de>,

@@ -6,15 +6,15 @@
 //!
 //! `getaddrinfo` cannot be cancelled. A lookup that outlives the caller's
 //! timeout keeps its blocking-pool thread until the resolver answers, and the
-//! timeout only stopped the caller waiting. A caller who can register
-//! webhooks under a domain whose name server answers slowly could therefore
-//! fill the pool with threads, one per registration, and every other user of
-//! `spawn_blocking` (file I/O, other lookups) waited behind them (audit
-//! D-22). Here the permits are held by the thread itself and returned when the
-//! lookup returns, not when the caller stops waiting, so at most
-//! [`MAX_CONCURRENT_LOOKUPS`] threads can be held globally, and any single
-//! tenant is capped at [`MAX_CONCURRENT_LOOKUPS_PER_TENANT`] concurrent
-//! lookups so one tenant flooding slow DNS names cannot starve other tenants.
+//! timeout only stopped the caller waiting. A caller who can register webhooks
+//! under a domain whose name server answers slowly could therefore fill the
+//! pool with threads, one per registration, and every other user of
+//! `spawn_blocking` (file I/O, other lookups) waited behind them. Here the
+//! permits are held by the thread itself and returned when the lookup returns,
+//! not when the caller stops waiting, so at most [`MAX_CONCURRENT_LOOKUPS`]
+//! threads can be held globally, and any single tenant is capped at
+//! [`MAX_CONCURRENT_LOOKUPS_PER_TENANT`] concurrent lookups so one tenant
+//! flooding slow DNS names cannot starve other tenants.
 //!
 //! The per-tenant semaphore table is bounded at [`MAX_TRACKED_TENANTS`] active
 //! entries (evicting idle tenants as soon as their last lookup finishes) with

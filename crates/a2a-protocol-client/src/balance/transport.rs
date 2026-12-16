@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`BalancedTransport`]: a [`Transport`] over a set of endpoints, with
-//! hedging of idempotent unary calls (ADR 0050).
+//! hedging of idempotent unary calls.
 
 use std::collections::HashMap;
 use std::future::Future;

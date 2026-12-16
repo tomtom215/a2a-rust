@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The calls of a client that is not balanced, passed through its origin's
-//! state: the pool's circuit breaker and in-flight cap (ADR 0050 decision 6).
+//! state: the pool's circuit breaker and in-flight cap.
 
 use std::collections::HashMap;
 use std::future::Future;

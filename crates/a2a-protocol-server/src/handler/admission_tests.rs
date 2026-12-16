@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The admission gate on the send path (ADR 0045): a send waits for a slot
-//! and runs, a full queue refuses, a budget bounds the wait, a reservation
-//! holds across tenants, and the build refuses a gate that cannot work.
+//! The admission gate on the send path: a send waits for a slot and runs, a
+//! full queue refuses, a budget bounds the wait, a reservation holds across
+//! tenants, and the build refuses a gate that cannot work.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -257,9 +257,9 @@ impl AgentExecutor for Speaks {
     }
 }
 
-/// With a byte budget for buffered events (ADR 0047), a stream whose reader
-/// does not read pins the event it was sent; while that leaves less than a
-/// tenth of the budget free, a new send is refused `Overloaded`.
+/// With a byte budget for buffered events, a stream whose reader does not
+/// read pins the event it was sent; while that leaves less than a tenth of
+/// the budget free, a new send is refused `Overloaded`.
 #[tokio::test(start_paused = true)]
 async fn a_spent_byte_budget_refuses_a_new_turn() {
     let go = Arc::new(Semaphore::new(0));

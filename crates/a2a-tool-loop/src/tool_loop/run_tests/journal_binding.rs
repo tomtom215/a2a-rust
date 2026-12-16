@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What an approval is bound to, and how it behaves across calls and deaths
-//! (adversarial review S7, 2026-11-12): the digest covers tool, arguments,
-//! requester, tenant and task; an approval releases the one call it names.
+//! What an approval is bound to, and how it behaves across calls and deaths:
+//! the digest covers tool, arguments, requester, tenant and task; an approval
+//! releases the one call it names.
 
 use super::journal::{Blocks, KEY, blocking, journal, looped, one_transfer, run_keyed};
 use super::journal_approval::{NeedsApproval, alice, bob, verdict_for};

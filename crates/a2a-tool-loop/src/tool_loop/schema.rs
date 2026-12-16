@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Checking a call's arguments against the schema the tool advertised before
-//! the call is put to the policy and run (adversarial review T2).
+//! the call is put to the policy and run.
 //!
 //! The loop used to check that arguments were a JSON object and that the tool
 //! was in the set, and no more: a model that sent `{"amount": "everything"}` to

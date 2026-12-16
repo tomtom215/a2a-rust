@@ -7,8 +7,7 @@
 //! does not say what went wrong; the cause (`invalid peer certificate:
 //! UnknownIssuer`, `Connection refused`) is in the error's `source` chain.
 //! Push delivery, JWKS and OIDC discovery and the model client report through
-//! this, so an operator reads the reason where the failure is logged (audit
-//! B-05 fixed the same fault in the client crate).
+//! this, so an operator reads the reason where the failure is logged.
 
 /// `error` and its causes, joined by `: `.
 pub fn with_causes(error: &(dyn std::error::Error + 'static)) -> String {

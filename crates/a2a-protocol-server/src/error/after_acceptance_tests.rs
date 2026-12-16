@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! R-012: an error that follows the acceptance of a request carries nothing
-//! a client reads as proof that the request was not accepted: this SDK's
-//! mark of a refusal before any work, a halt's detail, or a refusal of
-//! idempotency keys. Each path by which such an error reaches the caller,
-//! and one refusal before any work that keeps its mark.
+//! An error that follows the acceptance of a request carries nothing a client
+//! reads as proof that the request was not accepted: this SDK's mark of a
+//! refusal before any work, a halt's detail, or a refusal of idempotency
+//! keys. Each path by which such an error reaches the caller, and one refusal
+//! before any work that keeps its mark.
 
 use a2a_protocol_types::error::{A2aError, A2aResult, ErrorCode};
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};

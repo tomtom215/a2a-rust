@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `AuditStore::append_next` and the time a record is sealed with (audit
-//! E-F18). The PostgreSQL override is exercised in
-//! `tests/postgres_audit_append.rs`.
+//! `AuditStore::append_next` and the time a record is sealed with. The
+//! PostgreSQL override is exercised in `tests/postgres_audit_append.rs`.
 
 use std::sync::Arc;
 use std::sync::Mutex;

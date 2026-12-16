@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Tool calling: a model, the tools it may call, and the bounded loop
-//! between them, run as an A2A task (ADR 0022; feature `tool-loop`).
+//! Tool calling: a model, the tools it may call, and the bounded loop between
+//! them, run as an A2A task (feature `tool-loop`).
 //!
 //! A2A has no tool concept. It carries messages, tasks and artifacts
 //! between agents; tool calling happens inside one task, between the
@@ -22,17 +22,17 @@
 //! - [`ToolModel`]: one completion turn, provider-neutral.
 //!   [`OpenAiChatModel`] is the bundled one, for the chat-completions API
 //!   (`OpenAI`, llama.cpp's llama-server, vLLM, Ollama).
-//! - [`Tool`] and [`ToolSet`]: what the model may call. Each call carries
-//!   an idempotency key, and a call repeated within a run to a tool that is
-//!   not read-only is answered from the first (ADR 0026).
+//! - [`Tool`] and [`ToolSet`]: what the model may call. Each call carries an
+//!   idempotency key, and a call repeated within a run to a tool that is not
+//!   read-only is answered from the first.
 //! - [`ToolLoop`]: turns until the model answers without a call, bounded by
 //!   [`with_max_turns`](ToolLoop::with_max_turns), with a tool's error sent
 //!   back to the model as that call's result, and a call written as text
 //!   recovered as a call.
-//! - [`InferenceLimit`] and [`LimitedModel`]: at most so many turns in
-//!   flight at one provider, shared by every loop that uses it; and
-//!   [`ModelRetry`], a rate-limited turn sent again after the provider's
-//!   `Retry-After`, inside the caller's budget (ADR 0048).
+//! - [`InferenceLimit`] and [`LimitedModel`]: at most so many turns in flight
+//!   at one provider, shared by every loop that uses it; and [`ModelRetry`],
+//!   a rate-limited turn sent again after the provider's `Retry-After`,
+//!   inside the caller's budget.
 //! - [`ToolLoopExecutor`]: the loop as an [`AgentExecutor`](a2a_protocol_server::AgentExecutor),
 //!   with the answer and a `tool-trace` artifact.
 //!

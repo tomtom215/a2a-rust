@@ -5,11 +5,11 @@
 //! that opens it.
 //!
 //! The clock is the database's (`now()`), so replicas whose clocks disagree
-//! agree on what is due and whose lease has run out (audit E-F16, E-F17). A
-//! claim is one `UPDATE` over a `FOR UPDATE SKIP LOCKED` selection: two
-//! replicas claiming at once take different rows, and neither waits for the
-//! other. A webhook's later row is not claimable while an earlier one exists,
-//! locked or not, so its events go out in order from whichever replica.
+//! agree on what is due and whose lease has run out. A claim is one `UPDATE`
+//! over a `FOR UPDATE SKIP LOCKED` selection: two replicas claiming at once
+//! take different rows, and neither waits for the other. A webhook's later
+//! row is not claimable while an earlier one exists, locked or not, so its
+//! events go out in order from whichever replica.
 //!
 //! Every statement runs under `store::pg_retry`: a claim and a record are
 //! `checked` (a second run could claim or record twice), the rest `retry`.

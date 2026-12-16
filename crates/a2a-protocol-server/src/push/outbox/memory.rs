@@ -100,7 +100,7 @@ impl InMemoryPushOutbox {
         Self::default()
     }
 
-    /// Bounds each tenant's rows by `quota` (X4-4).
+    /// Bounds each tenant's rows by `quota`.
     #[must_use]
     pub const fn with_quota(mut self, quota: OutboxQuota) -> Self {
         self.quota = Some(quota);

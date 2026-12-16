@@ -19,7 +19,7 @@ pub(super) enum Turn {
     Answer(String, Option<String>),
     /// Calls to run, and whether the model wrote them as text.
     Calls(Vec<ToolCall>, bool),
-    /// Calls two of which share this id: none is run (N08).
+    /// Calls two of which share this id: none is run.
     Ambiguous(String),
 }
 

@@ -6,7 +6,7 @@ Each `*.txt` here is generated from the `*.in` beside it and installed with
 exactly the distributions recorded in it (OpenSSF Scorecard,
 Pinned-Dependencies).
 
-Not every Python install in CI goes through these files: `official-tck.yml`
+Not every Python install in CI goes through these files: `ci.yml` (`conformance`)
 installs the cloned upstream TCK with `uv pip install -e .`.
 
 Run the commands below from this directory (`.github/requirements/`), with
@@ -39,5 +39,5 @@ divergences included. Its lock kept protobuf 6.33.6 until the same day's
 full regeneration took 7.36.2, which `a2a-sdk.txt`, `a2a-sdk-http.txt` and
 `itk-selftest.txt` (the other locks that carry protobuf) already had; the
 interop matched all six again on it, under Python 3.12. Nothing moves them:
-Dependabot does not read these files, and `osv.yml` does not scan them. Regenerating and auditing them is a
+Dependabot does not read these files, and `security.yml` does not scan them. Regenerating and auditing them is a
 deliberate step.

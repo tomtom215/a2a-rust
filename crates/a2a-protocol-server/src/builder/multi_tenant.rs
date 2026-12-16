@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What [`Profile::MultiTenant`](crate::profile::Profile::MultiTenant) asks of a
-//! handler that serves several tenants (adversarial review, 2026-11-12,
-//! "multi-tenant production policy must be explicit").
+//! handler that serves several tenants ("multi-tenant production policy must be
+//! explicit").
 
 use std::sync::Arc;
 

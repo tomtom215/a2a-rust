@@ -2,12 +2,12 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! An unattended `CancelTask` whose claim or status write fails, or whose
-//! task is ended by another canceller meanwhile (R-008). The record that
-//! the ending is owed is taken before anything is changed; a claim store
-//! that cannot be asked is a refusal under a strict profile; and a write
-//! whose outcome is unknown is read back, by the status message it wrote,
-//! before the record is let go. Every case ends with the cancel not
-//! accepted, or with the ending told exactly once, now or by the reaper.
+//! task is ended by another canceller meanwhile. The record that the ending
+//! is owed is taken before anything is changed; a claim store that cannot be
+//! asked is a refusal under a strict profile; and a write whose outcome is
+//! unknown is read back, by the status message it wrote, before the record is
+//! let go. Every case ends with the cancel not accepted, or with the ending
+//! told exactly once, now or by the reaper.
 
 #![cfg(feature = "sqlite")]
 
@@ -243,8 +243,8 @@ async fn a_cancel_refused_as_a_terminal_conflict_keeps_the_ending_owed() {
 
 /// Another canceller ended the task during the hook, and the re-read after
 /// the hook failed: whether the task ended is unknown, so the marker stays
-/// for the reaper, which tells the ending once (FUP-01). Until then a
-/// failed re-read released it, and the ending was told by nobody.
+/// for the reaper, which tells the ending once. Until then a failed re-read
+/// released it, and the ending was told by nobody.
 #[tokio::test]
 async fn a_cancel_whose_reread_fails_after_another_ended_it_keeps_the_ending_owed() {
     let rig = rig_with(TaskState::Working, false).await;
@@ -267,11 +267,11 @@ async fn a_cancel_whose_reread_fails_after_another_ended_it_keeps_the_ending_owe
     remove_sqlite(&rig.path);
 }
 
-/// The re-read after the hook failed and the task had not ended: the
-/// marker stays all the same, since the read cannot tell (FUP-01). The
-/// marker proved no turn held the task's claim, so the reaper finds a task
-/// nobody runs: a `working` one it ends `failed`, class transient, as any
-/// orphan, and tells once; a parked one it leaves as it was.
+/// The re-read after the hook failed and the task had not ended: the marker
+/// stays all the same, since the read cannot tell. The marker proved no turn
+/// held the task's claim, so the reaper finds a task nobody runs: a `working`
+/// one it ends `failed`, class transient, as any orphan, and tells once; a
+/// parked one it leaves as it was.
 #[tokio::test]
 async fn a_cancel_whose_reread_fails_leaves_the_task_to_the_reaper() {
     for (from, after) in [
@@ -296,8 +296,8 @@ async fn a_cancel_whose_reread_fails_leaves_the_task_to_the_reaper() {
     }
 }
 
-/// The cancel's write landed and the read after it failed: the answer is
-/// the status it wrote, not an error, and the ending is told now (FUP-04).
+/// The cancel's write landed and the read after it failed: the answer is the
+/// status it wrote, not an error, and the ending is told now.
 #[tokio::test]
 async fn a_cancel_whose_last_read_fails_answers_what_it_wrote() {
     let rig = rig_with(TaskState::Working, false).await;
@@ -315,9 +315,9 @@ async fn a_cancel_whose_last_read_fails_answers_what_it_wrote() {
     remove_sqlite(&rig.path);
 }
 
-/// A store error after the hook ran is the answer of a request that did
-/// work: whatever refusal signal the store put on it is not passed on as
-/// proof that the cancel was not accepted (FUP-04, R-012).
+/// A store error after the hook ran is the answer of a request that did work:
+/// whatever refusal signal the store put on it is not passed on as proof that
+/// the cancel was not accepted.
 #[tokio::test]
 async fn a_store_refusal_after_the_hook_is_not_passed_on_as_not_accepted() {
     let rig = rig_with(TaskState::Working, false).await;

@@ -20,10 +20,10 @@ categories             = ["network-programming", "web-programming"]
 [features]
 ## HTTPS is on by default: the A2A spec serves agents over HTTPS, so the client
 ## must reach them out of the box. `tracing` is on by default too: several
-## failure paths — a trace header the WebSocket binding cannot carry, a refused
-## stream event — report only through it. `otel` adds the OpenTelemetry API,
+## diagnostic paths — malformed trace headers, classical TLS fallbacks, or
+## refused stream events — report only through it. `otel` adds the OpenTelemetry API,
 ## so a process that installs a provider gets the client's spans and its
-## `rpc.client.call.duration` (decided 2026-10-14). `webhook` adds only `aws-lc-rs`, which `tls-rustls` already links.
+## `rpc.client.call.duration`. `webhook` adds only `aws-lc-rs`, which `tls-rustls` already links.
 ## Opt out of all four with `default-features = false` for a
 ## plaintext-HTTP-only build with no rustls or crypto dependency and no logging.
 default = ["tls-rustls", "tracing", "otel", "webhook"]
@@ -131,17 +131,16 @@ hyper-util     = { workspace = true }
 httpdate       = ">=1.0.3, <2"
 tokio          = { workspace = true }
 uuid           = { workspace = true }
-# `EventStream` implements `futures_core::Stream` (audit G-12), so the trait is
+# `EventStream` implements `futures_core::Stream`, so the trait is
 # a public dependency (STABILITY.md section 6). Already in the graph through
 # hyper and http-body-util; no new crate.
 futures-core   = { version = ">=0.3.30, <0.4", default-features = false }
 # SHA-256 and AES-256-GCM via `aws-lc-rs` (default) or opt-in `ring`.
 aws-lc-rs      = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 ring           = { version = "0.17.12", optional = true }
-# The constant-time comparison of a push-notification token (audit SEC-18):
-# the vetted crate rustls and RustCrypto use, rather than a loop of our own that
-# a compiler may legally turn into an early exit. `no_std`, no dependencies;
-# already in the graph through rustls, no new crate.
+# Constant-time comparison of push-notification tokens: the vetted crate
+# rustls and RustCrypto use, avoiding compiler-introduced early exits.
+# `no_std`, no dependencies; already in the graph through rustls.
 subtle         = { version = ">=2.5, <3", optional = true, default-features = false }
 tracing        = { workspace = true, optional = true }
 opentelemetry  = { version = "0.33", optional = true, default-features = false, features = ["trace", "metrics"] }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! An idle `SubscribeToTask` stream backs off its polling (audit E-F25).
+//! An idle `SubscribeToTask` stream backs off its polling.
 //!
 //! It used to read the store every `subscribe_reattach_interval` (250 ms), about
 //! eight statements a second per idle subscriber, for as long as the client

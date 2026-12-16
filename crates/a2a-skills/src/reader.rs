@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The confined reader of a skill's files (ADR 0035, decision 4).
+//! The confined reader of a skill's files.
 
 #![cfg_attr(not(feature = "tool-loop"), allow(dead_code))]
 //!
@@ -45,8 +45,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 /// The directories of a skill whose files `read_skill_file` returns.
-/// `scripts/` is not one of them: a script is listed as present and never run
-/// (ADR 0035, decision 5).
+/// `scripts/` is excluded: scripts are listed as present and never executed.
 pub(super) const READABLE_DIRS: [&str; 2] = ["references", "assets"];
 
 /// Why a file was not returned. The `Display` is what the model is told, and
@@ -236,11 +235,11 @@ fn identity(metadata: &fs::Metadata) -> (u64, u64) {
 /// Elsewhere every file has the same, so [`verify`] has only the path
 /// comparison to go on.
 ///
-/// Skipped by cargo-mutants (ADR 0006, "Equivalent mutants"): its only use is
-/// `identity(&opened) != identity(&named)` in [`verify`], and a constant is
-/// equal to itself, so `(0, 1)`, `(1, 0)` and `(1, 1)` behave exactly as
-/// `(0, 0)` does. It is also compiled only off Unix, where no Linux mutation run
-/// builds it: those three survived there for that reason too.
+/// Skipped by cargo-mutants ("Equivalent mutants"): its only use is
+/// `identity(&opened)!= identity(&named)` in [`verify`], and a constant is equal
+/// to itself, so `(0, 1)`, `(1, 0)` and `(1, 1)` behave exactly as `(0, 0)`
+/// does. It is also compiled only off Unix, where no Linux mutation run builds
+/// it: those three survived there for that reason too.
 #[cfg(not(unix))]
 const fn identity(_: &fs::Metadata) -> (u64, u64) {
     (0, 0)

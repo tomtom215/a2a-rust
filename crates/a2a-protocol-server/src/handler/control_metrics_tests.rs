@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The control plane's metric hooks are called where the control plane acts
-//! (audit H11): a refusal with its cause, a halt and a resume with their
-//! scope and the tasks stopped, and the tenant a call was resolved to.
+//! The control plane's metric hooks are called where the control plane acts:
+//! a refusal with its cause, a halt and a resume with their scope and the
+//! tasks stopped, and the tenant a call was resolved to.
 
 use std::sync::{Arc, Mutex};
 

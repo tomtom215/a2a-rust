@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A tool call is on the audit record before it runs, and does not run if it
-//! cannot be put there (adversarial review A3, 2026-11-12).
+//! cannot be put there.
 
 use super::strict::{Gate, identity, mutating, run_as};
 use super::*;

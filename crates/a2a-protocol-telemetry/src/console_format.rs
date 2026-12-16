@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What `install_subscriber` prints to standard error: the text `tracing`
-//! prints by default, or one JSON object per line carrying the trace context
-//! (audit C-06; ADR 0038 §6).
+//! prints by default, or one JSON object per line carrying the trace context.
 //!
 //! The OpenTelemetry compatibility note "Trace Context in non-OTLP Log
 //! Formats" (`specification/compatibility/logging_trace_context.md`) names
@@ -41,9 +40,8 @@ pub enum ConsoleFormat {
 /// The variable that chooses the format when the code does not.
 pub const VARIABLE: &str = "A2A_LOG_FORMAT";
 
-/// The format `A2A_LOG_FORMAT` names (`json` or `text`, in any case); a
-/// value it does not know is noted and the text format used, as F3 has an
-/// unusable value do.
+/// The format `A2A_LOG_FORMAT` names (`json` or `text`, in any case); an
+/// unrecognized value is noted and falls back to the text format.
 pub fn from_env(value: Option<&str>, notes: &Notes) -> ConsoleFormat {
     match value.map(str::trim) {
         None | Some("") => ConsoleFormat::Text,

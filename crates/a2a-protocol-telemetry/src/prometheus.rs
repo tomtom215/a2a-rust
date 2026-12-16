@@ -19,13 +19,11 @@
 //! the metrics. It runs on the export runtime and stops with it.
 //!
 //! It serves at most [`MAX_CONNECTIONS`] connections at once, one request
-//! each, within [`EXCHANGE_TIMEOUT`]: until 2026-11-04 it took every
-//! connection offered and kept each open as long as the client liked, so a
-//! client that opened connections and sent nothing held the port (audit
-//! C-16). To serve `/metrics` on the application's own port instead, behind
-//! its authentication and connection limits, take
-//! [`Telemetry::prometheus`](super::Telemetry::prometheus) and build with
-//! `TelemetryBuilder::without_prometheus_listener` (ADR 0038 §3).
+//! each, within [`EXCHANGE_TIMEOUT`], preventing slow or idle clients from
+//! holding the port open indefinitely. To serve `/metrics` on the
+//! application's own port instead, behind its authentication and connection
+//! limits, take [`Telemetry::prometheus`](super::Telemetry::prometheus) and
+//! build with `TelemetryBuilder::without_prometheus_listener`.
 
 use std::convert::Infallible;
 use std::net::{SocketAddr, TcpListener};
@@ -121,7 +119,7 @@ fn port(env: &Env, notes: &Notes) -> u16 {
 /// Binds `OTEL_EXPORTER_PROMETHEUS_HOST`:`_PORT` and starts serving, when
 /// `listen`; otherwise only builds the reader and the [`PrometheusScrape`].
 ///
-/// A port that is not a number is noted and the default used (audit C-08).
+/// A port that is not a number is noted and the default used.
 ///
 /// # Errors
 ///

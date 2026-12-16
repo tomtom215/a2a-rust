@@ -27,18 +27,16 @@ use crate::telemetry::{AgentRun, GenAiMeter, GenAiSpan, Reply};
 
 /// The turn bound when none is set.
 ///
-/// Four more than the two rounds a discover-then-query catalogue needs
-/// (`examples/rig-agent` measured six as enough on 2026-10-20), and small
-/// enough that a model which never stops calling tools fails in seconds
-/// rather than at the executor timeout.
+/// Large enough to cover multi-step discovery-and-query workflows while
+/// ensuring a runaway tool-calling loop terminates promptly rather than
+/// waiting for the executor timeout.
 pub const DEFAULT_MAX_TURNS: usize = 8;
 
 /// The tool calls one model reply may make when none is set.
 ///
-/// The first this many run and the rest are dropped. A model that writes a
-/// hundred calls in one reply is broken or hostile, and with no bound a reply
-/// of 90,000 of them took a loop from 21 MB to 1.4 GB (hostile campaign, wave
-/// 2, W2-LIVE-5).
+/// The first `max_calls_per_turn` calls run and the rest are dropped,
+/// preventing malformed or hostile replies containing thousands of tool calls
+/// from causing unbounded memory growth.
 pub const DEFAULT_MAX_CALLS_PER_TURN: usize = 64;
 
 /// Where a call came from, for the policy, and what a person has decided.
@@ -70,10 +68,10 @@ pub(super) struct Progress {
 /// that is how a model recovers. Only the provider failing, a
 /// [`ToolError::Fatal`](super::ToolError::Fatal), the turn bound and cancellation end a run.
 ///
-/// Each call carries an idempotency key ([`ToolInvocation::idempotency_key`](super::ToolInvocation::idempotency_key),
-/// ADR 0026), and a call identical to one that already succeeded in the run
-/// is answered with the earlier result instead of being run again, unless
-/// its tool is [`read_only`](super::Tool::read_only).
+/// Each call carries an idempotency key
+/// ([`ToolInvocation::idempotency_key`](super::ToolInvocation::idempotency_key)), and a call
+/// identical to one that already succeeded in the run is answered with the earlier result
+/// instead of being run again, unless its tool is [`read_only`](super::Tool::read_only).
 pub struct ToolLoop {
     pub(super) model: Box<dyn ToolModel>,
     pub(super) tools: ToolSet,
@@ -230,8 +228,8 @@ impl ToolLoop {
             .await
     }
 
-    /// [`run_scoped`](Self::run_scoped), each turn's text sent to `drafts`
-    /// as it arrives, with the turn's number, when given (audit L5).
+    /// [`run_scoped`](Self::run_scoped), each turn's text sent to `drafts` as
+    /// it arrives, with the turn's number, when given.
     pub(super) async fn run_drafting(
         &self,
         scope: &str,

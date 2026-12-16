@@ -18,12 +18,12 @@ impl ToolLoop {
         self
     }
 
-    /// Records the loop's metrics (`gen_ai.client.inference.duration` and
-    /// the rest; ADR 0013) to `meter` rather than to the global provider's
-    /// meter, which is looked up each time one is recorded.
+    /// Records the loop's metrics (`gen_ai.client.inference.duration` and the
+    /// rest) to `meter` rather than to the global provider's meter, which is
+    /// looked up each time one is recorded.
     ///
     /// Takes the meter by reference since 0.16.0: the instruments are built
-    /// from it once, here, and the meter itself is not kept (audit C-23).
+    /// from it once, here, and the meter itself is not kept.
     #[cfg(feature = "otel")]
     #[must_use]
     pub fn with_meter(mut self, meter: &opentelemetry::metrics::Meter) -> Self {
@@ -46,7 +46,7 @@ impl ToolLoop {
 
     /// Keeps each run's progress in `journal`, so a run begun again under the
     /// same key resumes instead of starting over, and a call a policy says
-    /// needs approval can wait for it (adversarial review, S1 and S7). See
+    /// needs approval can wait for it. See
     /// [`StepJournal`](super::StepJournal) for what is written, what a resume
     /// promises, and what it does not.
     ///
@@ -63,9 +63,9 @@ impl ToolLoop {
     /// Seals each checkpoint's body with `cipher` before the journal stores
     /// it: the conversation, tool arguments and results and the trace a run
     /// carries are then not readable from the journal's table, its backups or
-    /// its replicas without the key (adversarial review N07, 2026-11-13). The
-    /// owner (tenant, caller, task), the revision and whether the run is
-    /// finished stay readable: they are what the journal's lifecycle
+    /// its replicas without the key. The owner (tenant, caller, task), the
+    /// revision and whether the run is finished stay readable: they are what
+    /// the journal's lifecycle
     /// ([`StepJournal::erase`](super::StepJournal::erase),
     /// [`StepJournal::sweep`](super::StepJournal::sweep)) finds a run by.
     ///
@@ -83,30 +83,30 @@ impl ToolLoop {
         self
     }
 
-    /// Shows the model at most `bytes` of one tool's result; the rest is cut,
-    /// at a character boundary, and the model is told how much there was
+    /// Shows the model at most `bytes` of one tool's result; the rest is cut, at a
+    /// character boundary, and the model is told how much there was
     /// ([`DEFAULT_RESULT_LIMIT`](crate::tool_loop::DEFAULT_RESULT_LIMIT), 1 MiB). The
-    /// tool ran either way; this bounds what the run keeps of it (N09).
+    /// tool ran either way; this bounds what the run keeps of it.
     #[must_use]
     pub const fn with_result_limit(mut self, bytes: usize) -> Self {
         self.byte_limits.result = bytes;
         self
     }
 
-    /// Sends no model request past `bytes` (preamble, conversation and tool
-    /// catalogue, as JSON): the run ends with
-    /// [`LoopError::TooLarge`](super::LoopError::TooLarge) instead
-    /// ([`DEFAULT_REQUEST_LIMIT`](crate::tool_loop::DEFAULT_REQUEST_LIMIT), 8 MiB; N09).
+    /// Sends no model request past `bytes` (preamble, conversation and tool catalogue,
+    /// as JSON): the run ends with [`LoopError::TooLarge`](super::LoopError::TooLarge)
+    /// instead ([`DEFAULT_REQUEST_LIMIT`](crate::tool_loop::DEFAULT_REQUEST_LIMIT), 8
+    /// MiB).
     #[must_use]
     pub const fn with_request_limit(mut self, bytes: usize) -> Self {
         self.byte_limits.request = bytes;
         self
     }
 
-    /// Writes no checkpoint body past `bytes`: the run stops before the step
-    /// it would have recorded, as for any checkpoint the journal cannot write
+    /// Writes no checkpoint body past `bytes`: the run stops before the step it
+    /// would have recorded, as for any checkpoint the journal cannot write
     /// ([`DEFAULT_CHECKPOINT_LIMIT`](crate::tool_loop::DEFAULT_CHECKPOINT_LIMIT),
-    /// 32 MiB; N09).
+    /// 32 MiB).
     #[must_use]
     pub const fn with_checkpoint_limit(mut self, bytes: usize) -> Self {
         self.journal.max_body = bytes;
@@ -168,14 +168,14 @@ impl ToolLoop {
         self
     }
 
-    /// Which tools a reply written as a call may run (adversarial review T3).
+    /// Which tools a reply written as a call may run.
     #[must_use]
     pub const fn with_text_call_recovery(mut self, recovery: TextCallRecovery) -> Self {
         self.text_recovery = recovery;
         self
     }
 
-    /// What the caller's trace carries for each call (adversarial review T1).
+    /// What the caller's trace carries for each call.
     #[must_use]
     pub const fn with_trace_content(mut self, content: TraceContent) -> Self {
         self.trace_content = content;
@@ -183,15 +183,15 @@ impl ToolLoop {
     }
 
     /// Whether a call's arguments are checked against the tool's JSON Schema
-    /// before the policy is asked and the call runs (adversarial review T2);
-    /// see [`ArgumentCheck`] for what is checked and what is not.
+    /// before the policy is asked and the call runs; see [`ArgumentCheck`]
+    /// for what is checked and what is not.
     #[must_use]
     pub const fn with_argument_check(mut self, check: ArgumentCheck) -> Self {
         self.argument_check = check;
         self
     }
 
-    /// Installs a policy asked before every call runs (adversarial review T2).
+    /// Installs a policy asked before every call runs.
     #[must_use]
     pub fn with_policy(mut self, policy: impl ToolPolicy) -> Self {
         self.policy = Some(Box::new(policy));

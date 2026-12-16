@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Compaction of a live task's event log to its stored snapshot (audit H13,
-//! ADR 0047, option C), driven by
+//! Compaction of a live task's event log to its stored snapshot (option C), driven by
 //! [`RetentionPolicy::max_events_per_live_task`](super::RetentionPolicy::max_events_per_live_task).
 //!
 //! A live task's log otherwise grows for as long as the task runs: rows go

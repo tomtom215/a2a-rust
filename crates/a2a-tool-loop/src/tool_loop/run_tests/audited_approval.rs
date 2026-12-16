@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! An approved call is on the audit record as approved before it runs, and
-//! does not run if that record cannot be written (adversarial review N02,
-//! 2026-11-13).
+//! does not run if that record cannot be written.
 //!
 //! Until then `AuditedPolicy` recorded a call sent for approval as `deny`,
 //! ignored whether that record was written, and the loop ran the call once a

@@ -21,11 +21,11 @@ pub enum Fault {
     LaterTaskRead(usize),
     LogRead,
     Append,
-    /// The status write lands and its answer is an error: a reply lost
-    /// after the commit (R-008).
+    /// The status write lands and its answer is an error: a reply lost after
+    /// the commit.
     StatusWriteLost,
-    /// The status write lands, its answer is an error, and the next task
-    /// read fails: a writer that cannot tell whether it wrote (FUP-02).
+    /// The status write lands, its answer is an error, and the next task read
+    /// fails: a writer that cannot tell whether it wrote.
     StatusWriteLostUnread,
     /// The status write fails and does not land.
     StatusWriteFails,
@@ -44,8 +44,8 @@ pub enum Fault {
     /// Before the task read after this many more succeed, another writer's
     /// `Canceled` lands, and that writer stops before logging or announcing
     /// it: a replica that ended the task between the pass's selection of it
-    /// and its read under the claim, then died (FUP-02). With `then_append`,
-    /// the next log append fails once that has landed.
+    /// and its read under the claim, then died. With `then_append`, the next
+    /// log append fails once that has landed.
     EndedBeforeRead {
         reads: usize,
         then_append: bool,
@@ -60,8 +60,8 @@ pub struct Faulty {
     /// conditionally (`release_unless_ended`'s default), as the in-memory
     /// claims are: what a handler built after it is set takes.
     pub undecided_claims: AtomicBool,
-    /// The claim store's next `claim` fails: what a handler built after it
-    /// is set takes (R-008).
+    /// The claim store's next `claim` fails: what a handler built after it is
+    /// set takes.
     pub claim_fails: Arc<AtomicBool>,
 }
 

@@ -3,7 +3,7 @@
 
 //! What a call's span reads of the handler ([`crate::rpc_span::Served`]), and
 //! the public constructor of a binding's span from a handler. They are here so
-//! that the spans depend on what they read, not on the handler (ENG-07 step 6).
+//! that the spans depend on what they read, not on the handler.
 
 use std::collections::HashMap;
 use std::sync::Arc;

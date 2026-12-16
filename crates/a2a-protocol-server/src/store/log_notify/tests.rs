@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The `PostgreSQL` task stores announce an event-log append and wake the
-//! streams waiting on it (audit E-F25 (b), ADR 0057), against a live database.
-//! A database of its own per test: the channel belongs to a database.
+//! streams waiting on it (audit E-F25 (b)), against a live database. A
+//! database of its own per test: the channel belongs to a database.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

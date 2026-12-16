@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A turn handed back on shutdown (ADR 0054, audit D-21): left `working`
-//! and marked, its claim released, and run again by another replica when its
-//! caller sends the turn's message again to the task.
+//! A turn handed back on shutdown: left `working` and marked, its claim
+//! released, and run again by another replica when its caller sends the
+//! turn's message again to the task.
 
 use std::future::Future;
 use std::pin::Pin;

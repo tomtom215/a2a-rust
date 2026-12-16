@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Constructors and builders for the request parameters and the paged
-//! responses, which are `#[non_exhaustive]` (audit G-10, the 26 wire structs).
+//! responses, which are `#[non_exhaustive]` (the 26 wire structs).
 //!
 //! `new` takes the fields the protocol requires; a `with_*` method sets each
 //! optional one. Each leaves every field it is not given at the value a struct

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A lease's generation (ENG07-D8): every grant of a key raises it in the
-//! statement that grants, a renewal keeps it, and a release fenced by one
-//! generation never deletes a later grant. This is the takeover race the
-//! watcher of a turn that lost its task runs into, decided by the store: the
-//! old turn's release comes after the new owner's grant, deterministically,
-//! and must change nothing.
+//! A lease's generation: every grant of a key raises it in the statement that
+//! grants, a renewal keeps it, and a release fenced by one generation never
+//! deletes a later grant. This is the takeover race the watcher of a turn
+//! that lost its task runs into, decided by the store: the old turn's release
+//! comes after the new owner's grant, deterministically, and must change
+//! nothing.
 
 use super::super::LeaseStore;
 

@@ -11,10 +11,10 @@ use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData, ResourceMe
 use super::tests::{recording_otel_metrics, sum_for};
 use crate::metrics::{ConnectionPoolStats, Metrics, RpcCall};
 
-/// A pool report carries totals since start; the counters must move by what
-/// is new, once. Adding each total counted every earlier connection again on
-/// every report (audit O10): three reports of 1, 2, 3 connections totalled 6.
-/// A stale report — a smaller total arriving after a larger one — adds nothing.
+/// A pool report carries totals since start; the counters must move by what is
+/// new, once. Adding each total counted every earlier connection again on every
+/// report: three reports of 1, 2, 3 connections totalled 6. A stale report — a
+/// smaller total arriving after a larger one — adds nothing.
 #[test]
 fn pool_counters_count_each_connection_once() {
     let (metrics, reader, provider) = recording_otel_metrics();

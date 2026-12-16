@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A reviewer's narrow way into a requester's task (adversarial review A4,
-//! 2026-11-12). The gate's side is [`ApprovalGate::with_review_grants`]; this is
-//! the handler's: scoping the call to the requester's partition, and holding it
-//! to what a reviewer is there to do.
+//! A reviewer's narrow way into a requester's task. The gate's side is
+//! [`ApprovalGate::with_review_grants`]; this is the handler's: scoping the call
+//! to the requester's partition, and holding it to what a reviewer is there to
+//! do.
 //!
 //! [`ApprovalGate::with_review_grants`]: crate::approval::ApprovalGate::with_review_grants
 

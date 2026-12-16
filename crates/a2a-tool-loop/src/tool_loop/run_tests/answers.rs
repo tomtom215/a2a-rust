@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What the final reply makes of a run: an answer with the reason it
-//! stopped, or no answer (audit M-1).
+//! What the final reply makes of a run: an answer with the reason it stopped,
+//! or no answer.
 
 use super::*;
 
@@ -103,8 +103,8 @@ async fn a_recovered_call_leaves_the_reason_to_the_reply_after_it() {
 }
 
 /// A reply with more calls than the bound runs the first ones and drops the
-/// rest, and the conversation holds only what ran (hostile campaign, wave 2,
-/// W2-LIVE-5: 90,000 calls in a reply took the loop to 1.4 GB).
+/// rest, and the conversation holds only what ran (W2-LIVE-5: 90,000 calls in
+/// a reply took the loop to 1.4 GB).
 #[tokio::test]
 async fn a_reply_with_more_calls_than_the_bound_runs_the_first_ones() {
     let (status, used) = status_tool();
@@ -167,7 +167,7 @@ async fn the_bound_on_calls_per_reply_has_a_default_and_a_floor() {
 }
 
 /// A result of a megabyte goes to the model whole and into the trace as a
-/// bounded line (hostile campaign, wave 2, W2-LIVE-4).
+/// bounded line (W2-LIVE-4).
 #[tokio::test]
 async fn a_large_result_reaches_the_model_whole_and_the_trace_bounded() {
     let (big, _) = TestTool::new("big", |_| Ok("z".repeat(1 << 20)));

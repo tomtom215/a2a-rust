@@ -292,7 +292,7 @@ fn inside_a_task_the_spans_nest_under_invoke_agent_and_carry_no_content() {
 mod metrics;
 
 /// A name the model invented is not a span name or a metric series of its
-/// own (audit C-02): `_OTHER`, with the name kept in `gen_ai.tool.name`.
+/// own: `_OTHER`, with the name kept in `gen_ai.tool.name`.
 #[test]
 fn an_unknown_tool_is_named_other_in_the_span_name() {
     let spans = recorded(|| {

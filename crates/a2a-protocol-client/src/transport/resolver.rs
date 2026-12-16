@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The name resolver behind the HTTPS client's TCP connector: the system's,
-//! or one that pins one host name to one address (ADR 0050 decision 1).
+//! or one that pins one host name to one address.
 //!
 //! A pinned endpoint keeps its URL, so the `Host` header, the TLS server
 //! name and the certificate check all use the host name, and only the TCP
@@ -68,8 +68,8 @@ impl Resolver {
 
 /// The TCP connector under the HTTPS client: the system's resolver, or one
 /// that pins the endpoint's host to an address, either way with the lookup
-/// bounded by the connect timeout (audit B-28). A proxy's own name is always
-/// resolved by the system.
+/// bounded by the connect timeout. A proxy's own name is always resolved by
+/// the system.
 pub type Tcp = hyper_util::client::legacy::connect::HttpConnector<BoundedResolver<Resolver>>;
 
 type Addrs = std::vec::IntoIter<SocketAddr>;

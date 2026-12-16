@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A worker's claim on a row is a short lease it renews while it works (ADR 0037,
-//! audit H14): the rows of a worker that died are free after one short lease, not
-//! after the longest a delivery can take, and the rows of one that is alive are
-//! not taken from it however long a delivery runs.
+//! A worker's claim on a row is a short lease it renews while it works: the rows
+//! of a worker that died are free after one short lease, not after the longest a
+//! delivery can take, and the rows of one that is alive are not taken from it
+//! however long a delivery runs.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 

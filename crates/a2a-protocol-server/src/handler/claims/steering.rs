@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering messages across replicas (ADR 0036): handing one to the replica
-//! that holds a task's claim, and moving what other replicas handed this one
-//! into the inboxes of the turns it runs.
+//! Steering messages across replicas: handing one to the replica that holds a
+//! task's claim, and moving what other replicas handed this one into the
+//! inboxes of the turns it runs.
 //!
 //! The sender's replica stores the message for the claim
 //! ([`TurnClaimStore::hand_steering`]); the claim's holder looks at what is

@@ -4,11 +4,9 @@
 //! Reading a call's `params`, which happens before the handler — and so
 //! before the interceptor chain — sees the call.
 //!
-//! Until 2026-10-20 a call whose params did not parse was answered `-32602`
-//! there and then, so a caller with no credential learned which field it got
-//! wrong where a well-formed call would have been refused `401`
-//! (`docs/handoff.md`, "Open engineering"). Such a call is now admitted
-//! first, and answered `-32602` only when the chain admits it.
+//! Calls whose parameters fail to deserialize are admitted through the
+//! interceptor chain before returning `-32602`, ensuring unauthenticated
+//! callers receive `401` rather than field-validation errors.
 
 use std::collections::HashMap;
 
@@ -20,7 +18,7 @@ use crate::error::ServerError;
 
 impl JsonRpcDispatcher {
     /// The tenant `GetExtendedAgentCard` names (`params.tenant`), if it names
-    /// one: the request's one field (adversarial review P3, 2026-11-12).
+    /// one: the request's one field.
     pub(super) async fn extended_card_tenant(
         &self,
         rpc_req: &RawJsonRpcRequest<'_>,

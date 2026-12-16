@@ -93,7 +93,7 @@ time = { version = "0.3.47", default-features = false, features = ["parsing", "f
 
 # The SQL stores (optional). The driver is chosen by the crate that uses it:
 # `a2a-protocol-server`'s `sqlite` and `postgres` features each add their own,
-# so a PostgreSQL-only build does not compile SQLite (release audit F25).
+# so a PostgreSQL-only build does not compile SQLite.
 [workspace.dependencies.sqlx]
 version = "0.9"
 default-features = false
@@ -138,10 +138,9 @@ lto           = false
 codegen-units = 256
 
 # Unwinding, not `panic = "abort"`: the handler catches an executor's panic
-# and marks its task Failed, and that only works if the panic unwinds. With
-# abort, one panic in one task killed the process with every stream it served,
-# in every binary built here, the deploy-agent image included (audit A4,
-# 2026-10-29). An application's own crate uses its own profile.
+# and marks its task Failed, which requires unwinding rather than aborting
+# the process along with every active stream. Downstream applications choose
+# their own profile.
 [profile.release]
 lto           = true
 opt-level     = 3

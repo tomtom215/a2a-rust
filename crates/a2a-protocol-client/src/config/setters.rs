@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The `with_*` setters of [`ClientConfig`], one per field. Kept apart from the
-//! struct so the file that documents the fields stays under the 500-line limit.
+//! Builder-style `with_*` setters for [`ClientConfig`].
 
 use std::time::Duration;
 

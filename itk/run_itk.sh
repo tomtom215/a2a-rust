@@ -18,7 +18,7 @@
 #   A2A_ITK_REVISION=main bash itk/run_itk.sh                     # PR set
 #   A2A_ITK_REVISION=main ITK_NIGHTLY_RUN=true bash itk/run_itk.sh  # nightly set
 #
-# The nightly workflow (.github/workflows/itk-nightly.yml) sets
+# The nightly workflow (.github/workflows/nightly.yml) sets
 # ITK_NIGHTLY_RUN and publishes the resulting itk_rust.json.
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")"

@@ -31,7 +31,7 @@ signing = ["a2a-protocol-types/signing", "dep:base64", "crypto-aws-lc-rs"]
 ## `aws-lc-rs` dependency.
 signing-ring = ["a2a-protocol-types/signing-ring", "dep:base64", "crypto-ring"]
 ## Tamper-evident audit records: the record schema, SHA-256 hash chains,
-## ES256/Ed25519-signed checkpoints and chain verification (ADR 0015).
+## signed checkpoints (classical and ML-DSA) and chain verification.
 audit = ["signing"]
 ## Tamper-evident audit records using the opt-in `ring` backend with no
 ## `aws-lc-rs` dependency.

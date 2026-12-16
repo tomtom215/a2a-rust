@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! How a journaled run ends (adversarial review N04, 2026-11-13): its answer is
-//! a completed checkpoint, written under the revision fence, and replayed;
-//! a stale invocation's answer cannot remove a newer one's progress.
+//! How a journaled run ends: its answer is a completed checkpoint, written
+//! under the revision fence, and replayed; a stale invocation's answer cannot
+//! remove a newer one's progress.
 //!
 //! Until then a run cleared its checkpoint on a final answer, unfenced and
 //! before the executor published the answer: a stale invocation's answer

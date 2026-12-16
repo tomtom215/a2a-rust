@@ -2,8 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! An event the task did not take is never delivered, whatever else fails
-//! around it, and one it took is not lost to an error that says otherwise
-//! (adversarial review R2, 2026-11-12).
+//! around it, and one it took is not lost to an error that says otherwise.
 //!
 //! The recovery predicate reads "the stored position reached the event's
 //! position" as "the event was stored". That holds only if no later event

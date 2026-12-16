@@ -284,10 +284,10 @@ async fn a_lost_response_is_ambiguous() {
     assert_ambiguous(&start_failing(lost, Settle::Accept).await);
 }
 
-/// The refusals that say they were made before any work return the grant
-/// and settle the record: a `429` or a `503` carrying this SDK's mark, a
-/// marked rate-limit error, and an open circuit (D-1; the mark since the
-/// 2026-11-28 review).
+/// The refusals that say they were made before any work return the grant and
+/// settle the record: a `429` or a `503` carrying this SDK's mark, a marked
+/// rate-limit error, and an open circuit (the mark since the 2026-11-28
+/// review).
 #[tokio::test(start_paused = true)]
 async fn refusals_made_before_processing_return_the_grant() {
     assert_refused(&start_failing(|| marked(429, None), Settle::Accept).await);
@@ -308,9 +308,9 @@ async fn refusals_made_before_processing_return_the_grant() {
     assert_refused(&start_failing(open, Settle::Accept).await);
 }
 
-/// R-012: under `RefusalTrust::LocalOnly` a peer's marked refusal is the
-/// peer's word, not proof: the grant stays reserved and the record open. A
-/// refusal the client made itself, an open circuit, still returns the grant.
+/// Under `RefusalTrust::LocalOnly` a peer's marked refusal is the peer's
+/// word, not proof: the grant stays reserved and the record open. A refusal
+/// the client made itself, an open circuit, still returns the grant.
 #[tokio::test(start_paused = true)]
 async fn under_local_only_a_peers_marked_refusal_keeps_the_grant() {
     let local = crate::RefusalTrust::LocalOnly;

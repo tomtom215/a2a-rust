@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Signing what the server serves, and verifying what it is sent (ADR 0027).
+//! Signing what the server serves, and verifying what it is sent.
 //!
 //! With a signer configured
 //! ([`RequestHandlerBuilder::with_content_signer`](crate::RequestHandlerBuilder::with_content_signer),
@@ -19,10 +19,10 @@
 //! What is signed is what only the executor writes: artifacts, status
 //! messages and direct replies. Not a task's history: a caller's message is
 //! stored there as it arrived, and a caller may send one with role `agent`,
-//! so signing agent-role history would sign the caller's words as the
-//! agent's (found by review, 2026-10-22). Left as it is: content already
-//! carrying a signature, such as another agent's artifact forwarded
-//! unchanged, whose signature is the point.
+//! so signing agent-role history would sign the caller's words as the agent's
+//! (found by review). Left as it is: content already carrying a signature,
+//! such as another agent's artifact forwarded unchanged, whose signature is
+//! the point.
 
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::StreamResponse;

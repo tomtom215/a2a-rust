@@ -191,7 +191,7 @@ pub(super) fn build_card_url(base_url: &str, path: &str) -> ClientResult<String>
 }
 
 /// A one-shot fetch: the free functions keep nothing between calls, the
-/// client included (ADR 0051).
+/// client included.
 async fn fetch_card(
     url: &str,
     cached: Option<&CachedCard>,
@@ -420,8 +420,7 @@ async fn fetch_inner(
 ///
 /// Verified as received, before it is read into an [`AgentCard`]: the signer
 /// signed every field it serves, and the typed card drops any this SDK does
-/// not model. Until 2026-10-14 the typed card was verified, so a correctly
-/// signed card from a peer on a later version was refused.
+/// not model.
 #[cfg(feature = "signing")]
 pub(crate) fn verify_card_signatures(
     card: &serde_json::Value,

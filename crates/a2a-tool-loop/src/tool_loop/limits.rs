@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! How many bytes a run may hold (adversarial review N09, 2026-11-13).
+//! How many bytes a run may hold.
 //!
 //! The loop bounded turns and calls per turn, and the model adapter bounded a
 //! provider's response, but nothing bounded what a tool returned, what the

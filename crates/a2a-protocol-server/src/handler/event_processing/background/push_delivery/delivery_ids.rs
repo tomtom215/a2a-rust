@@ -5,9 +5,8 @@
 //! webhook tells a retry from a new event by, so the same event recorded
 //! twice must carry the same one. A task's ending can be recorded more than
 //! once: by the turn that reserved it, and again by the reaper or a replica
-//! that finds it unlogged after its owner stopped (X2-26, ENG-07's trace D10,
-//! 2026-11-29). Its id is therefore derived from the ending itself; any other
-//! event's row gets a new one.
+//! that finds it unlogged after its owner stopped. Its id is therefore
+//! derived from the ending itself; any other event's row gets a new one.
 
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::task::TaskId;

@@ -2,10 +2,9 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! JSON-RPC 2.0 notifications: a Request object with no `id` member. "The
-//! Server MUST NOT reply to a Notification, including those that are within
-//! a batch request" (JSON-RPC 2.0 §4.1, which A2A §9 requires). Until
-//! 2026-10-14 each was executed and answered with `"id": null` (audit
-//! register R21). An explicit `"id": null` is a call, and is answered.
+//! Server MUST NOT reply to a Notification, including those that are within a
+//! batch request" (JSON-RPC 2.0 §4.1, which A2A §9 requires). An explicit
+//! `"id": null` is a call, and is answered.
 
 use std::collections::HashMap;
 use std::convert::Infallible;

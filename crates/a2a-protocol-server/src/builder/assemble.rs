@@ -21,8 +21,8 @@ use crate::store::{InMemoryTaskStore, TaskStore};
 use crate::streaming::EventQueueManager;
 
 impl RequestHandlerBuilder {
-    /// [`build`](Self::build), in the `Arc` every dispatcher takes (audit
-    /// G-17: every snippet wrapped `Arc::new(builder.build()?)`).
+    /// Builds the handler wrapped in an `Arc` ready to pass directly to
+    /// dispatchers.
     ///
     /// # Errors
     ///
@@ -696,7 +696,7 @@ pub(crate) fn advertise(
     Ok(())
 }
 
-/// `sender`, signing each event first when `outbound` signs (ADR 0027).
+/// `sender`, signing each event first when `outbound` signs.
 #[cfg_attr(not(feature = "signing"), allow(clippy::missing_const_for_fn))]
 fn signing_push(
     sender: Option<Arc<dyn PushSender>>,

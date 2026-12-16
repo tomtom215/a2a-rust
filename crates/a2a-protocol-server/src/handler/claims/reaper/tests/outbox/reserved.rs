@@ -2,10 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The abandoned pass reserves its ending's deliveries before it writes the
-//! status (ENG-07 step 4), as `CancelTask` and the processor's panic ending
-//! do. Until 2026-12-04 it recorded them after the write: a reaper stopped in
-//! between left the ending to the next reaper's look alone, through the claim
-//! it kept.
+//! status, as `CancelTask` and the processor's panic ending do. Until
+//! 2026-12-04 it recorded them after the write: a reaper stopped in between
+//! left the ending to the next reaper's look alone, through the claim it
+//! kept.
 
 use std::sync::Arc;
 use std::time::Duration;

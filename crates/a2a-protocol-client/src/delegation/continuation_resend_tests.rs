@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! When a continuation that failed is sent again (R-013, X2-1). A send whose
-//! response was lost may have started the turn, so it is sent again only as
-//! the same request, to an agent known to deduplicate it, or after a refusal
-//! that proves it was not taken. A send sent again carries the time left at
-//! that moment and the meters as they were: no new time and no new grant.
+//! When a continuation that failed is sent again. A send whose response was
+//! lost may have started the turn, so it is sent again only as the same
+//! request, to an agent known to deduplicate it, or after a refusal that
+//! proves it was not taken. A send sent again carries the time left at that
+//! moment and the meters as they were: no new time and no new grant.
 
 use super::*;
 
@@ -86,10 +86,10 @@ async fn a_continuation_sent_again_is_the_same_request() {
     );
 }
 
-/// R-013: an agent not known to honour keys may have taken the lost
-/// continuation and be running the turn; sent again, it could run it twice.
-/// The continuation is not sent again, and the resume that follows reads
-/// what the child became. Before the fix it was sent again (3 sends).
+/// An agent not known to honour keys may have taken the lost continuation and
+/// be running the turn; sent again, it could run it twice. The continuation
+/// is not sent again, and the resume that follows reads what the child
+/// became. Before the fix it was sent again (3 sends).
 #[tokio::test(start_paused = true)]
 async fn a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe() {
     let (_, sends) = Box::pin(run_resend(
@@ -106,9 +106,9 @@ async fn a_lost_continuation_is_not_sent_again_to_an_agent_not_known_to_dedupe()
     assert_eq!(sends.len(), 2, "the start and the lost continuation, once");
 }
 
-/// R-013: a continuation sent again is not given new time or a new grant.
-/// Its time is what is left when it is sent, less than the lost send's by
-/// the wait between them; its meters are the lost send's.
+/// A continuation sent again is not given new time or a new grant. Its time
+/// is what is left when it is sent, less than the lost send's by the wait
+/// between them; its meters are the lost send's.
 #[tokio::test(start_paused = true)]
 async fn a_continuation_sent_again_gets_no_new_time_or_grant() {
     use a2a_protocol_extensions::budget::{Budget, BudgetHandle};

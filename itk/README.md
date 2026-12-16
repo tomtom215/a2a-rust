@@ -27,13 +27,12 @@ itk/
 ```
 
 - `interop/go-sdk-client/` (and `cmd/server/`) is driven by
-  `scripts/go_sdk_interop.sh` (the `go-sdk-interop` job in
-  [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
-- `interop/itk_traversal_selftest.py` runs in
-  [`.github/workflows/itk.yml`](../.github/workflows/itk.yml).
-- `interop/python_client_vs_rust.py`, `interop/python_refusing_peer.py`, and
-  `interop/card_signature_interop.py` run in
-  [`.github/workflows/tck.yml`](../.github/workflows/tck.yml).
+  `scripts/go_sdk_interop.sh` (the `interop` job in
+  [`.github/workflows/nightly.yml`](../.github/workflows/nightly.yml)).
+- `interop/itk_traversal_selftest.py`, `interop/python_client_vs_rust.py`,
+  `interop/python_refusing_peer.py`, and `interop/card_signature_interop.py`
+  run in the `interop` job of
+  [`.github/workflows/nightly.yml`](../.github/workflows/nightly.yml).
 
 ## Upstream ITK & ACTS
 
@@ -44,16 +43,17 @@ JavaScript, Go, Java, and Rust (`a2a-rs`) peer SDKs over JSON-RPC, gRPC, and
 HTTP+JSON, and also drives the A2A Conformance Test Suite (ACTS).
 
 ```bash
-# ACTS conformance suite (pinned in .github/workflows/acts.yml)
+# ACTS conformance suite (pinned in .github/workflows/nightly.yml and release.yml)
 A2A_ITK_REVISION=604239c697f03f9b1c012c918caf3bb543c8e4ed ITK_ACTS_RUN=1 ITK_ACTS_TRANSPORTS=jsonrpc,grpc,rest bash itk/run_itk.sh
 
 # Full nightly traversal set against peer SDKs
 A2A_ITK_REVISION=main ITK_NIGHTLY_RUN=true bash itk/run_itk.sh
 ```
 
-[`.github/workflows/acts.yml`](../.github/workflows/acts.yml) runs ACTS at a
-pinned revision; [`.github/workflows/itk-nightly.yml`](../.github/workflows/itk-nightly.yml)
-runs the nightly cross-SDK traversal and ACTS metrics against `a2a-itk@main`.
+[`.github/workflows/nightly.yml`](../.github/workflows/nightly.yml) (`acts` job)
+runs ACTS and cross-SDK traversal nightly at a pinned `a2a-itk` revision (and
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs cold
+ACTS validation on every release tag).
 
 ## Official Go `a2a-inspector` Validation
 
@@ -61,5 +61,5 @@ Live Agent Card and protocol validation against the official Go
 [`a2aproject/a2a-inspector`](https://github.com/a2aproject/a2a-inspector)
 release binary (`v1.0.0-alpha.2`, SHA-256 verified) runs across JSON-RPC,
 HTTP+JSON, and gRPC in
-[`.github/workflows/official-tck.yml`](../.github/workflows/official-tck.yml) via
-`tck/scripts/check_a2a_inspector.py`.
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`conformance` job)
+via `tck/scripts/check_a2a_inspector.py`.

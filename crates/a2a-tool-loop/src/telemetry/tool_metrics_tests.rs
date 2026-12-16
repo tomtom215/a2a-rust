@@ -222,7 +222,7 @@ fn a_failed_turn_or_call_records_its_error_type() {
 }
 
 /// A tool name the model invented is `_OTHER` on the metric, so a model (or
-/// an injected prompt) cannot mint a series per call (audit C-02).
+/// an injected prompt) cannot mint a series per call.
 #[test]
 fn an_unknown_tool_is_one_series() {
     let (meter, reader, _provider) = recording_meter();
@@ -401,8 +401,8 @@ impl ToolModel for Mute {
     }
 }
 
-/// A run whose final reply has no text is recorded as failed
-/// `empty_answer`, not as a run that answered (audit M-1).
+/// A run whose final reply has no text is recorded as failed `empty_answer`,
+/// not as a run that answered.
 #[tokio::test]
 async fn a_run_with_an_empty_answer_records_why() {
     let (meter, reader, _provider) = recording_meter();

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Live-log compaction (ADR 0047, option C): the cut, and the contract every
-//! store keeps, run on each store that can trim.
+//! Live-log compaction (option C): the cut, and the contract every store
+//! keeps, run on each store that can trim.
 
 use std::future::Future;
 

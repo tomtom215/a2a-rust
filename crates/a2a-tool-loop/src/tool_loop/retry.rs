@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`ModelRetry`]: sending a rate-limited turn again, after the provider's
-//! `Retry-After`, inside the caller's budget (audit H17, ADR 0048).
+//! `Retry-After`, inside the caller's budget.
 
 use std::time::{Duration, SystemTime};
 
@@ -27,8 +27,8 @@ const RETRY_AFTER_CEILING: Duration = Duration::from_secs(3600);
 /// * with no `Retry-After`, `base_delay` doubled for each retry already made,
 ///   at most `max_delay`, and then between half and all of that at random.
 ///
-/// A wait longer than the budget's remaining time (ADR 0023) is not made
-/// either: the run fails with the 429 then, rather than after the deadline.
+/// A wait longer than the budget's remaining time is not made either: the run
+/// fails with the 429 then, rather than after the deadline.
 ///
 /// ```rust
 /// use std::time::Duration;

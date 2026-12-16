@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Reading a turn's steering inbox between model turns (ADR 0036): each
-//! message's text becomes a user turn in the conversation.
+//! Reading a turn's steering inbox between model turns: each message's text
+//! becomes a user turn in the conversation.
 
 use a2a_protocol_extensions::budget::BudgetHandle;
 

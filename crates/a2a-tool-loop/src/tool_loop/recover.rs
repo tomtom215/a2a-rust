@@ -7,9 +7,7 @@
 //! "arguments": {"service": "billing"}}`, bare, in a code fence, or between
 //! `<tool_call>` tags — and the server's tool-call parser does not lift it
 //! out, so the reply arrives as text and a loop that did not look would hand
-//! the caller raw JSON as the answer. Measured 2026-10-20 with
-//! Qwen3-1.7B-Q4_K_M on llama-server b11751 (`--jinja`): 1 of 20 runs of the
-//! billing prompt (`examples/rig-agent`, whose `leaked.rs` this is).
+//! the caller raw JSON as the answer.
 //!
 //! Only a reply that is nothing but one such object, naming a tool the loop
 //! offered, is taken for a call; prose that mentions JSON, or an object

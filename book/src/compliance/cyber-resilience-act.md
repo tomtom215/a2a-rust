@@ -38,12 +38,12 @@ anyway.
 | **Conformance attestation** | The A2A conformance suite's summary, attested onto each `.crate` |
 | **Signed tags** | Since 2026-10-08 the release workflow refuses a tag not signed by a key in `.github/release-signers/`. `v0.15.0` is the first tag to pass. Check one with `scripts/verify_tag_signature.sh <tag>` |
 | **Publishing** | crates.io over HTTPS with a short-lived token from Trusted Publishing; cargo verifies each download's checksum |
-| **Dependency scanning** | `cargo-deny` on every pull request, push to `main` and release, with no advisory waived in `deny.toml` since 2026-11-26 (its history names the two it waived until then, RUSTSEC-2026-0459 and RUSTSEC-2026-0543, and why each went); OSV-Scanner over all nine tracked Cargo lockfiles on every pull request and push and daily, blocking |
-| **Testing** | 18 fuzz targets on every pull request and nightly; opt-in incremental mutation testing of pull-request diffs via the `mutation-test` label (with authorized shard dispatch), alongside a weekly full-crate mutation sweep; CodeQL on every pull request and weekly; the test suite on Linux, macOS and Windows with every feature |
+| **Dependency scanning** | `cargo-deny` on every pull request, push to `main` and release (`ci.yml`), with no advisory waived in `deny.toml`; OSV-Scanner over all 11 tracked Cargo lockfiles in `security.yml` on push to `main` and weekly |
+| **Testing** | 27 libFuzzer targets (`nightly.yml`), CodeQL (`security.yml`), and the full test suite on Linux (+ PostgreSQL 18), macOS, and Windows with all features (`ci.yml`) |
 | **Policy** | `SECURITY.md`: two private channels, acknowledgement within three business days, triage within 14 days, a 90-day coordinated-disclosure ceiling, credit to reporters, and a section for manufacturers |
 
-Verify the attestations with `gh attestation verify`, as step 3 of
-[`RELEASING.md`](https://github.com/tomtom215/a2a-rust/blob/main/RELEASING.md)
+Verify the attestations with `gh attestation verify`, as step 4 of
+[`docs/releasing.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/releasing.md)
 shows.
 
 ## Obligations of yours that reach the crates

@@ -535,9 +535,9 @@ pub(super) fn apply_delta(stored: &mut Task, incoming: &Task, delta: ArtifactDel
     true
 }
 
-/// A held key: the message and task it was claimed for, when, what the
-/// send asked for (X4-13; `None` through `claim_idempotency_key`), and the
-/// pending lease deadline (`None` once committed; F-015).
+/// A held key: the message and task it was claimed for, when, what the send
+/// asked for (`None` through `claim_idempotency_key`), and the pending lease
+/// deadline (`None` once committed).
 pub(super) type IndexedKey = (
     MessageId,
     TaskId,

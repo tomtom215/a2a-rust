@@ -3,7 +3,7 @@
 
 //! A gRPC refusal keeps this SDK's mark of a refusal before any work
 //! (`a2a_protocol_extensions::acceptance`) through the client's mapping, and one
-//! without the mark proves nothing (2026-11-28 review).
+//! without the mark proves nothing.
 
 use prost::Message as _;
 

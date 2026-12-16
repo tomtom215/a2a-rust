@@ -2,13 +2,13 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The control plane's instruments, and the opt-in tenant and agent
-//! dimensions (audit H11; ADR 0038 §4).
+//! dimensions.
 //!
 //! Every label value here is bounded: a constant from
 //! [`crate::metrics::control`], a tenant from the operator's allow-list or
-//! `_OTHER`, an agent name the operator configured. No task, context,
-//! root, job or message id is ever a label (ADR 0034 §4): those belong on
-//! spans, where a per-job view is a trace query, not a series.
+//! `_OTHER`, an agent name the operator configured. No task, context, root,
+//! job or message id is ever a label: those belong on spans, where a per-job
+//! view is a trace query, not a series.
 
 use std::sync::Arc;
 
@@ -158,10 +158,10 @@ impl Control {
 impl super::OtelMetrics {
     /// Labels `rpc.server.call.duration`, `a2a.server.executor.duration` and
     /// `a2a.server.refusals` with `a2a.tenant`: the tenant's name when it is
-    /// one of `allowed`, `_OTHER` for any other tenant, and
-    /// no label for a request with none. Off by default; the series grow by
-    /// at most `allowed.len() + 1` per existing series, which is the bound an
-    /// operator chooses here (audit H11).
+    /// one of `allowed`, `_OTHER` for any other tenant, and no label for a
+    /// request with none. Off by default; the series grow by at most
+    /// `allowed.len() + 1` per existing series, which is the bound an
+    /// operator chooses here.
     #[must_use]
     pub fn with_tenant_dimension<S: Into<String>>(
         mut self,

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# osv-scanner reads this file for the Cargo.lock in this directory (`osv.yml`).
+# osv-scanner reads this file for the Cargo.lock in this directory (`security.yml`).
 # Each entry carries its evidence and a date on which it stops applying and
 # must be re-examined.
 #

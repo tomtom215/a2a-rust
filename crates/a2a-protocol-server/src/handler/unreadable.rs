@@ -3,13 +3,11 @@
 
 //! Admission for a call whose params a dispatcher could not read.
 //!
-//! Every handler method authenticates before it looks at its params, but a
-//! dispatcher that must deserialize them first never reaches the handler
-//! when they are malformed. JSON-RPC answered such a call `-32602`, naming
-//! the field at fault, to a caller with no credential, where the same caller
-//! with well-formed params was answered `401`; HTTP+JSON, gRPC and WebSocket
-//! did the same with their own codes until 2026-10-20. Every binding now
-//! admits such a call here before it answers.
+//! Every handler method authenticates before inspecting parameters. When a
+//! dispatcher cannot deserialize malformed parameters, it routes the call
+//! here so the interceptor chain authenticates first and unauthenticated
+//! callers receive `401`/`UNAUTHENTICATED` rather than parameter-validation
+//! errors.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -47,10 +45,10 @@ impl RequestHandler {
     /// does not depend on the tenant configuration: nothing here reads or
     /// writes a store.
     ///
-    /// Split from [`refuse_unreadable`](Self::refuse_unreadable) 2026-10-20
-    /// for the bindings whose answer to an unreadable request is not the
-    /// error alone: HTTP+JSON answers it with a `400` naming the field, and
-    /// gRPC with an `INVALID_ARGUMENT` carrying a `BadRequest`.
+    /// Variant of [`refuse_unreadable`](Self::refuse_unreadable) for bindings
+    /// whose rejection carries structured details: HTTP+JSON responds with
+    /// `400` naming the field, and gRPC responds with `INVALID_ARGUMENT`
+    /// carrying `BadRequest`.
     pub(crate) async fn admit_unreadable(
         &self,
         method: &str,

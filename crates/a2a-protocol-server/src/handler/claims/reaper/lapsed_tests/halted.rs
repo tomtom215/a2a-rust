@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The halted pass (X2-7): a halt ends the parked tasks it covers, and only
-//! those, once each, through the `cancel` hook, with the cause `halted`.
+//! The halted pass: a halt ends the parked tasks it covers, and only those,
+//! once each, through the `cancel` hook, with the cause `halted`.
 
 use std::sync::RwLock;
 

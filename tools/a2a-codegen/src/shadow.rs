@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The second half of `--check` (ADR 0016): no hand-written type shadows a
-//! generated one.
+//! The second half of `--check`: no hand-written type shadows a generated
+//! one.
 //!
 //! The byte comparison shows the generated files are what the proto makes; it
 //! cannot see a second definition of `Task` written by hand elsewhere, which

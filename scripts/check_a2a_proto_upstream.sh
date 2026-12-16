@@ -23,8 +23,8 @@
 # unreleased comment would be red permanently.
 #
 # Network. This needs it, which is why it runs on the nightly schedule and
-# manual dispatch in `official-tck.yml`. With no network it exits 3, "could not
-# check", rather than reporting agreement it did not verify.
+# manual dispatch in `.github/workflows/nightly.yml`. With no network it exits
+# 3, "could not check", rather than reporting agreement it did not verify.
 #
 # Exit codes:
 #   0  the vendored proto is the latest release's proto

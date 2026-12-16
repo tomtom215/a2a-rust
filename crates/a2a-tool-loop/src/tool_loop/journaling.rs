@@ -72,7 +72,7 @@ pub(super) struct Restored {
     /// the run is theirs, not the approver's who continued it.
     pub(super) identity: Option<TrustedIdentity>,
     /// The answer a finished run gave: a run begun again under its key gives
-    /// it again and does nothing else (N04).
+    /// it again and does nothing else.
     pub(super) answer: Option<FinalAnswer>,
 }
 
@@ -265,9 +265,9 @@ impl<'a> RunJournal<'a> {
     }
 
     /// Writes the run's final answer as a completed checkpoint, before the
-    /// loop returns it (N04). Nothing is deleted: a run begun again under the
-    /// key gives this answer, and the journal's sweep removes the entry on
-    /// the deployment's schedule.
+    /// loop returns it. Nothing is deleted: a run begun again under the key
+    /// gives this answer, and the journal's sweep removes the entry on the
+    /// deployment's schedule.
     ///
     /// # Errors
     ///

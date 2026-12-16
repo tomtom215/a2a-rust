@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! R-006: a typed source (gRPC, `from_event_channel`) delivers what an SSE
-//! source delivers for the same events. Each sequence is run through the
-//! typed source and through SSE frames of both HTTP bindings: the JSON-RPC
-//! frame the typed path was re-framed as until R-006 (and the frame the
-//! WebSocket transport feeds the same parser), and the HTTP+JSON bare frame.
-//! What each returns, item by item to the end, must match.
+//! A typed source (gRPC, `from_event_channel`) delivers what an SSE source
+//! delivers for the same events. Each sequence is run through the typed
+//! source and through SSE frames of both HTTP bindings: the JSON-RPC frame
+//! the typed path was re-framed as until R-006 (and the frame the WebSocket
+//! transport feeds the same parser), and the HTTP+JSON bare frame. What each
+//! returns, item by item to the end, must match.
 
 use std::time::Duration;
 

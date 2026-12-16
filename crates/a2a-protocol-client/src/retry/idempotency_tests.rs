@@ -275,9 +275,9 @@ impl crate::transport::Transport for Fail503 {
 /// A non-idempotent method is retried after a 503 only when the refusal
 /// carries this SDK's mark of a refusal before any work (the 2026-11-28
 /// review). A bare 503, and one with only `Retry-After`, may come from a
-/// proxy after the request ran, and are not retried. Until D-1
-/// (2026-11-26) this test asserted that a bare 503 was retried, and until
-/// the review that one with `Retry-After` was.
+/// proxy after the request ran, and are not retried. Until D-1 this test
+/// asserted that a bare 503 was retried, and until the review that one with
+/// `Retry-After` was.
 #[tokio::test]
 async fn non_idempotent_retried_on_503_only_when_marked() {
     let mark = serde_json::json!({ "error": {
@@ -311,9 +311,9 @@ async fn non_idempotent_retried_on_503_only_when_marked() {
     }
 }
 
-/// R-012: under `RefusalTrust::LocalOnly` a marked 503 is the peer's
-/// word, so a non-idempotent call is not sent again after it; an
-/// idempotent one still is.
+/// Under `RefusalTrust::LocalOnly` a marked 503 is the peer's word, so a
+/// non-idempotent call is not sent again after it; an idempotent one still
+/// is.
 #[tokio::test]
 async fn local_only_does_not_resend_a_send_after_a_marked_refusal() {
     let mark = serde_json::json!({ "error": {
@@ -403,9 +403,9 @@ async fn retry_after_header_is_honored() {
     );
 }
 
-/// A server-directed delay is a floor: never shortened, lengthened by at
-/// most a quarter (audit NEW-h-designs-1). The factor's arithmetic is pinned
-/// at both ends of the draw, as the backoff jitter's is.
+/// A server-directed delay is a floor: never shortened, lengthened by at most
+/// a quarter. The factor's arithmetic is pinned at both ends of the draw, as
+/// the backoff jitter's is.
 #[test]
 fn spread_factor_covers_one_to_one_and_a_quarter() {
     assert!((spread_factor_from_bits(0) - 1.0).abs() < f64::EPSILON);

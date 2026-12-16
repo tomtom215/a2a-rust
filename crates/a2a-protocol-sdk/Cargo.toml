@@ -132,11 +132,11 @@ postgres = [
 ]
 ## Enable Axum framework integration (Router, extractors, IntoResponse).
 axum = ["a2a-protocol-server/axum"]
-## Tool calling inside a task (`a2a_protocol_sdk::tool_loop`, ADR 0022): a
+## Tool calling inside a task (`a2a_protocol_sdk::tool_loop`): a
 ## bounded model/tool loop, an executor that runs it, and a client for the
 ## chat-completions API.
 tool-loop = ["dep:a2a-tool-loop"]
-## Agent Skills in the tool loop (`a2a_protocol_sdk::skills`, ADR 0035): a
+## Agent Skills in the tool loop (`a2a_protocol_sdk::skills`): a
 ## catalog in the system prompt, `activate_skill`, and a confined reader of a
 ## skill's files. Scripts are never run. Implies `tool-loop`.
 skills = ["tool-loop", "dep:a2a-skills", "a2a-skills/tool-loop"]
@@ -185,7 +185,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 # Without their own defaults, so the `default` list above decides what a
-# default build enables and `default-features = false` removes it (audit K1).
+# default build enables and `default-features = false` removes it.
 a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
 a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
 a2a-protocol-client     = { version = "0.17.0", path = "../a2a-protocol-client", default-features = false }
@@ -230,7 +230,7 @@ http-body-util         = { workspace = true }
 # through the client and server `websocket` features.
 tokio-tungstenite      = { version = ">=0.30, <0.31" }
 futures-util           = { version = ">=0.3.30, <0.4", default-features = false, features = ["sink", "alloc"] }
-# `observability_e2e.rs` (ADR 0013's gate): spans reach an in-memory exporter
+# `observability_e2e.rs`: spans reach an in-memory exporter
 # through `tracing-opentelemetry` 0.34, the release built on the workspace's
 # opentelemetry 0.33 (crates.io index: `opentelemetry = "^0.33.0"`), and
 # metrics reach a `ManualReader`.

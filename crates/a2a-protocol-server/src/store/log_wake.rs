@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Waking a stream that waits on a task's event log (audit E-F25 (b), ADR
-//! 0057, `F-012` 64-shard `LISTEN/NOTIFY`).
+//! Waking streams waiting on a task's event log via 64-shard `PostgreSQL`
+//! `LISTEN`/`NOTIFY`.
 //!
 //! A `SubscribeToTask` stream on a replica that does not run the task learns
 //! of its events by reading the store, and until this existed it read on a
@@ -61,7 +61,7 @@ mod registry {
 
     use super::{LogWake, LogWatch};
 
-    /// Number of PostgreSQL `LISTEN`/`NOTIFY` shard channels (`F-012`).
+    /// Number of PostgreSQL `LISTEN`/`NOTIFY` shard channels.
     pub const SHARD_COUNT: usize = 64;
 
     /// The most bytes a task's key may take, which is the payload of its

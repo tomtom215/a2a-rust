@@ -5,7 +5,7 @@
 //! collectors poll it; the send path builds it. It lived with the send path
 //! (`messaging::execute`), so the collectors reached up into `messaging` for
 //! the type they consume; it lives with them now, and `messaging` depends on
-//! `event_processing` only, not the other way round (R-037).
+//! `event_processing` only, not the other way round.
 
 use tokio::task::JoinHandle;
 
@@ -78,7 +78,7 @@ impl WatchedExecutor {
     /// executor's own cleanup, which runs before its task ends — and when the
     /// executor panics, as the unwind drops its future. A reader that stops
     /// on the closed queue has therefore not yet been told how the executor
-    /// ended, and for a panic nothing else will tell it (audit NEW-d-1).
+    /// ended, and for a panic nothing else will tell it.
     pub async fn ended_within(&mut self, wait: std::time::Duration) -> Option<bool> {
         tokio::time::timeout(wait, self).await.ok()
     }

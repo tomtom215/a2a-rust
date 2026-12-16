@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What a handler's profiles guarantee, what an escape hatch gave up, and what
-//! no process can check about itself (adversarial review of 2026-11-13: "keep
-//! explicit escape hatches but report which guarantees they disable").
+//! Structured report of what a handler's deployment profiles guarantee, which
+//! guarantees were relaxed via explicit escape hatches, and which external
+//! controls are operator-declared.
 
 /// The guarantees of the profiles a handler was built with, as `build()`
 /// left them: [`RequestHandler::profile_report`](crate::RequestHandler::profile_report).

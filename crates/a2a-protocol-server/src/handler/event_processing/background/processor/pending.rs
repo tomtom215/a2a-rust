@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A task's ending the store did not take, written again until it does
-//! (COR-01, register X-10), and the breaker that keeps an outage from
-//! costing every queued event the whole retry budget.
+//! Retrying rejected terminal task updates until the store accepts them,
+//! paired with a circuit breaker that prevents a store outage from spending
+//! the full retry budget on every queued event.
 //!
 //! Before: a terminal status whose write outlasted
 //! [`store_write_retry`](crate::handler::HandlerLimits::store_write_retry)

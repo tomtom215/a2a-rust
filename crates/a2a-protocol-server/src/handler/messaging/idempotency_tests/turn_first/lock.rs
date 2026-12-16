@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A send waiting for another replica's turn does not hold up its context
-//! (audit E-F23).
+//! A send waiting for another replica's turn does not hold up its context.
 
 use super::*;
 

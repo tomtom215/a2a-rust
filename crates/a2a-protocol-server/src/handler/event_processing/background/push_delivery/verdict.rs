@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What to do with a push reservation whose reserver is gone: arm it or remove
-//! it, from what the task store holds (ADR 0037, audit H14). Pure functions of
-//! what was read; the reading is [`settling`](super::settling)'s.
+//! it, from what the task store holds. Pure functions of what was read; the
+//! reading is [`settling`](super::settling)'s.
 
 use a2a_protocol_types::events::StreamResponse;
 

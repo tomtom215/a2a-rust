@@ -34,8 +34,8 @@ pub const ANSWER_ARTIFACT_ID: &str = "answer";
 /// made up.
 pub const TRACE_ARTIFACT_ID: &str = "tool-trace";
 
-/// Bounded draft streaming channel capacity (F-026) so a fast streaming model
-/// cannot accumulate unbounded chunks in memory ahead of a slow event queue.
+/// Bounded draft streaming channel capacity so a fast streaming model cannot
+/// accumulate unbounded chunks in memory ahead of a slow event queue.
 const DRAFT_CHANNEL_CAPACITY: usize = 64;
 
 /// An [`AgentExecutor`] that answers each message by running a [`ToolLoop`].
@@ -50,23 +50,23 @@ const DRAFT_CHANNEL_CAPACITY: usize = 64;
 /// extension (`a2a_protocol_extensions::failure`): `transient` when the model
 /// provider may come back (HTTP 429, 502, 503 or 504, a timeout, no
 /// connection), `internal` for any other provider failure or a tool that
-/// returned [`ToolError::Fatal`], `budget-exhausted` when the model was
-/// still calling tools at the turn bound, the caller's budget
-/// (`RequestContext::budget`, ADR 0023) ran out (its token usage charged to
-/// the `tokens` meter), or the model hit its output limit before writing
-/// any text, and `policy-refusal` when the provider's content filter
-/// withheld the answer. A final reply with no text is such a run
+/// returned [`ToolError::Fatal`], `budget-exhausted` when the model was still
+/// calling tools at the turn bound, the caller's budget
+/// (`RequestContext::budget`) ran out (its token usage charged to the
+/// `tokens` meter), or the model hit its output limit before writing any
+/// text, and `policy-refusal` when the provider's content filter withheld the
+/// answer. A final reply with no text is such a run
 /// ([`LoopError::EmptyAnswer`]). The status message says which, in words.
-/// Cancellation ends the run at the next turn or call, with nothing
-/// written: the cancel path writes `Canceled`.
+/// Cancellation ends the run at the next turn or call, with nothing written:
+/// the cancel path writes `Canceled`.
 ///
 /// A reply that has text but stopped at the output limit completes the task:
 /// the answer artifact's metadata and the `Completed` status message both
 /// carry [`FINISH_REASON_METADATA_KEY`], so a caller can tell a cut-off
 /// answer from one that ended by itself.
 ///
-/// Each run's call keys are scoped to the task and the message it answers
-/// (ADR 0026): another message to the same task is new work, with new keys.
+/// Each run's call keys are scoped to the task and the message it answers:
+/// another message to the same task is new work, with new keys.
 ///
 /// [`with_drafts`](Self::with_drafts) also streams each turn's text as it
 /// arrives, to an artifact of its own.
@@ -92,11 +92,10 @@ impl ToolLoopExecutor {
 
     /// Reads the turn's steering inbox
     /// ([`RequestContext::inbox`](a2a_protocol_server::RequestContext::inbox)) before each
-    /// model turn, and adds each message's text to the conversation as a
-    /// user turn, so a caller can correct course while the run works (ADR
-    /// 0036). Off by default. Needs a handler built with
-    /// [`with_steering`](a2a_protocol_server::RequestHandlerBuilder::with_steering); without
-    /// one there is no inbox and this does nothing.
+    /// model turn, and adds each message's text to the conversation as a user turn, so a
+    /// caller can correct course while the run works. Off by default. Needs a handler built
+    /// with [`with_steering`](a2a_protocol_server::RequestHandlerBuilder::with_steering);
+    /// without one there is no inbox and this does nothing.
     ///
     /// The text is the sender's: it is user text like the prompt, with the
     /// sender's authority over the task and no more. It cannot cancel the run
@@ -109,17 +108,17 @@ impl ToolLoopExecutor {
         self
     }
 
-    /// Streams each turn's text, as the model sends it, to a draft artifact
-    /// of the turn's own, `draft-1`, `draft-2` and so on
+    /// Streams each turn's text, as the model sends it, to a draft artifact of
+    /// the turn's own, `draft-1`, `draft-2` and so on
     /// ([`draft_artifact_id`](super::draft_artifact_id)), each closed with
     /// `lastChunk` when the next turn starts or the run ends; the answer
-    /// artifact is sent at the end, as without (audit L5). A turn's text is
-    /// known to be the answer only when the turn ends, which is why it is
-    /// not streamed into the answer itself. Needs a model that streams
+    /// artifact is sent at the end, as without. A turn's text is known to be the
+    /// answer only when the turn ends, which is why it is not streamed into the
+    /// answer itself. Needs a model that streams
     /// ([`ToolModel::complete_streaming`](super::ToolModel::complete_streaming);
-    /// [`OpenAiChatModel`](super::OpenAiChatModel) does); with one that
-    /// does not, no draft is sent. Off by default, since the drafts are
-    /// artifacts a client reading every artifact would now see.
+    /// [`OpenAiChatModel`](super::OpenAiChatModel) does); with one that does
+    /// not, no draft is sent. Off by default, since the drafts are artifacts a
+    /// client reading every artifact would now see.
     #[must_use]
     pub const fn with_drafts(mut self) -> Self {
         self.drafts = true;
@@ -308,11 +307,11 @@ const TRUNCATED_NOTE: &str =
     "The answer was cut off at the model's output limit and may be incomplete.";
 
 /// Writes the answer artifact, the trace artifact when a tool ran, and
-/// `Completed`. A reply cut off at the output limit
-/// ([`Answer::truncated`]) is still a completed task, since the text is real
-/// and may be enough, but the answer artifact and the status message both
-/// carry [`FINISH_REASON_METADATA_KEY`], so that a caller can tell it from
-/// an answer that ended on its own (audit M-1).
+/// `Completed`. A reply cut off at the output limit ([`Answer::truncated`])
+/// is still a completed task, since the text is real and may be enough, but
+/// the answer artifact and the status message both carry
+/// [`FINISH_REASON_METADATA_KEY`], so that a caller can tell it from an
+/// answer that ended on its own.
 async fn complete(
     ctx: &RequestContext,
     queue: &dyn EventQueueWriter,
@@ -358,12 +357,11 @@ async fn complete(
         .await
 }
 
-/// Sends the trace of a run that failed, before the failure: the calls it made
-/// have run whatever became of the answer, and a caller that cannot see them
-/// retries with new idempotency keys and runs them again. Since M-1 an empty
-/// final reply after tools fails the task, where it used to complete it with
-/// this trace, and a run that hit the turn bound or its budget never had it
-/// (hostile campaign, wave 2, W2-LIVE-3). Nothing is sent when no call ran.
+/// Sends the trace of a run that failed before emitting the failure: the calls
+/// it made have already executed regardless of the final outcome, and a caller
+/// that cannot see them would retry with new idempotency keys and re-run them.
+/// This covers empty final replies after tool calls as well as runs that hit
+/// their turn or budget limit. Nothing is sent when no call ran.
 async fn send_trace(emit: &EventEmitter<'_>, trace: &Sink) -> A2aResult<()> {
     let lines = trace.take();
     if lines.is_empty() {

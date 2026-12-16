@@ -13,7 +13,7 @@ Linux Foundation / AAIF tooling (`a2aproject/a2a-tck` and
 |------|---------|
 | `tck/sut/` | `a2a-tck-sut` workspace binary serving JSON-RPC, HTTP+JSON, gRPC, and optional WebSocket with the `messageId`-keyed behavior contract expected by `a2aproject/a2a-tck` |
 | `tck/conformance-baseline.json` | Differential baseline of known MUST-level findings (currently empty — 0 open defects) |
-| `tck/scripts/check_conformance.py` | Differential gate enforcing exact baseline match and `--min-graded` floor in `.github/workflows/official-tck.yml` |
+| `tck/scripts/check_conformance.py` | Differential gate enforcing exact baseline match and `--min-graded` floor in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`conformance`) |
 | `tck/scripts/check_a2a_inspector.py` | Headless driver for the official Go `a2aproject/a2a-inspector` (`v1.0.0-alpha.2`, SHA-256 verified) validating card discovery and live exchanges over JSON-RPC, HTTP+JSON, and gRPC |
 | `tck/scripts/grpc_wire_compat.py` | Forward/reverse protobuf wire-compatibility check against the official Python `a2a-sdk` |
 | `tck/fixtures/grpc/` | Golden protobuf binary and ProtoJSON corpus verified by `proto_golden_fixtures` and `grpc_wire_compat.py` |

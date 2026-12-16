@@ -11,25 +11,19 @@ gRPC service definitions for the A2A protocol v1.0.
 (`package lf.a2a.v1`, `service A2AService`): fully-typed messages for all
 11 A2A methods, exactly as published by the specification. This is the
 binding the client speaks and the server serves. Its wire compatibility
-with the official SDKs is checked on every pull request against Python
-(the golden fixtures below) and Go (the `go-sdk-interop` job in `ci.yml`
-runs the a2a-go client against this server, gRPC included, and this
-client against an a2a-go server). The upstream ITK nightly
-(`itk-nightly.yml`, not a merge gate) also pairs this SDK with the JS and
-Java SDKs over gRPC.
+with the official SDKs is checked against Python (golden fixtures below) and Go
+(`scripts/go_sdk_interop.sh` in the `interop` job of `nightly.yml`), while the
+nightly `acts` job in `nightly.yml` pairs this SDK with peer SDKs over gRPC.
 
 Rules for this file:
 
 - It is **never edited** for codegen convenience. It is a byte-for-byte copy
-  of `specification/a2a.proto` from the A2A release named in
-  [`UPSTREAM`](UPSTREAM) (tag, commit and SHA-256; currently **v1.0.1**).
-  The `proto_schema_sync` tests in `a2a-protocol-types` and
-  `scripts/check_proto_copies.sh` (CI, offline) keep this file,
-  `crates/a2a-protocol-types/proto/a2a_v1/`, and
-  `docs/implementation/a2a.proto` identical, the script also holds them to
-  the pinned hash, and
-  `scripts/check_a2a_proto_upstream.sh` (`official-tck.yml`, online) fails
-  when a newer A2A release changes the file.
+  of `specification/a2a.proto` from the upstream A2A revision named in
+  [`UPSTREAM`](UPSTREAM). The `proto_schema_sync` tests in
+  `a2a-protocol-types` and `scripts/check_proto_copies.sh` (CI, offline) keep
+  `proto/a2a_v1/` and `crates/a2a-protocol-types/proto/a2a_v1/` byte-identical
+  and verify the pinned SHA-256 hash; `scripts/check_a2a_proto_upstream.sh`
+  (`nightly.yml` `interop`, online) alerts when upstream changes the file.
 - Until 2026-10-10 every copy here was A2A **v1.0.0**'s text. v1.0.1
   (2026-05-28) changed only comments, but they are the normative `tenant`
   rules, and nothing compared the copies with upstream, so the drift went

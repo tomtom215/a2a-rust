@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What the step journal does when a write fails or arrives late (adversarial
-//! review S1, 2026-11-12): the call it was to record does not run, and a writer
-//! that lost its claim cannot overwrite newer progress.
+//! What the step journal does when a write fails or arrives late: the call it
+//! was to record does not run, and a writer that lost its claim cannot
+//! overwrite newer progress.
 
 use super::journal::{KEY, journal, looped, model_fails, one_transfer, run_keyed};
 use super::strict::mutating;

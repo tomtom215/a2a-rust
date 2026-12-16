@@ -45,15 +45,15 @@ impl RequestHandler {
     /// One in-flight executor is waited for rather than refused, by
     /// [`Self::wait_for_parked_turn`], which the caller runs first under the
     /// same lock: one whose latest state parked the task at `input-required`
-    /// or `auth-required` (N21). The client has been told to answer, and may
-    /// do so before the executor's future has returned and released its
-    /// token — a blocking response returns on the interrupted state, and a
-    /// stream delivers it, without waiting for that. Refusing that
-    /// continuation with "wait for input-required" contradicted the state
-    /// the client had just been sent. An executor still running past that
-    /// wait's bound is refused here, so two executors never run for one
-    /// task. The turn is marked parked before the interrupted state is
-    /// broadcast, so a client answering that state finds it parked.
+    /// or `auth-required`. The client has been told to answer, and may do so
+    /// before the executor's future has returned and released its token — a
+    /// blocking response returns on the interrupted state, and a stream
+    /// delivers it, without waiting for that. Refusing that continuation with
+    /// "wait for input-required" contradicted the state the client had just
+    /// been sent. An executor still running past that wait's bound is refused
+    /// here, so two executors never run for one task. The turn is marked
+    /// parked before the interrupted state is broadcast, so a client
+    /// answering that state finds it parked.
     ///
     /// # Errors
     ///
@@ -262,8 +262,7 @@ impl RequestHandler {
     ///
     /// The task read with its position comes back too, when the store reports
     /// one: a continuation's save is built from it and records that position
-    /// (since 2026-10-20, [`LeaseRead`]), which is never past the number
-    /// returned here.
+    /// ([`LeaseRead`]), which is never past the number returned here.
     async fn resume_after(
         &self,
         task_id: &TaskId,
@@ -297,7 +296,7 @@ impl RequestHandler {
 
 impl RequestHandler {
     /// The refusal of a stream past the server's concurrent-stream cap,
-    /// counted with its cause (audit H11).
+    /// counted with its cause.
     fn stream_cap_refusal(&self) -> ServerError {
         self.metrics
             .on_refusal(crate::metrics::control::refusal::STREAM_CAP);
@@ -316,7 +315,7 @@ impl RequestHandler {
 /// It is at lease time, before the executor runs and with the queue just
 /// destroyed: nothing ran, so a store that is only unavailable for now is
 /// answered as a new task's send is in the same blip, 503 with `Retry-After`,
-/// not a 500 that says retrying will not help (audit D-16).
+/// not a 500 that says retrying will not help.
 fn unreadable_log(
     metrics: &dyn crate::metrics::Metrics,
     task_id: &TaskId,
@@ -509,8 +508,8 @@ mod tests {
 
     /// A store that is only unavailable for now (a busy database, a pool at
     /// its limit) refuses the continuation as it refuses a new task in the
-    /// same blip: 503 with `Retry-After`, not 500 (audit D-16). The task
-    /// still is not renumbered and nothing is left behind.
+    /// same blip: 503 with `Retry-After`, not 500. The task still is not
+    /// renumbered and nothing is left behind.
     #[tokio::test]
     async fn an_unavailable_store_refuses_the_lease_as_overloaded() {
         let refusals = Arc::new(Refusals::default());

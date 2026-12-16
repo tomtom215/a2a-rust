@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Reading a key without taking it (audit E-F24).
+//! Reading a key without taking it.
 
 use super::*;
 
@@ -76,9 +76,9 @@ async fn a_key_this_message_holds_names_the_task_it_holds() {
     );
 }
 
-/// A key this message id holds for another request is not read as its
-/// retry: the read compares what the send asks for, as the claim does
-/// (X4-13), and the request the key was claimed for still is a retry.
+/// A key this message id holds for another request is not read as its retry:
+/// the read compares what the send asks for, as the claim does, and the
+/// request the key was claimed for still is a retry.
 #[tokio::test]
 async fn a_key_this_message_id_holds_for_another_request_is_refused() {
     let handler = handler_over_memory();
@@ -129,7 +129,7 @@ async fn a_key_this_message_id_holds_for_another_request_is_refused() {
 
 /// Over a store with one key space, a key held in one authorization scope is
 /// not another scope's retry: the same key and message id from another caller
-/// is refused, not answered with the first caller's task (X4-13).
+/// is refused, not answered with the first caller's task.
 #[tokio::test]
 async fn a_key_held_in_another_scope_is_not_this_scopes_retry() {
     use crate::store::tenant::TenantContext;

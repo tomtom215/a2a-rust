@@ -10,8 +10,8 @@ impl TelemetryBuilder {
     /// Under `OTEL_METRICS_EXPORTER=prometheus`, binds no listener of its
     /// own: the application serves the text of
     /// [`Telemetry::prometheus`](crate::Telemetry::prometheus) on its own
-    /// port, behind its own authentication and connection limits (audit
-    /// C-16). `OTEL_EXPORTER_PROMETHEUS_HOST` and `_PORT` are then not read.
+    /// port, behind its own authentication and connection limits.
+    /// `OTEL_EXPORTER_PROMETHEUS_HOST` and `_PORT` are then not read.
     #[cfg(feature = "prometheus")]
     #[must_use]
     pub const fn without_prometheus_listener(mut self) -> Self {
@@ -24,8 +24,7 @@ impl TelemetryBuilder {
     /// `process.memory.virtual`, `process.thread.count` and
     /// `process.unix.file_descriptor.count` are reported on Linux, and
     /// `tokio.runtime.worker.count`, `tokio.runtime.task.count` and
-    /// `tokio.runtime.global_queue.depth` for the runtime `build` runs in
-    /// (audit C-13).
+    /// `tokio.runtime.global_queue.depth` for the runtime `build` runs in.
     #[must_use]
     pub const fn without_process_metrics(mut self) -> Self {
         self.process_metrics = false;
@@ -43,8 +42,8 @@ impl TelemetryBuilder {
 
     /// The format `install_subscriber` prints in: text (the default) or one
     /// JSON object per line with `trace_id`, `span_id` and `trace_flags`
-    /// inside a span (audit C-06). Wins over `A2A_LOG_FORMAT` (`json` or
-    /// `text`), which applies when this is not called.
+    /// inside a span. Wins over `A2A_LOG_FORMAT` (`json` or `text`), which
+    /// applies when this is not called.
     #[must_use]
     pub const fn with_console_format(mut self, format: super::super::ConsoleFormat) -> Self {
         self.console_format = Some(format);

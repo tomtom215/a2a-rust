@@ -255,9 +255,9 @@ async fn resolved(addrs: &[&str]) -> A2aResult<Option<Vec<SocketAddr>>> {
     .await
 }
 
-/// A host with several public addresses returns all of them, in the order
-/// the resolver gave them and without repeats, so a caller can fail over.
-/// Until 0.16.0 only the first was returned (audit B-13).
+/// A host with several public addresses returns all of them, in the order the
+/// resolver gave them and without repeats, so a caller can fail over. Until
+/// 0.16.0 only the first was returned.
 #[tokio::test]
 async fn every_public_address_is_returned_in_order_without_repeats() {
     let got = resolved(&[

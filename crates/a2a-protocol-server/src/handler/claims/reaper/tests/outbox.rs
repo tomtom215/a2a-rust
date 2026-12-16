@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! With a push outbox the reaper records the ending it makes, rather than
-//! sending it from its own loop (ADR 0037, audit H14).
+//! sending it from its own loop.
 //!
 //! Recorded, the ending queues behind the rows another event of the same task
 //! still has reserved, so a webhook sees it after the events the dead replica

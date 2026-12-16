@@ -8,7 +8,7 @@
 //! dropped, which is when the caller has finished consuming it. Retries
 //! inside the transport are one call. Named, like the server's span, for the
 //! fully qualified gRPC method, so a call and the server span it caused share
-//! a name on every binding (ADR 0013).
+//! a name on every binding.
 //!
 //! The attributes are the draft OpenTelemetry A2A conventions' `a2a.client`
 //! span (`open-telemetry/semantic-conventions-genai` pull request #195 at

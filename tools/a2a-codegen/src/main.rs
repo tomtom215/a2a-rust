@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Generates `a2a-protocol-types`' public types and the committed `prost`/`tonic`
-//! protobuf modules from `a2a.proto` (ADR 0016).
+//! protobuf modules from `a2a.proto`.
 //!
 //! ```text
 //! a2a-codegen write    # regenerate domain types and prost/tonic lf_a2a_v1.rs modules

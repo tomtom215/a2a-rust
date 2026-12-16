@@ -2,10 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The strict profiles refuse a task store that honours idempotency keys but
-//! keeps only the message id with a key (X4-13): a send reusing a key and a
-//! message id for another request would be answered with the first send's
-//! task. A store that binds what a key was claimed for, or honours no keys,
-//! is not refused for this.
+//! keeps only the message id with a key: a send reusing a key and a message
+//! id for another request would be answered with the first send's task. A
+//! store that binds what a key was claimed for, or honours no keys, is not
+//! refused for this.
 
 use std::future::Future;
 use std::pin::Pin;

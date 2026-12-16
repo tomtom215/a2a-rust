@@ -7,9 +7,9 @@
 //! A client's message is checked when it arrives; what the executor writes
 //! was not. A message with no id or role, an artifact with no id, or a task
 //! in `TASK_STATE_UNSPECIFIED` was stored and served, and over gRPC the last
-//! reads as a task with no state (audit register R36). Checked here, on the
-//! one writer every event passes through before it is persisted or
-//! broadcast, as the artifact-parts check beside it already was.
+//! reads as a task with no state. Checked here, on the one writer every event
+//! passes through before it is persisted or broadcast, as the artifact-parts
+//! check beside it already was.
 
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -25,10 +25,9 @@ use crate::portable::inexact_number;
 /// task snapshot's status, artifacts and history; or when a message or
 /// artifact carries malformed provenance.
 ///
-/// The REQUIRED fields are checked by
-/// [`a2a_protocol_types::required::check_event`], which moved to the types
-/// crate on 2026-10-23 so that a client holds what it receives to the same
-/// rules (it had none).
+/// REQUIRED fields are validated by
+/// [`a2a_protocol_types::required::check_event`], shared with the client
+/// crate so both sides enforce the same rules.
 ///
 /// # Errors
 ///
@@ -76,18 +75,18 @@ pub(super) fn check_required_fields(event: &StreamResponse) -> A2aResult<()> {
 }
 
 /// Refuses content whose provenance key (`a2a-rust.com/provenance`) holds
-/// something that is not provenance: a server that signs what it serves
-/// (ADR 0027) could sign it on no read, so the task would be unreadable.
+/// something that is not provenance: a server that signs what it serves could
+/// sign it on no read, so the task would be unreadable.
 fn check_provenance<C: a2a_protocol_extensions::provenance::Content>(content: &C) -> A2aResult<()> {
     a2a_protocol_extensions::provenance::provenance_of(content).map(drop)
 }
 
 /// Refuses `event` when it holds what the gRPC binding cannot carry (spec §4:
-/// every binding MUST represent the same thing): an integer beyond ±2^53, or
-/// a `metadata` that is not a JSON object. (`PartContent::Raw(Bytes)` enforces
+/// every binding MUST represent the same thing): an integer beyond ±2^53, or a
+/// `metadata` that is not a JSON object. (`PartContent::Raw(Bytes)` enforces
 /// valid binary bytes and canonical padded base64 JSON serialization at the
 /// type boundary.) A client's message is held to the same rules when it
-/// arrives (audit register R64: an executor's events were not).
+/// arrives.
 ///
 /// # Errors
 ///

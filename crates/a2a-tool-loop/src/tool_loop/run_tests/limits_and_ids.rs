@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Call ids that name one call each, and a run whose bytes are bounded
-//! (adversarial review N08 and N09, 2026-11-13).
+//! Call ids that name one call each, and a run whose bytes are bounded.
 
 use super::journal::{KEY, journal, looped, run_keyed};
 use super::*;

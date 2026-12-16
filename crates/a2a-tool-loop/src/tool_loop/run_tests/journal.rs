@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The step journal and approvals bound to a call (adversarial review S1, S7,
-//! 2026-11-12): a run begun again resumes, what it was begun with is pinned, a
-//! call is recorded before it runs, and a call that needs approval waits for a
-//! decision on exactly that call.
+//! The step journal and approvals bound to a call: a run begun again resumes,
+//! what it was begun with is pinned, a call is recorded before it runs, and a
+//! call that needs approval waits for a decision on exactly that call.
 
 use super::strict::mutating;
 use super::*;

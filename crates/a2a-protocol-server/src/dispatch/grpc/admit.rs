@@ -2,22 +2,18 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What every gRPC method does before its call runs: read the metadata —
-//! refusing an unsupported `A2A-Version` — and convert the request. A
-//! request refused here never reaches the handler or the call's span, so it
-//! is recorded in `rpc.server.call.duration` here, with the status it was
+//! refusing an unsupported `A2A-Version` — and convert the request. A request
+//! refused here never reaches the handler or the call's span, so it is
+//! recorded in `rpc.server.call.duration` here, with the status it was
 //! answered with, as the JSON-RPC binding records the requests it refuses
-//! before routing (ADR 0013). Until 2026-10-20 these refusals were recorded
-//! nowhere.
+//! before routing.
 //!
-//! A request that does not convert is admitted before it is refused: until
-//! 2026-10-20 it was answered `INVALID_ARGUMENT` naming the field to a
-//! caller with no credential, where a well-formed request was refused
-//! `UNAUTHENTICATED` (`docs/handoff.md`, "Open engineering"). It now gets
-//! the interceptor chain's refusal, and `INVALID_ARGUMENT` only when the
-//! chain admits it (`RequestHandler::admit_unreadable`). The version check
-//! still comes first: §3.6.2 makes the version the semantics the request is
-//! read with, and it refuses a well-formed request alike. So does a message
-//! tonic cannot decode at all, which never reaches this service.
+//! Requests that fail protobuf-to-domain conversion are admitted through the
+//! interceptor chain before returning `INVALID_ARGUMENT`
+//! (`RequestHandler::admit_unreadable`), ensuring unauthenticated callers
+//! receive `UNAUTHENTICATED` rather than field-validation errors. The
+//! `A2A-Version` check (SPEC §3.6.2) and wire-level protobuf decoding still
+//! run first.
 
 use std::collections::HashMap;
 use std::time::Instant;

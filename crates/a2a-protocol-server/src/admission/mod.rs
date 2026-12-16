@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! An opt-in admission gate for sends: a capacity, slots reserved per
-//! tenant, a bounded wait, priority classes and weighted fairness, all set by
-//! the server (audit H9, ADR 0045).
+//! An opt-in admission gate for sends: a capacity, slots reserved per tenant,
+//! a bounded wait, priority classes and weighted fairness, all set by the
+//! server.
 //!
 //! Without one, which is the default, a send the server has no room for is
 //! refused at once with `Overloaded` (503 with `Retry-After`). With one:

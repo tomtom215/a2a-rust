@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Process and Tokio runtime metrics (audit C-13).
+//! Process and Tokio runtime metrics.
 //!
 //! When metrics are exported, `Telemetry` reports the process's own health
 //! under the semantic conventions' process metrics

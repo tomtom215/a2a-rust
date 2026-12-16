@@ -147,7 +147,7 @@ async fn contract(journal: &dyn StepJournal) {
     lifecycle(journal).await;
 }
 
-/// Who a run is for, and how long it is kept (N07).
+/// Who a run is for, and how long it is kept.
 async fn lifecycle(journal: &dyn StepJournal) {
     let tag = uuid::Uuid::new_v4().simple().to_string();
     let (alice, bob) = (format!("alice-{tag}"), format!("bob-{tag}"));
@@ -350,7 +350,7 @@ async fn the_postgres_journal_keeps_the_contract() {
 }
 
 /// The checkpoint limit admits a body of exactly its size and refuses one
-/// byte more (N09).
+/// byte more.
 #[tokio::test]
 async fn a_checkpoint_exactly_at_the_limit_is_written() {
     let cp = checkpoint(1);

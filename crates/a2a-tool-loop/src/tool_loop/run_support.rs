@@ -4,7 +4,7 @@
 //! What a run of the loop asks of its budget and of a call's arguments: the
 //! bound checked before a turn, the usage charged after one, and the
 //! arguments a [`Tool`](super::Tool) is given. Free functions, kept out of
-//! `run.rs` (the 500-line ratchet) so the loop itself stays in one file.
+//! `run.rs` so the loop itself stays in one file.
 
 use a2a_protocol_extensions::budget::{BudgetHandle, Exhausted, TOKENS_METER};
 use serde_json::Value;
@@ -137,7 +137,7 @@ pub(super) fn limit_calls(
 /// Gives each of `calls` that has no id one, `call-<turn>-<position>`, so its
 /// result can be matched to it: one that no other call of the reply and no
 /// call earlier in the run has (a suffix `-<n>` when a provider already used
-/// that name; adversarial review N08, 2026-11-13).
+/// that name).
 pub(super) fn give_ids(calls: &mut [ToolCall], turn: usize, earlier: &[super::model::ChatMessage]) {
     let mut taken: std::collections::HashSet<String> = calls
         .iter()
@@ -163,10 +163,10 @@ pub(super) fn give_ids(calls: &mut [ToolCall], turn: usize, earlier: &[super::mo
     }
 }
 
-/// The first id two of `calls` share. A reply like that is refused before
-/// any of its calls runs: each result goes back under its call's id, and two
+/// The first id two of `calls` share. A reply like that is refused before any
+/// of its calls runs: each result goes back under its call's id, and two
 /// results under one id cannot be told apart, by the provider or by the
-/// journal on resume (N08).
+/// journal on resume.
 pub(super) fn repeated_id(calls: &[ToolCall]) -> Option<String> {
     let mut seen = std::collections::HashSet::new();
     calls

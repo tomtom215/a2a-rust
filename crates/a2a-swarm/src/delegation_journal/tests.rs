@@ -205,8 +205,7 @@ async fn postgres_keeps_the_contract() {
 }
 
 /// The SQLite journal keeps the contract, and what the trait cannot show: a
-/// settled record keeps its first outcome and stops changing (audit
-/// NEW-h-s0-4).
+/// settled record keeps its first outcome and stops changing.
 #[cfg(feature = "sqlite")]
 #[tokio::test]
 async fn sqlite_keeps_the_contract() {

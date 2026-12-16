@@ -11,7 +11,7 @@
 //! comma-separated hosts, domain suffixes, CIDR ranges, `*`), with Go's
 //! dialect on top: `*.example.com` is a domain suffix, and an entry with a
 //! port is said to exempt nothing rather than ignored in silence. Loopback is
-//! exempt unless `A2A_PROXY_LOOPBACK` is a yes (audit NEW-b-2, B-23).
+//! exempt unless `A2A_PROXY_LOOPBACK` is a yes.
 //!
 //! A variable that is empty or holds only blanks is unset: the next name is
 //! read (`HTTPS_PROXY=" "` with `https_proxy` set uses `https_proxy`). Until
@@ -50,8 +50,8 @@ fn unbracketed(no_proxy: &str) -> String {
 /// for it: this machine. A blanket `HTTP_PROXY` is the normal state of a
 /// corporate laptop, and the SDK allows plaintext only to loopback, so a
 /// loopback token endpoint's client secret, or a credentialed local agent's
-/// bearer token, would otherwise be handed to the proxy in the clear
-/// (audit NEW-b-2, B-23; Go's `net/http` exempts the same names).
+/// bearer token, would otherwise be handed to the proxy in the clear (Go's
+/// `net/http` exempts the same names).
 const LOOPBACK: &str = "localhost,127.0.0.0/8,::1";
 
 /// Whether `value` (of `A2A_PROXY_LOOPBACK`) turns the loopback exemption off.

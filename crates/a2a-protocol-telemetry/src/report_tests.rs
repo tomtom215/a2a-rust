@@ -240,9 +240,9 @@ fn a_schemeless_http_endpoint_is_refused_with_what_to_write() {
 
 /// `init` keeps the specification's default — every signal, to `localhost`
 /// when nothing names an endpoint — and `init_where_configured` builds only
-/// what the environment points somewhere (audit G-14). Both read the process
-/// environment, so the check runs in a child with every `OTEL_*` variable
-/// removed: writing the environment is `unsafe` in edition 2024.
+/// what the environment points somewhere. Both read the process environment,
+/// so the check runs in a child with every `OTEL_*` variable removed: writing
+/// the environment is `unsafe` in edition 2024.
 #[test]
 fn init_exports_by_default_and_init_where_configured_only_where_pointed() {
     if std::env::var_os("A2A_TELEMETRY_INIT_CHILD").is_some() {
@@ -292,7 +292,7 @@ fn init_exports_by_default_and_init_where_configured_only_where_pointed() {
 }
 
 /// `A2A_LOG_FORMAT` chooses the console format unless the code does, and a
-/// value it does not know is a notice, not an error (audit C-06, F3).
+/// value it does not know is a notice, not an error.
 #[test]
 fn the_console_format_comes_from_the_code_then_the_variable() {
     let off = [

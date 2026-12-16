@@ -3,7 +3,7 @@
 
 //! The connector every outbound HTTP client of the client and server crates
 //! dials through, by the [`proxy`](crate::proxy) rules. It was run live
-//! through Squid 6.13 (open, denying, and requiring a login; 2026-10-28):
+//! through Squid 6.13 (open, denying, and requiring a login):
 //!
 //! - `https://` destination, `http://` proxy: an `HTTP CONNECT` tunnel, TLS
 //!   inside it, so the destination's certificate is verified end to end;
@@ -18,9 +18,9 @@
 //!
 //! The connector is generic over the resolver of its TCP connector
 //! (`HttpConnector<R>`). The server's resolves through pins, so a webhook's
-//! host answers only the addresses that were checked (audit D-13, SEC-13);
-//! the client's bounds each lookup by the connect timeout (audit B-28). The
-//! proxy's own name goes through the same resolver, unpinned.
+//! host answers only the addresses that were checked; the client's bounds
+//! each lookup by the connect timeout. The proxy's own name goes through the
+//! same resolver, unpinned.
 
 use std::future::Future;
 use std::net::SocketAddr;

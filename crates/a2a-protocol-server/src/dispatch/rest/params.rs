@@ -4,13 +4,10 @@
 //! Reading a request's params on the HTTP+JSON binding, which happens
 //! before the handler — and so before the interceptor chain — sees the call.
 //!
-//! Until 2026-10-20 a request whose body was not JSON, whose body did not
-//! fit the method's params, or whose query held a value that did not parse,
-//! was answered `400` there and then, so a caller with no credential learned
-//! which field it got wrong where a well-formed request would have been
-//! refused `401` (`docs/handoff.md`, "Open engineering"; JSON-RPC was fixed
-//! the same way that day, `handler/unreadable.rs`). Such a request is now
-//! admitted first, and answered its `400` only when the chain admits it.
+//! Requests with malformed JSON bodies, invalid method parameters, or
+//! unparseable query values are admitted through the interceptor chain before
+//! returning `400`, ensuring unauthenticated callers receive `401` rather
+//! than field-validation errors.
 //!
 //! What still comes first is what decides how, or whether, to read the
 //! request at all: the body's size cap (`413`) and read timeout (`408`)
@@ -47,7 +44,7 @@ pub struct Unreadable {
 
 impl Unreadable {
     /// A body that is not JSON: a `400`, invalid params, with its
-    /// `INVALID_PARAMS` `ErrorInfo` (ADR 0049).
+    /// `INVALID_PARAMS` `ErrorInfo`.
     pub fn not_json(err: &serde_json::Error) -> Self {
         let error = ServerError::InvalidParams(err.to_string());
         Self {

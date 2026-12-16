@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering messages in SQLite (ADR 0036): the table, and the statements that
-//! hand a message to the replica holding a claim. Processes share the file
-//! only on one host, and SQLite has no notification, so a handler finds a
-//! message at its next look, every turn-claim renewal interval.
+//! Steering messages in SQLite: the table, and the statements that hand a
+//! message to the replica holding a claim. Processes share the file only on
+//! one host, and SQLite has no notification, so a handler finds a message at
+//! its next look, every turn-claim renewal interval.
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use sqlx::sqlite::SqlitePool;

@@ -158,9 +158,9 @@ impl StoreData {
     /// Whether a write of `id` must be refused because the store is at
     /// `max_capacity` and holds nothing that eviction may remove: `id` is new,
     /// the store is full, and every task in it is parked waiting for input or
-    /// authorization (audit D-18). A parked task is a person's pending
-    /// decision, and capacity eviction does not remove one, unless it has sat
-    /// parked since `cutoff` ([`TaskStoreConfig::parked_task_ttl`]).
+    /// authorization. A parked task is a person's pending decision, and
+    /// capacity eviction does not remove one, unless it has sat parked since
+    /// `cutoff` ([`TaskStoreConfig::parked_task_ttl`]).
     ///
     /// The scan stops at the first task that is not parked or has expired, so
     /// a store with almost any other task in it answers at once; it walks the

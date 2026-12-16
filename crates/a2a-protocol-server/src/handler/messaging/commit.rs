@@ -28,10 +28,10 @@ impl RequestHandler {
     ///
     /// The slot is taken first: a refused request must not cost the tenant
     /// the very resources the limit protects. The admission gate's slot, when
-    /// there is a gate (ADR 0045), is taken once the request is valid, and
-    /// before any side effect. Both permits are moved into the spawned
-    /// executor and released when that task ends, however it ends — which is
-    /// why the commit is this method's tail expression.
+    /// there is a gate, is taken once the request is valid, and before any
+    /// side effect. Both permits are moved into the spawned executor and
+    /// released when that task ends, however it ends — which is why the
+    /// commit is this method's tail expression.
     pub(super) async fn validate_and_commit(
         &self,
         mut params: MessageSendParams,

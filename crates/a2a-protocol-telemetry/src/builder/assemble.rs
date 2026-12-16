@@ -164,8 +164,8 @@ impl TelemetryBuilder {
     }
 
     /// Notes on what the upstream crates read for themselves and would warn
-    /// about into no subscriber (audit NEW-c-3), for the signals that build
-    /// what reads each variable.
+    /// about into no subscriber, for the signals that build what reads each
+    /// variable.
     fn note_upstream(&self, chosen: &[Selection; 3]) {
         if chosen[0].any() {
             upstream::note_sampler(&*self.env, &self.notes);

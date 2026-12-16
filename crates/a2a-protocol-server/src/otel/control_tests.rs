@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The control plane's instruments and the opt-in dimensions (audit H11):
-//! bounded label values, off by default, an allow-list with `_OTHER`.
+//! The control plane's instruments and the opt-in dimensions: bounded label
+//! values, off by default, an allow-list with `_OTHER`.
 
 use std::sync::Arc;
 use std::time::Duration;

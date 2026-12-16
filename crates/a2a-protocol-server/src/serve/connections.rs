@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The connection statistics the HTTP servers report through
-//! [`Metrics::on_connection_pool_stats`] (audit O10).
+//! [`Metrics::on_connection_pool_stats`].
 //!
 //! The callback, the [`ConnectionPoolStats`] it carries and the four
 //! `a2a.server.pool.*` instruments the book catalogues all existed, and
