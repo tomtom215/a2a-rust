@@ -153,7 +153,7 @@ fn from_accept(accept: &str) -> Option<ResponseMediaType> {
 
 /// Whether an `Accept` header asks for `text/event-stream` with a positive
 /// weight. A range whose `q` is zero or malformed does not ask for it.
-fn asks_for_event_stream(accept: &str) -> bool {
+pub(crate) fn asks_for_event_stream(accept: &str) -> bool {
     accept.split(',').any(|range| {
         let mut parts = range.split(';');
         let ty = parts.next().unwrap_or("").trim();

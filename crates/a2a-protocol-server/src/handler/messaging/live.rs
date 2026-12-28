@@ -5,7 +5,7 @@
 //!
 //! Covers both native duplex transports (gRPC, WebSocket) and HTTP bindings
 //! (JSON-RPC `SendLiveMessage`, HTTP+JSON `POST /message:live`, Axum) where a
-//! call's `StreamRequest` payload determines whether it opens a downlink or
+//! call's payload and `Accept` field determine whether it opens a downlink or
 //! acts as an uplink delivering input to an existing task.
 
 use std::collections::HashMap;
@@ -54,7 +54,7 @@ pub enum LiveOpenResult {
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum LiveHttpResult {
-    /// Downlink SSE stream (`subscribe` or task-creating `request`).
+    /// Downlink SSE stream for a subscription, a new task or a continuation.
     Stream(InMemoryQueueReader),
     /// Single `StreamResponse` (`task` acknowledgement or caller-only `error`
     /// for an uplink or unrecognized payload).
@@ -651,7 +651,8 @@ impl RequestHandler {
     ///
     /// - `subscribe` -> SSE downlink
     /// - `request` naming no task -> SSE downlink
-    /// - `request` naming a task -> uplink returning a single `StreamResponse`
+    /// - `request` naming a task and accepting SSE -> continuation downlink
+    /// - other `request` naming a task -> uplink returning one acknowledgement
     ///   (`task` or `error`)
     /// - empty/unrecognized payload -> single `StreamResponse::Error`
     ///
@@ -703,7 +704,14 @@ impl RequestHandler {
                 if params.tenant.is_none() {
                     params.tenant = tenant;
                 }
-                if request_names_task(&params) {
+                // §3.1.12 permits opening a stream on an existing task.
+                // A task ID alone cannot distinguish that from a later
+                // short-lived input. Only an explicit, positive SSE range
+                // requests the downlink, even if JSON errors are accepted.
+                let wants_stream = headers.and_then(|h| h.get("accept")).is_some_and(|accept| {
+                    crate::dispatch::rest::media_type::asks_for_event_stream(accept)
+                });
+                if request_names_task(&params) && !wants_stream {
                     self.handle_http_live_uplink(*params, headers).await
                 } else {
                     let (_task_id, reader) = self.send_message_for_live(*params, headers).await?;

@@ -568,6 +568,49 @@ async fn user_artifacts_capability_validation_and_role_preservation_in_memory_an
 
 // ── Pillar 7: SendLiveMessage across gRPC, WebSocket, JSON-RPC, REST, Axum ───
 
+/// ACTS STREAM-LIVE-014. An opening with a task ID and an explicit SSE
+/// Accept header streams the continued task. Later inputs still get one ack.
+async fn assert_live_continuation(client: &a2a_protocol_client::A2aClient, label: &str) {
+    let SendMessageResponse::Task(parked) = client
+        .send_message(MessageSendParams::new(Message::user_text(
+            format!("{label}-park"),
+            "two-turn",
+        )))
+        .await
+        .expect(label)
+    else {
+        panic!("{label}: expected parked task");
+    };
+    assert_eq!(parked.status.state, TaskState::InputRequired);
+    let mut input = Message::user_text(format!("{label}-continue"), "done");
+    input.task_id = Some(parked.id.clone());
+    input.context_id = Some(parked.context_id);
+    let mut exchange = client
+        .send_live_message(StreamRequest::request(MessageSendParams::new(input)))
+        .await
+        .expect(label);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let first = exchange.next().await.unwrap().unwrap();
+        assert!(
+            matches!(first, StreamResponse::Task(ref t) if t.id == parked.id),
+            "{label}: {first:?}"
+        );
+        let mut completed = false;
+        while let Some(event) = exchange.next().await {
+            if let StreamResponse::StatusUpdate(status) = event.unwrap() {
+                assert_eq!(status.task_id, parked.id);
+                completed |= status.status.state == TaskState::Completed;
+            }
+        }
+        assert!(
+            completed,
+            "{label}: expected a completion event after the snapshot"
+        );
+    })
+    .await
+    .expect("live continuation must close");
+}
+
 #[tokio::test]
 async fn send_live_message_full_duplex_grpc_and_ws_and_http_pr2592() {
     let handler = Arc::new(
@@ -821,6 +864,8 @@ async fn send_live_message_full_duplex_grpc_and_ws_and_http_pr2592() {
                 .unwrap(),
         ),
     ] {
+        assert_live_continuation(&client, label).await;
+
         let empty_http_req: StreamRequest =
             serde_json::from_value(serde_json::json!({"futureUnknownKind": {}})).unwrap();
         let mut empty_sess = client.send_live_message(empty_http_req).await.expect(label);
