@@ -726,7 +726,7 @@ impl TaskRepository for PartitionStore {
     {
         Box::pin(async move {
             let mut parked_snapshot = Vec::new();
-            for shard_lock in &self.shards {
+            for shard_lock in self.shards.as_ref() {
                 let data = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
                 for (id, entry) in &data.entries {
                     if entry.task.status.state.is_interrupted() {

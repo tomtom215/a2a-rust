@@ -273,7 +273,7 @@ impl ShardedBuckets {
 
     fn cleanup_stale(&self, current_window: u32) -> usize {
         let mut total_removed = 0;
-        for shard_lock in &self.shards {
+        for shard_lock in self.shards.as_ref() {
             // Fast empty skip under a brief read lock avoids taking a write
             // lock on unused shards.
             if shard_lock

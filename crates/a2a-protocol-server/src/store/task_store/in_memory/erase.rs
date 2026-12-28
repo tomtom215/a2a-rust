@@ -18,7 +18,7 @@ impl PartitionStore {
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(crate) async fn erase_all(&self) -> u64 {
         let mut rows = 0u64;
-        for shard_lock in &self.shards {
+        for shard_lock in self.shards.as_ref() {
             let mut data = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
             let ids: Vec<TaskId> = data.entries.keys().cloned().collect();
             for id in ids {
@@ -27,7 +27,7 @@ impl PartitionStore {
                 }
             }
         }
-        for idem_lock in &self.idempotency {
+        for idem_lock in self.idempotency.as_ref() {
             let mut idem = idem_lock.write().unwrap_or_else(PoisonError::into_inner);
             let count = idem.len();
             if count > 0 {
@@ -44,7 +44,7 @@ impl PartitionStore {
     #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub(crate) async fn all_tasks(&self) -> Vec<a2a_protocol_types::task::Task> {
         let mut tasks = Vec::new();
-        for shard_lock in &self.shards {
+        for shard_lock in self.shards.as_ref() {
             let data = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
             tasks.extend(data.entries.values().map(|e| e.task.clone()));
         }

@@ -203,7 +203,7 @@ impl PartitionStore {
         if let Some(ttl) = self.config.task_ttl.filter(|_| passes.ttl) {
             let now = Instant::now();
             if let Some(cutoff) = now.checked_sub(ttl) {
-                for shard_lock in &self.shards {
+                for shard_lock in self.shards.as_ref() {
                     let mut shard = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
                     let expired: Vec<TaskId> = shard
                         .expiry_index
@@ -227,7 +227,7 @@ impl PartitionStore {
             let now = Instant::now();
             if let Some(cutoff) = now.checked_sub(ttl) {
                 let mut total_expired_parked = 0u64;
-                for shard_lock in &self.shards {
+                for shard_lock in self.shards.as_ref() {
                     let mut shard = shard_lock.write().unwrap_or_else(PoisonError::into_inner);
                     let expired: Vec<TaskId> = shard
                         .expiry_index
@@ -265,7 +265,7 @@ impl PartitionStore {
 
         if let Some(key_ttl) = self.config.idempotency_key_ttl.filter(|_| passes.ttl) {
             let now = Instant::now();
-            for idem_lock in &self.idempotency {
+            for idem_lock in self.idempotency.as_ref() {
                 let mut idem = idem_lock.write().unwrap_or_else(PoisonError::into_inner);
                 let before = idem.len();
                 idem.retain(|_, (_, _, claimed_at, _, _)| {

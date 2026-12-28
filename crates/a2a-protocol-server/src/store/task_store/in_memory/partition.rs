@@ -316,7 +316,7 @@ impl PartitionStore {
             return false;
         }
         let mut saw_any = false;
-        for shard_lock in &self.shards {
+        for shard_lock in self.shards.as_ref() {
             let shard = shard_lock.read().unwrap_or_else(PoisonError::into_inner);
             for entry in shard.entries.values() {
                 saw_any = true;
@@ -630,7 +630,7 @@ impl PartitionStore {
 
         // Sweep expired pending/TTL keys across all shards (one lock at a time).
         let mut reclaimed = 0;
-        for s_lock in &self.idempotency {
+        for s_lock in self.idempotency.as_ref() {
             let mut s = s_lock.write().unwrap_or_else(PoisonError::into_inner);
             let r = Self::expire_idempotency_in_map(&mut s, self.config.idempotency_key_ttl, now);
             drop(s);
