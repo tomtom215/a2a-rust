@@ -27,6 +27,8 @@ For releases prior to `0.15.0` (`0.2.0` through `0.14.1`), see the
 - A send that loses a turn and observes a changed generation now reports
   `TaskGenerationMismatch` before the busy error. Prometheus classifies this
   conflict as a caller error and excludes it from server failure alerts.
+- The tool loop checks cancellation and deadlines before invoking a model or
+  tool, including providers that start work while constructing a future.
 - The nightly schema check now tracks the stable A2A release independently
   of the preview branch used for code generation.
 - Restored Rust 1.94 builds and SQLite-only test compilation. The Linux SSE

@@ -46,6 +46,36 @@ async fn cancellation_between_calls_stops_before_the_next_call() {
     assert_eq!(used.load(Ordering::SeqCst), 0);
 }
 
+/// A policy may finish authorizing just as the caller cancels. Even the
+/// synchronous part of `Tool::call` must stay behind the cancellation check.
+#[tokio::test]
+async fn cancellation_during_authorization_prevents_tool_invocation() {
+    use crate::tool_loop::policy::{PolicyDecision, PolicyRequest, ToolPolicy};
+
+    struct CancelOnAllow(CancellationToken);
+    impl ToolPolicy for CancelOnAllow {
+        fn authorize<'a>(
+            &'a self,
+            _request: &'a PolicyRequest<'a>,
+        ) -> Pin<Box<dyn Future<Output = PolicyDecision> + Send + 'a>> {
+            self.0.cancel();
+            Box::pin(std::future::ready(PolicyDecision::Allow))
+        }
+    }
+
+    let cancel = CancellationToken::new();
+    let (tool, used) = TestTool::new("write", |_| Ok("done".to_owned()));
+    let (model, _) = Scripted::new(vec![calls(vec![call("c1", "write", "{}")])]);
+    let tool_loop =
+        ToolLoop::new(model, tools(vec![tool])).with_policy(CancelOnAllow(cancel.clone()));
+    assert_eq!(
+        tool_loop.run("go", &cancel).await.unwrap_err(),
+        LoopError::Cancelled
+    );
+    assert!(cancel.is_cancelled());
+    assert_eq!(used.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn an_already_cancelled_run_asks_the_model_nothing() {
     let cancel = CancellationToken::new();

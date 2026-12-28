@@ -25,13 +25,14 @@ pub(super) fn remaining_time(
     }
 }
 
-/// Runs `fut` inside `span`, abandoning it promptly if `cancel` fires or
-/// `budget`'s wall-clock deadline expires.
+/// Start the operation inside `span` only when the cancellation and deadline
+/// checks permit it. A provider may do work while constructing its future,
+/// so defer even that step until the operation is polled.
 pub(super) async fn within_budget<F, T>(
     cancel: &CancellationToken,
     budget: Option<&BudgetHandle>,
     span: &crate::telemetry::GenAiSpan,
-    fut: F,
+    start: impl FnOnce() -> F,
 ) -> Result<T, LoopError>
 where
     F: std::future::Future<Output = T>,
@@ -39,6 +40,7 @@ where
     if cancel.is_cancelled() {
         return Err(LoopError::Cancelled);
     }
+    let fut = async move { start().await };
     match remaining_time(budget) {
         Err(err) => {
             span.failed("budget_exhausted");

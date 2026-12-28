@@ -430,15 +430,12 @@ impl ToolLoop {
             self.model.server(),
             &self.meter,
         );
-        let result = super::run_support::within_budget(
-            cancel,
-            budget,
-            &span,
+        let result = super::run_support::within_budget(cancel, budget, &span, || {
             sink.map_or_else(
                 || self.model.complete(request),
                 |sink| self.model.complete_streaming(request, sink),
-            ),
-        )
+            )
+        })
         .await?;
         match result {
             Ok(reply) => {

@@ -214,23 +214,18 @@ impl ToolLoop {
             span.failed("invalid_arguments");
             return Ok((format!("error: {why}"), CallStatus::Failed));
         }
-        if let Some(refused) = crate::tool_loop::run_support::within_budget(
-            cancel,
-            budget,
-            &span,
-            self.decide(call, tool.read_only(), &arguments, scope, origin, &span),
-        )
-        .await?
+        if let Some(refused) =
+            crate::tool_loop::run_support::within_budget(cancel, budget, &span, || {
+                self.decide(call, tool.read_only(), &arguments, scope, origin, &span)
+            })
+            .await?
         {
             return refused;
         }
         let invocation = ToolInvocation::new(arguments, key.clone());
-        let result = crate::tool_loop::run_support::within_budget(
-            cancel,
-            budget,
-            &span,
-            tool.call(invocation),
-        )
+        let result = crate::tool_loop::run_support::within_budget(cancel, budget, &span, || {
+            tool.call(invocation)
+        })
         .await?;
         Self::settled(
             result,

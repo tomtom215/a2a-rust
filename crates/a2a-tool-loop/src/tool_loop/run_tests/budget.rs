@@ -144,6 +144,25 @@ async fn no_turn_starts_past_the_deadline() {
     assert_eq!(err.to_string(), "the budget's deadline has passed");
 }
 
+/// Simulate expiry between the outer loop check and model dispatch. A
+/// provider can start work as soon as `complete` constructs the future.
+#[tokio::test]
+async fn expiry_at_dispatch_prevents_model_invocation() {
+    let (model, seen) = Scripted::new(vec![text("too late")]);
+    let tool_loop = ToolLoop::new(model, ToolSet::new());
+    let expired = BudgetHandle::start(&Budget::new().with_time(Duration::ZERO));
+    let result = tool_loop
+        .turn(
+            ChatRequest::new("", &[], &[]),
+            &CancellationToken::new(),
+            None,
+            Some(&expired),
+        )
+        .await;
+    assert_eq!(result.unwrap_err(), LoopError::Budget(Exhausted::Time));
+    assert!(seen.lock().unwrap().is_empty());
+}
+
 /// A tool that waits for `delay` (or forever when `None`) before answering.
 struct SlowTool {
     name: &'static str,
@@ -179,9 +198,31 @@ impl Tool for SlowTool {
     }
 }
 
+// BudgetHandle reads std::time. Give setup ample real time, then let the
+// paused Tokio clock advance to the timer armed by the operation. Its delay
+// must lie between the remaining real budget and the original grant, plus
+// one timer tick for rounding. A missing timer trips the outer timeout.
+const GRANT: Duration = Duration::from_secs(60);
+
+async fn assert_times_out(tool_loop: &ToolLoop) {
+    let budget = BudgetHandle::start(&Budget::new().with_time(GRANT));
+    let started = tokio::time::Instant::now();
+    let result = tokio::time::timeout(GRANT * 2, run_in(tool_loop, &budget))
+        .await
+        .expect("the operation must stop at its budget deadline");
+    assert_eq!(result.unwrap_err(), LoopError::Budget(Exhausted::Time));
+    let elapsed = started.elapsed();
+    let remaining = budget.remaining_time().unwrap();
+    assert!(!remaining.is_zero(), "test setup exhausted the real budget");
+    assert!(
+        (remaining..=GRANT + Duration::from_millis(1)).contains(&elapsed),
+        "timer fired after {elapsed:?} with {remaining:?} of {GRANT:?} left"
+    );
+}
+
 /// A hanging tool call must be terminated promptly when the run's wall-clock
 /// budget expires instead of outliving the budget.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_hanging_tool_call_is_terminated_when_the_budget_expires() {
     let calls_count = Arc::new(AtomicUsize::new(0));
     let mut set = ToolSet::new();
@@ -196,30 +237,20 @@ async fn a_hanging_tool_call_is_terminated_when_the_budget_expires() {
         text("never reached"),
     ]);
     let tool_loop = ToolLoop::new(model, set);
-    let budget = BudgetHandle::start(&Budget::new().with_time(Duration::from_millis(80)));
-    let started = Instant::now();
-    let result = tokio::time::timeout(Duration::from_secs(2), run_in(&tool_loop, &budget))
-        .await
-        .expect("hanging tool call must terminate promptly when budget expires");
-    assert_eq!(result.unwrap_err(), LoopError::Budget(Exhausted::Time));
+    assert_times_out(&tool_loop).await;
     assert_eq!(calls_count.load(Ordering::SeqCst), 1);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "tool call outlived the 80ms budget: {:?}",
-        started.elapsed()
-    );
 }
 
 /// When a turn asks for multiple tool calls and the first consumes the
 /// remaining wall-clock budget, the second tool call must never start.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn later_tool_calls_do_not_start_after_budget_expires() {
     let first_calls = Arc::new(AtomicUsize::new(0));
     let second_calls = Arc::new(AtomicUsize::new(0));
     let mut set = ToolSet::new();
     set.add(SlowTool {
         name: "first",
-        delay: Some(Duration::from_millis(120)),
+        delay: Some(GRANT * 3),
         calls: Arc::clone(&first_calls),
     })
     .unwrap();
@@ -234,11 +265,7 @@ async fn later_tool_calls_do_not_start_after_budget_expires() {
         text("never reached"),
     ]);
     let tool_loop = ToolLoop::new(model, set);
-    let budget = BudgetHandle::start(&Budget::new().with_time(Duration::from_millis(60)));
-    let result = tokio::time::timeout(Duration::from_secs(2), run_in(&tool_loop, &budget))
-        .await
-        .expect("slow tool call must terminate at budget deadline");
-    assert_eq!(result.unwrap_err(), LoopError::Budget(Exhausted::Time));
+    assert_times_out(&tool_loop).await;
     assert_eq!(first_calls.load(Ordering::SeqCst), 1);
     assert_eq!(
         second_calls.load(Ordering::SeqCst),
@@ -249,19 +276,15 @@ async fn later_tool_calls_do_not_start_after_budget_expires() {
 
 /// A hanging model turn must also terminate promptly when the run's wall-clock
 /// budget expires.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_hanging_model_turn_is_terminated_when_the_budget_expires() {
     let tool_loop = ToolLoop::new(Hanging, ToolSet::new());
-    let budget = BudgetHandle::start(&Budget::new().with_time(Duration::from_millis(80)));
-    let result = tokio::time::timeout(Duration::from_secs(2), run_in(&tool_loop, &budget))
-        .await
-        .expect("hanging model turn must terminate promptly when budget expires");
-    assert_eq!(result.unwrap_err(), LoopError::Budget(Exhausted::Time));
+    assert_times_out(&tool_loop).await;
 }
 
 /// A hanging async `ToolPolicy::authorize` must also terminate promptly when
 /// the run's wall-clock budget expires instead of outliving the budget.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_hanging_policy_authorization_is_terminated_when_the_budget_expires() {
     use crate::tool_loop::policy::{PolicyDecision, PolicyRequest, ToolPolicy};
 
@@ -285,10 +308,6 @@ async fn a_hanging_policy_authorization_is_terminated_when_the_budget_expires() 
         text("never reached"),
     ]);
     let tool_loop = ToolLoop::new(model, tools(vec![status])).with_policy(HangingPolicy);
-    let budget = BudgetHandle::start(&Budget::new().with_time(Duration::from_millis(80)));
-    let result = tokio::time::timeout(Duration::from_secs(1), run_in(&tool_loop, &budget))
-        .await
-        .expect("hanging policy authorization must terminate promptly when budget expires");
-    assert_eq!(result.unwrap_err(), LoopError::Budget(Exhausted::Time));
+    assert_times_out(&tool_loop).await;
     assert_eq!(used.load(Ordering::SeqCst), 0, "tool must never run");
 }
