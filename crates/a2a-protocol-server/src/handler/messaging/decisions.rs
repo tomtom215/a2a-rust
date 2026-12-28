@@ -15,6 +15,26 @@ use super::super::CancellationEntry;
 use super::super::helpers::truncate_history;
 use a2a_protocol_types::task::{Task, TaskView};
 
+/// A2A §3.2.2: compare against each authoritative read of a continuation,
+/// including a fresh read after the context lock was released.
+pub(super) fn check_generation(
+    task: &Task,
+    expected: Option<i64>,
+) -> crate::error::ServerResult<()> {
+    if let Some(expected) = expected
+        && task.generation_value() != expected
+    {
+        return Err(crate::error::ServerError::Protocol(
+            a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                &task.id,
+                expected,
+                task.generation_value(),
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Shapes the history carried by a *send response* (or streaming snapshot)
 /// per `SendMessageConfiguration.historyLength`.
 ///

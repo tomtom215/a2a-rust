@@ -261,8 +261,7 @@ impl RequestHandler {
     ///
     /// # Errors
     ///
-    /// [`ServerError::UnsupportedOperation`] while another turn holds the
-    /// task; the store's error when the claim or the key cannot be read.
+    /// The store's error when the claim or the key cannot be read.
     pub(super) async fn claim_turn(
         &self,
         task_id: &TaskId,
@@ -294,7 +293,7 @@ impl RequestHandler {
             };
             let now = tokio::time::Instant::now();
             if runs_here || now >= deadline {
-                return Err(busy(task_id));
+                return Ok(Waited::Busy);
             }
             tokio::time::sleep(wait.min(deadline - now)).await;
             wait = (wait * 2).min(RETRY_MAX);
@@ -383,6 +382,9 @@ pub(super) enum TurnAttempt {
 
 /// How a wait for a turn ended.
 pub(super) enum Waited {
+    /// Another turn still holds the task. Recheck any generation precondition
+    /// under the context lock before reporting the refusal.
+    Busy,
     /// The turn is this send's: its claim, `None` when the handler takes none.
     Turn(Option<TurnClaim>),
     /// A retry of the send holds its idempotency key: the task that holds it.
@@ -390,7 +392,7 @@ pub(super) enum Waited {
 }
 
 /// The refusal of a send to a task another turn is running.
-fn busy(task_id: &TaskId) -> ServerError {
+pub(super) fn busy(task_id: &TaskId) -> ServerError {
     ServerError::UnsupportedOperation(format!(
         "task {task_id} is already being processed; \
          wait for it to reach input-required or a terminal state before sending again"

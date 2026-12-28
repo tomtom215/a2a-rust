@@ -94,20 +94,13 @@ impl RequestHandler {
         let Some((mut task, local)) = self.running_task(message, task_id).await? else {
             return Ok(None);
         };
-        if let Some(expected) = params
-            .configuration
-            .as_ref()
-            .and_then(|c| c.if_generation_match)
-            && task.generation_value() != expected
-        {
-            return Err(ServerError::Protocol(
-                a2a_protocol_types::error::A2aError::task_generation_mismatch(
-                    task_id,
-                    expected,
-                    task.generation_value(),
-                ),
-            ));
-        }
+        super::decisions::check_generation(
+            &task,
+            params
+                .configuration
+                .as_ref()
+                .and_then(|c| c.if_generation_match),
+        )?;
 
         // The checks a send makes that apply to a message that starts no
         // turn: the job's halt, and the job it names being the task's own.

@@ -155,18 +155,8 @@ impl RequestHandler {
         let stored_task = self
             .settled_task(&task_id, resolution.continues.or(stored_task))
             .await?;
-        if create::continues(&task_id, stored_task.as_ref())
-            && let Some(expected) = if_generation_match
-            && let Some(stored) = stored_task.as_ref()
-            && stored.generation_value() != expected
-        {
-            return Err(crate::error::ServerError::Protocol(
-                a2a_protocol_types::error::A2aError::task_generation_mismatch(
-                    &task_id,
-                    expected,
-                    stored.generation_value(),
-                ),
-            ));
+        if let Some(stored) = stored_task.as_ref().filter(|t| t.id == task_id) {
+            super::decisions::check_generation(stored, if_generation_match)?;
         }
         // A decision is checked against the request pending on the task it
         // continues, before anything is claimed; see `crate::approval`. With
@@ -231,17 +221,6 @@ impl RequestHandler {
             let prior = stored_task
                 .as_ref()
                 .filter(|stored| create::continues(&task_id, Some(stored)));
-            if let (Some(stored), Some(expected)) = (prior, if_generation_match)
-                && stored.generation_value() != expected
-            {
-                return Err(crate::error::ServerError::Protocol(
-                    a2a_protocol_types::error::A2aError::task_generation_mismatch(
-                        &task_id,
-                        expected,
-                        stored.generation_value(),
-                    ),
-                ));
-            }
             let (lineage, record_lineage) =
                 super::super::lineage::of_turn_opt(params.message.as_ref(), prior, &context_id)?;
             // A halted tenant, job, or caller takes no new work (`halt`); a halt

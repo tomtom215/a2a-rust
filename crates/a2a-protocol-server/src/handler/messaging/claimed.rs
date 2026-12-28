@@ -109,8 +109,9 @@ impl RequestHandler {
     ///
     /// # Errors
     ///
-    /// `claim_turn`'s; [`ServerError::UnsupportedOperation`] when the task
-    /// reached a terminal state before the claim was taken (spec
+    /// A generation mismatch if the task advanced while waiting for the
+    /// turn; [`ServerError::UnsupportedOperation`] if the turn is busy or
+    /// the task reached a terminal state before the claim was taken (spec
     /// CORE-SEND-002, as when it was terminal at the first read); the
     /// key's, as `claim_send_key` reports them; the store's.
     pub(super) async fn claimed_view(
@@ -125,6 +126,10 @@ impl RequestHandler {
         if let Some(msg) = message {
             self.send_key_of(msg)?;
         }
+        let if_generation_match = params
+            .configuration
+            .as_ref()
+            .and_then(|c| c.if_generation_match);
         let claim = match self.try_claim_turn(task_id).await? {
             TurnAttempt::Off => None,
             TurnAttempt::Held(claim) => Some(claim),
@@ -136,6 +141,17 @@ impl RequestHandler {
                 .unlocked_during(self.claim_turn(task_id, params))
                 .await?
             {
+                Waited::Busy => {
+                    // A local winner registers its token before saving the new
+                    // generation. Wait until the context lock is ours again to
+                    // read the committed task, even when the token is visible.
+                    if if_generation_match.is_some()
+                        && let Some(current) = self.task_store.get(task_id).await?
+                    {
+                        super::decisions::check_generation(&current, if_generation_match)?;
+                    }
+                    return Err(super::super::claims::busy(task_id));
+                }
                 Waited::Turn(claim) => claim,
                 Waited::Replay(task) => return Ok(Claimed::Replay(task)),
             },
@@ -147,10 +163,6 @@ impl RequestHandler {
             SendKey::Claimed(key) => Some(key),
             SendKey::Absent => None,
         };
-        let if_generation_match = params
-            .configuration
-            .as_ref()
-            .and_then(|c| c.if_generation_match);
         match self
             .read_under_claim(
                 task_id,
@@ -196,17 +208,7 @@ impl RequestHandler {
             .get_with_position(task_id)
             .await?
             .ok_or_else(|| ServerError::TaskNotFound(task_id.clone()))?;
-        if let Some(expected) = if_generation_match
-            && fresh.generation_value() != expected
-        {
-            return Err(ServerError::Protocol(
-                a2a_protocol_types::error::A2aError::task_generation_mismatch(
-                    &fresh.id,
-                    expected,
-                    fresh.generation_value(),
-                ),
-            ));
-        }
+        super::decisions::check_generation(&fresh, if_generation_match)?;
         if fresh.status.state.is_terminal() {
             return Err(ServerError::UnsupportedOperation(format!(
                 "task {} is in terminal state '{}' and cannot accept new messages",

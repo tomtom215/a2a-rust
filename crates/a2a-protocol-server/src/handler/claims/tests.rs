@@ -361,7 +361,7 @@ async fn a_send_waiting_on_another_replica_backs_off() {
         )
         .await;
     assert!(
-        refused.is_err(),
+        matches!(refused, Ok(Waited::Busy)),
         "the turn is never granted, so the wait ends refused"
     );
     let attempts = attempts.load(std::sync::atomic::Ordering::SeqCst);

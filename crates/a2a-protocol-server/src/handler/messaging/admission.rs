@@ -79,10 +79,7 @@ impl RequestHandler {
         if !still_blocked {
             return Ok(());
         }
-        Err(ServerError::UnsupportedOperation(format!(
-            "task {task_id} is already being processed; \
-                     wait for it to reach input-required or a terminal state before sending again"
-        )))
+        Err(super::super::claims::busy(task_id))
     }
 
     /// Waits, bounded by
@@ -235,10 +232,7 @@ impl RequestHandler {
                 }
                 Ok((writer, reader, persistence_rx, read))
             }
-            QueueLease::Existing => Err(ServerError::UnsupportedOperation(format!(
-                "task {task_id} is already being processed; wait for it to reach \
-                     input-required or a terminal state before sending again"
-            ))),
+            QueueLease::Existing => Err(super::super::claims::busy(task_id)),
             QueueLease::BytesExhausted => Err(ServerError::Overloaded(
                 "buffered events hold more than nine tenths of the server's byte budget \
                  for them; retry later"
