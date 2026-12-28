@@ -113,6 +113,9 @@ impl RequestHandler {
                             }
                         }
 
+                        for task in &mut result.tasks {
+                            crate::projection::task(task, call_ctx.protocol_version());
+                        }
                         Ok(result)
                     }
                     .await;

@@ -147,7 +147,8 @@ async fn provenance_survives_trailing_zero_and_sub_ms_timestamps_across_bindings
     use std::sync::Arc;
 
     use a2a_protocol_server::Server;
-    use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
+    use a2a_protocol_server::dispatch::{DispatchConfig, JsonRpcDispatcher, RestDispatcher};
+    use a2a_protocol_types::{A2A_VERSION_HEADER, ProtocolVersion};
 
     struct Stamped(&'static str);
     impl AgentExecutor for Stamped {
@@ -191,6 +192,15 @@ async fn provenance_survives_trailing_zero_and_sub_ms_timestamps_across_bindings
         ("2035-06-15T14:34:56.530+02:00", "2035-06-15T12:34:56.530Z"),
     ];
 
+    // Artifact.updatedAt was added in 1.1. Negotiate that version on the
+    // creating request and both reads to exercise the timestamp signature.
+    let version = ProtocolVersion::V1_1;
+    let headers = std::collections::HashMap::from([(
+        A2A_VERSION_HEADER.to_owned(),
+        version.as_str().to_owned(),
+    )]);
+    let config =
+        DispatchConfig::default().with_supported_versions([ProtocolVersion::V1_0, version]);
     for (raw_ts, canonical_ts) in cases {
         let ours = signer("ours");
         let keys = a2a_protocol_types::signing::Jwks::new(vec![ours.public_jwk()]);
@@ -206,7 +216,7 @@ async fn provenance_survives_trailing_zero_and_sub_ms_timestamps_across_bindings
             .on_send_message(
                 MessageSendParams::new(Message::user_text("u", "go")),
                 false,
-                None,
+                Some(&headers),
             )
             .await
         else {
@@ -231,14 +241,14 @@ async fn provenance_survives_trailing_zero_and_sub_ms_timestamps_across_bindings
         let rpc_server = Server::bind("127.0.0.1:0").await.expect("rpc bind");
         let rpc_addr = rpc_server.local_addr().expect("rpc addr");
         let rpc_handle = tokio::spawn(rpc_server.serve_with_shutdown(
-            JsonRpcDispatcher::new(Arc::clone(&handler)),
+            JsonRpcDispatcher::with_config(Arc::clone(&handler), config.clone()),
             std::future::pending(),
         ));
 
         let rest_server = Server::bind("127.0.0.1:0").await.expect("rest bind");
         let rest_addr = rest_server.local_addr().expect("rest addr");
         let rest_handle = tokio::spawn(rest_server.serve_with_shutdown(
-            RestDispatcher::new(Arc::clone(&handler)),
+            RestDispatcher::with_config(Arc::clone(&handler), config.clone()),
             std::future::pending(),
         ));
 
@@ -258,7 +268,7 @@ async fn provenance_survives_trailing_zero_and_sub_ms_timestamps_across_bindings
             .method("POST")
             .uri(format!("http://{rpc_addr}/"))
             .header("content-type", "application/json")
-            .header("a2a-version", "1.0")
+            .header(A2A_VERSION_HEADER, version.as_str())
             .body(http_body_util::Full::new(bytes::Bytes::from(rpc_body)))
             .expect("rpc req");
         let rpc_resp = http_client.request(rpc_req).await.expect("rpc resp");
@@ -278,7 +288,7 @@ async fn provenance_survives_trailing_zero_and_sub_ms_timestamps_across_bindings
         let rest_req = hyper::Request::builder()
             .method("GET")
             .uri(format!("http://{rest_addr}/tasks/{task_id}"))
-            .header("a2a-version", "1.0")
+            .header(A2A_VERSION_HEADER, version.as_str())
             .body(http_body_util::Full::new(bytes::Bytes::new()))
             .expect("rest req");
         let rest_resp = http_client.request(rest_req).await.expect("rest resp");

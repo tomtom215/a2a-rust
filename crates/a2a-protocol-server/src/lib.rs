@@ -136,6 +136,7 @@ pub mod interceptor;
 pub mod metrics;
 pub mod plugin;
 pub mod profile;
+mod projection;
 mod provenance;
 pub mod push;
 pub mod rate_limit;

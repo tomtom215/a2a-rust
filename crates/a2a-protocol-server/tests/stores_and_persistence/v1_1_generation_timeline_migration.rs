@@ -758,7 +758,6 @@ async fn long_poll_tenant_isolation_and_shutdown_wakeup() {
 async fn sqlite_partial_one_part_artifact_delta_preserves_v1_1_fields_and_encrypted_fallback() {
     use a2a_protocol_server::store::ArtifactDelta;
     use a2a_protocol_types::artifact::{Artifact, ArtifactId};
-    use a2a_protocol_types::task::TimelineEntry;
 
     let path = std::env::temp_dir().join(format!(
         "a2a-v11-partial-delta-{}-{}.db",
@@ -818,6 +817,8 @@ async fn sqlite_partial_one_part_artifact_delta_preserves_v1_1_fields_and_encryp
     // must fall back cleanly to full save without losing or corrupting ciphertext.
     #[cfg(feature = "encryption")]
     {
+        use a2a_protocol_types::task::TimelineEntry;
+
         let cipher =
             a2a_protocol_server::store::encrypted::Aes256GcmCipher::new("v11-fb", [0x22; 32])
                 .expect("cipher")
@@ -1113,4 +1114,70 @@ async fn cancel_task_preserves_sub_millisecond_monotonic_floor_and_advances_gene
     assert_eq!(tl.len(), 1);
     assert_eq!(tl[0].generation, Some(5));
     assert_eq!(tl[0].timestamp, canceled.updated_at);
+}
+
+/// Serving the same persisted task to 1.0 and 1.1 must preserve the latter's
+/// generation, timeline and artifact spans without leaking them to 1.0.
+#[tokio::test]
+async fn task_fields_follow_the_reader_version_without_changing_storage() {
+    fn assert_v10(task: &Task) {
+        let json = serde_json::to_value(task).unwrap();
+        for field in ["generation", "timeline", "updatedAt", "createdAt"] {
+            assert!(json.get(field).is_none(), "{field} in {json}");
+        }
+        let artifacts = json["artifacts"].as_array().unwrap();
+        assert_eq!(artifacts.len(), 2);
+        for artifact in artifacts {
+            for field in ["startGeneration", "endGeneration", "role", "updatedAt"] {
+                assert!(artifact.get(field).is_none(), "{field} in {artifact}");
+            }
+        }
+        assert!(json["status"]["timestamp"].is_string());
+    }
+
+    let handler = RequestHandlerBuilder::new(MultiTurnArtifactExecutor)
+        .without_agent_card()
+        .build()
+        .unwrap();
+    let params = MessageSendParams::new(Message::user_text("v10", "start"));
+    let sent = handler
+        .on_send_message(params, false, Some(&v10_headers()))
+        .await
+        .unwrap();
+    let a2a_protocol_server::handler::SendMessageResult::Response(SendMessageResponse::Task(task)) =
+        sent
+    else {
+        panic!("expected task")
+    };
+    assert_v10(&task);
+    let query = TaskQueryParams::new(task.id.0.clone());
+    let full = handler
+        .on_get_task(query.clone(), Some(&v11_headers()))
+        .await
+        .unwrap();
+    assert!(full.generation_value() > 0);
+    assert!(full.timeline.is_some());
+    assert!(full.created_at.is_some() && full.updated_at.is_some());
+    let artifact = &full.artifacts.as_ref().unwrap()[0];
+    assert!(artifact.start_generation.is_some() && artifact.end_generation.is_some());
+    assert!(artifact.role.is_some() && artifact.updated_at.is_some());
+    assert_v10(
+        &handler
+            .on_get_task(query.clone(), Some(&v10_headers()))
+            .await
+            .unwrap(),
+    );
+    let list = ListTasksParams::new().with_include_artifacts(true);
+    let page = handler
+        .on_list_tasks(list, Some(&v10_headers()))
+        .await
+        .unwrap();
+    assert_v10(&page.tasks[0]);
+    assert_eq!(
+        handler
+            .on_get_task(query, Some(&v11_headers()))
+            .await
+            .unwrap(),
+        full
+    );
 }

@@ -240,11 +240,12 @@ async fn artifact_provenance_survives_trailing_zero_and_sub_ms_timestamps_on_all
     use a2a_protocol_client::{ClientBuilder, GrpcTransport};
     use a2a_protocol_extensions::provenance::{ContentSigner, verify_content};
     use a2a_protocol_server::builder::RequestHandlerBuilder;
-    use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
+    use a2a_protocol_server::dispatch::{DispatchConfig, JsonRpcDispatcher, RestDispatcher};
     use a2a_protocol_server::streaming::EventQueueWriter;
     use a2a_protocol_server::{
         AgentExecutor, EventEmitter, GrpcConfig, GrpcDispatcher, RequestContext, Server,
     };
+    use a2a_protocol_types::ProtocolVersion;
     use a2a_protocol_types::artifact::Artifact;
     use a2a_protocol_types::error::A2aResult;
     use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
@@ -303,17 +304,19 @@ async fn artifact_provenance_survives_trailing_zero_and_sub_ms_timestamps_on_all
                 .expect("handler"),
         );
 
+        let versions = [ProtocolVersion::V1_0, ProtocolVersion::V1_1];
+        let http = DispatchConfig::default().with_supported_versions(versions);
         let rpc_srv = Server::bind("127.0.0.1:0").await.expect("rpc bind");
         let rpc_addr = rpc_srv.local_addr().expect("rpc addr");
         let rpc_h = tokio::spawn(rpc_srv.serve_with_shutdown(
-            JsonRpcDispatcher::new(Arc::clone(&handler)),
+            JsonRpcDispatcher::with_config(Arc::clone(&handler), http.clone()),
             std::future::pending(),
         ));
 
         let rest_srv = Server::bind("127.0.0.1:0").await.expect("rest bind");
         let rest_addr = rest_srv.local_addr().expect("rest addr");
         let rest_h = tokio::spawn(rest_srv.serve_with_shutdown(
-            RestDispatcher::new(Arc::clone(&handler)),
+            RestDispatcher::with_config(Arc::clone(&handler), http),
             std::future::pending(),
         ));
 
@@ -322,29 +325,16 @@ async fn artifact_provenance_survives_trailing_zero_and_sub_ms_timestamps_on_all
             .expect("grpc bind");
         let grpc_addr = grpc_listener.local_addr().expect("grpc addr");
         let grpc_h = tokio::spawn(
-            GrpcDispatcher::new(Arc::clone(&handler), GrpcConfig::default())
-                .serve_with_shutdown(grpc_listener, std::future::pending()),
+            GrpcDispatcher::new(
+                Arc::clone(&handler),
+                GrpcConfig::default().with_supported_versions(versions),
+            )
+            .serve_with_shutdown(grpc_listener, std::future::pending()),
         );
 
-        let rpc_client = ClientBuilder::new(format!("http://{rpc_addr}"))
+        let SendMessageResponse::Task(created) = ClientBuilder::new(format!("http://{rpc_addr}"))
             .build()
-            .expect("rpc client");
-        let rest_client = ClientBuilder::new(format!("http://{rest_addr}"))
-            .with_protocol_binding("HTTP+JSON")
-            .build()
-            .expect("rest client");
-        let grpc_transport = GrpcTransport::connect_with_config(
-            format!("http://{grpc_addr}"),
-            GrpcTransportConfig::default(),
-        )
-        .await
-        .expect("grpc connect");
-        let grpc_client = ClientBuilder::new(format!("http://{grpc_addr}"))
-            .with_custom_transport(grpc_transport)
-            .build()
-            .expect("grpc client");
-
-        let SendMessageResponse::Task(created) = rpc_client
+            .expect("create client")
             .send_message(MessageSendParams::new(Message::user_text("u-1", "go")))
             .await
             .expect("send")
@@ -353,23 +343,49 @@ async fn artifact_provenance_survives_trailing_zero_and_sub_ms_timestamps_on_all
         };
         let tid = created.id.0.clone();
 
-        for (label, client) in [
-            ("jsonrpc", &rpc_client),
-            ("rest", &rest_client),
-            ("grpc", &grpc_client),
-        ] {
-            let task = client
-                .get_task(TaskQueryParams::new(&tid))
-                .await
-                .unwrap_or_else(|e| panic!("{label} get_task failed for {raw_ts}: {e}"));
-            let art = &task.artifacts.expect("artifacts")[0];
-            assert_eq!(
-                art.updated_at.as_deref(),
-                Some(canonical_ts),
-                "{label} canonical timestamp for {raw_ts}"
-            );
-            verify_content(art, &keys)
-                .unwrap_or_else(|e| panic!("{label} provenance failed for {raw_ts}: {e}"));
+        // Both readers must verify the same stored artifact. Only the
+        // 1.1 wire schema includes updatedAt in the signed content.
+        for version in versions {
+            let rpc_client = ClientBuilder::new(format!("http://{rpc_addr}"))
+                .with_protocol_version(version)
+                .build()
+                .expect("rpc client");
+            let rest_client = ClientBuilder::new(format!("http://{rest_addr}"))
+                .with_protocol_binding("HTTP+JSON")
+                .with_protocol_version(version)
+                .build()
+                .expect("rest client");
+            let grpc_transport = GrpcTransport::connect_with_config(
+                format!("http://{grpc_addr}"),
+                GrpcTransportConfig::default().with_protocol_version(version),
+            )
+            .await
+            .expect("grpc connect");
+            let grpc_client = ClientBuilder::new(format!("http://{grpc_addr}"))
+                .with_custom_transport(grpc_transport)
+                .with_protocol_version(version)
+                .build()
+                .expect("grpc client");
+
+            for (label, client) in [
+                ("jsonrpc", &rpc_client),
+                ("rest", &rest_client),
+                ("grpc", &grpc_client),
+            ] {
+                let task = client
+                    .get_task(TaskQueryParams::new(&tid))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label} get_task failed for {raw_ts}: {e}"));
+                let art = &task.artifacts.expect("artifacts")[0];
+                assert_eq!(
+                    art.updated_at.as_deref(),
+                    (version == ProtocolVersion::V1_1).then_some(canonical_ts),
+                    "{label} {version} canonical timestamp for {raw_ts}"
+                );
+                verify_content(art, &keys).unwrap_or_else(|e| {
+                    panic!("{label} {version} provenance failed for {raw_ts}: {e}")
+                });
+            }
         }
 
         rpc_h.abort();

@@ -189,3 +189,33 @@ async fn a_scoped_delivery_id_is_the_one_sent() {
     let fresh = Prepared::new(&config(None), &event()).unwrap();
     assert_ne!(fresh.delivery_id(), "row-7");
 }
+
+#[test]
+fn push_payload_matches_the_webhook_version_without_mutating_the_event() {
+    let mut event = event();
+    let StreamResponse::StatusUpdate(update) = &mut event else {
+        unreachable!()
+    };
+    update.generation = Some(7);
+    update.timestamp.clone_from(&update.status.timestamp);
+    let original = serde_json::to_value(&event).unwrap();
+    let mut cfg = config(None);
+    for version in [None, Some("1.0"), Some("1.1")] {
+        cfg.protocol_version = version.map(str::to_owned);
+        let (body, _) = serialize_payload(&cfg, &event).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        if version == Some("1.1") {
+            assert_eq!(wire, original);
+        } else {
+            let update = &wire["statusUpdate"];
+            assert!(update.get("generation").is_none());
+            assert!(update.get("timestamp").is_none());
+            assert_eq!(update["status"], original["statusUpdate"]["status"]);
+            let ready: StreamResponse = serde_json::from_value(wire).unwrap();
+            assert!(matches!(
+                crate::projection::push_payload(&ready, crate::projection::push_version(&cfg)),
+                std::borrow::Cow::Borrowed(_)
+            ));
+        }
+    }
+}

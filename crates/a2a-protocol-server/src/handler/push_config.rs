@@ -72,8 +72,16 @@ impl RequestHandler {
     /// URL is rejected or a quota is exhausted.
     pub(super) async fn validate_and_store_push_config(
         &self,
-        config: TaskPushNotificationConfig,
+        mut config: TaskPushNotificationConfig,
+        version: a2a_protocol_types::ProtocolVersion,
     ) -> ServerResult<TaskPushNotificationConfig> {
+        // TaskPushNotificationConfig.protocol_version defaults to the
+        // creating request's version. Keep the implicit 1.0 default absent
+        // so 1.0 responses still conform to the original schema.
+        if config.protocol_version.is_none() && version != a2a_protocol_types::ProtocolVersion::V1_0
+        {
+            config.protocol_version = Some(version.as_str().to_owned());
+        }
         // SPEC §3.3.4: reject when the configured agent card does not
         // advertise `capabilities.pushNotifications == true`.
         self.ensure_push_supported()?;
@@ -250,12 +258,8 @@ impl RequestHandler {
                                     .into(),
                             });
                         }
-                        #[cfg(feature = "compat-v0")]
-                        if config.protocol_version.is_none() && call_ctx.protocol_version().is_v0()
-                        {
-                            config.protocol_version = Some("0.3".to_owned());
-                        }
-                        self.validate_and_store_push_config(config).await
+                        self.validate_and_store_push_config(config, call_ctx.protocol_version())
+                            .await
                     }
                     .await;
                     call.finish(result).await
@@ -1621,6 +1625,25 @@ mod tests {
             result.is_err(),
             "get_push_config for missing config should hit error metrics path"
         );
+    }
+
+    #[tokio::test]
+    async fn a_webhook_inherits_the_registration_version_unless_overridden() {
+        let handler = make_push_handler();
+        save_task(&handler, "task-pv").await;
+        let headers = HashMap::from([("a2a-version".to_owned(), "1.1".to_owned())]);
+        let mut config = make_push_config("task-pv");
+        let stored = handler
+            .on_create_push_config(config.clone(), Some(&headers))
+            .await
+            .unwrap();
+        assert_eq!(stored.protocol_version.as_deref(), Some("1.1"));
+        config.protocol_version = Some("1.0".to_owned());
+        let stored = handler
+            .on_create_push_config(config, Some(&headers))
+            .await
+            .unwrap();
+        assert_eq!(stored.protocol_version.as_deref(), Some("1.0"));
     }
 
     #[tokio::test]

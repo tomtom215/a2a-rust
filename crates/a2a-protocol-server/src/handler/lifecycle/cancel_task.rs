@@ -450,10 +450,14 @@ impl RequestHandler {
         }
         // Signed on the way out (ADR 0027).
         let result = match result {
-            Ok(mut task) => match self.outbound.sign_task(&mut task).await {
-                Ok(()) => Ok(task),
-                Err(e) => Err(e.into()),
-            },
+            Ok(mut task) => {
+                crate::projection::task(&mut task, call_ctx.protocol_version());
+                self.outbound
+                    .sign_task(&mut task)
+                    .await
+                    .map(|()| task)
+                    .map_err(Into::into)
+            }
             Err(e) => Err(e),
         };
 

@@ -321,6 +321,7 @@ impl crate::push::PushSender for SigningPushSender {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let mut signed = event.clone();
+            crate::projection::event(&mut signed, crate::projection::push_version(config));
             self.outbound.sign_event(&mut signed).await?;
             self.inner.send(url, &signed, config).await
         })

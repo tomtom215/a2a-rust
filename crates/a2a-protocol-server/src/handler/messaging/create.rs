@@ -257,7 +257,7 @@ impl RequestHandler {
         created: bool,
         protocol_version: a2a_protocol_types::ProtocolVersion,
     ) -> ServerResult<Option<TaskPushNotificationConfig>> {
-        let Some(inline) = configuration.and_then(|c| c.task_push_notification_config.clone())
+        let Some(mut inline) = configuration.and_then(|c| c.task_push_notification_config.clone())
         else {
             return Ok(None);
         };
@@ -265,17 +265,9 @@ impl RequestHandler {
         // Shares the standalone create's validation — capability check, task
         // existence, SSRF screening, quotas — so this cannot become an
         // unguarded back door into the push config store.
+        inline.task_id = Some(task_id.0.clone());
         let stored = self
-            .validate_and_store_push_config({
-                let mut built = inline;
-                built.task_id = Some(task_id.0.clone());
-                #[cfg(feature = "compat-v0")]
-                if built.protocol_version.is_none() && protocol_version.is_v0() {
-                    built.protocol_version = Some("0.3".to_owned());
-                }
-                let _ = protocol_version;
-                built
-            })
+            .validate_and_store_push_config(inline, protocol_version)
             .await;
         let refused = match stored {
             // Withdrawn only if this send created it: one the request named

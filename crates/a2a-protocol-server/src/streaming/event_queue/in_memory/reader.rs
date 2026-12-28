@@ -782,10 +782,11 @@ impl EventQueueReader for InMemoryQueueReader {
                 }
                 break Some(Ok(frame));
             };
-            if let Some(Ok(frame)) = &mut next
-                && let Err(e) = self.outbound.sign_event(&mut frame.event).await
-            {
-                next = Some(Err(e));
+            if let Some(Ok(frame)) = &mut next {
+                crate::projection::event(&mut frame.event, self.protocol_version);
+                if let Err(e) = self.outbound.sign_event(&mut frame.event).await {
+                    next = Some(Err(e));
+                }
             }
             // After every read rather than at each place the mark moves: a
             // read dropped midway leaves the hold lower, which only keeps an

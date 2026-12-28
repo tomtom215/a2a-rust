@@ -260,13 +260,9 @@ fn serialize_payload(
     config: &TaskPushNotificationConfig,
     event: &StreamResponse,
 ) -> A2aResult<(Bytes, &'static str)> {
+    let version = crate::projection::push_version(config);
     #[cfg(feature = "compat-v0")]
-    if config
-        .protocol_version
-        .as_deref()
-        .and_then(a2a_protocol_types::ProtocolVersion::parse)
-        .is_some_and(a2a_protocol_types::ProtocolVersion::is_v0)
-    {
+    if version.is_v0() {
         let snapshot = current_v03_task_snapshot();
         let value = a2a_protocol_types::compat::v03::stream_response_to_v03_task_json(
             event,
@@ -277,8 +273,8 @@ fn serialize_payload(
             .map_err(|e| A2aError::internal(format!("v0.3 push serialization: {e}")))?;
         return Ok((bytes, "application/json"));
     }
-    let _ = config;
-    let body = serde_json::to_vec(event)
+    let payload = crate::projection::push_payload(event, version);
+    let body = serde_json::to_vec(payload.as_ref())
         .map(Bytes::from)
         .map_err(|e| A2aError::internal(format!("push serialization: {e}")))?;
     Ok((body, a2a_protocol_types::A2A_CONTENT_TYPE))

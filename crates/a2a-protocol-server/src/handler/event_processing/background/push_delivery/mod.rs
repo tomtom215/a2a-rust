@@ -234,21 +234,13 @@ pub(super) fn event_allowed_for_config(
     if !matches!(event, StreamResponse::MessageUpdate(_)) {
         return true;
     }
-    config
-        .protocol_version
-        .as_deref()
-        .and_then(a2a_protocol_types::ProtocolVersion::parse)
-        .is_some_and(a2a_protocol_types::ProtocolVersion::supports_message_updates)
+    crate::projection::push_version(config).supports_message_updates()
 }
 
 /// Returns `true` if `config` targets a v0.x webhook protocol version (`0.3`).
 #[cfg(feature = "compat-v0")]
 pub(super) fn config_is_v0(config: &a2a_protocol_types::push::TaskPushNotificationConfig) -> bool {
-    config
-        .protocol_version
-        .as_deref()
-        .and_then(a2a_protocol_types::ProtocolVersion::parse)
-        .is_some_and(a2a_protocol_types::ProtocolVersion::is_v0)
+    crate::projection::push_version(config).is_v0()
 }
 
 /// Delivers `event` to every config, at most `concurrency` at a time, each

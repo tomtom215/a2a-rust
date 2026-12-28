@@ -262,6 +262,11 @@ impl RequestHandler {
                                     .await
                                     .map_err(crate::error::ServerError::after_acceptance)?;
                             }
+                            if let a2a_protocol_types::responses::SendMessageResponse::Task(task) =
+                                &mut resp
+                            {
+                                crate::projection::task(task, call_ctx.protocol_version());
+                            }
                             SendMessageResult::Response(resp)
                         }
                     };
