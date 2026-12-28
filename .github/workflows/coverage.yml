@@ -101,7 +101,7 @@ jobs:
             /usr/local/share/chromium /opt/google /opt/microsoft
           df -h /
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-10-15
         with:
           toolchain: stable
           components: llvm-tools-preview
@@ -195,7 +195,7 @@ jobs:
         # of a possible second cause; that dispatch disproved it — there was
         # no second cause, and the caveat has been removed rather than left
         # standing as a stale warning.
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: lcov.info,bindings/a2a-protocol-slimrpc/lcov.info
           # A failed upload must be visible, not silently green — otherwise
