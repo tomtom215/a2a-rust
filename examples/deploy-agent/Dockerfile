@@ -43,7 +43,7 @@ ARG BIN=${PACKAGE}
 #
 # Without the secret nothing changes. (`HTTP_PROXY`/`HTTPS_PROXY` given as
 # `--build-arg`s are passed through by Docker as they are.)
-FROM rust:1.100-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS planner
+FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS planner
 WORKDIR /src
 COPY . .
 RUN set -eu; \
@@ -68,7 +68,7 @@ RUN set -eu; \
     done; \
     find /skeleton -exec touch -t 202001010000.00 {} +
 
-FROM rust:1.100-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS build
+FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS build
 ARG PACKAGE=deploy-agent
 ARG BIN=${PACKAGE}
 WORKDIR /src
@@ -122,7 +122,7 @@ RUN --mount=type=secret,id=cacert,required=false \
 # mounted PEM; set SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt to trust
 # this image's store), telemetry through OTEL_EXPORTER_OTLP_CERTIFICATE, and
 # PostgreSQL through the URL's sslrootcert.
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 
 # The CA store, taken from the digest-pinned build image rather than from an
 # `apt-get install` against the day's Debian index, which made this layer
