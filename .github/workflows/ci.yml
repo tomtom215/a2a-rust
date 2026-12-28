@@ -540,7 +540,7 @@ jobs:
           mdbook build book
           python3 scripts/seo_postprocess.py book/book
           python3 scripts/seo_postprocess.py book/book --check
-          cp -r book/static/. book/book/
+          cp -R book/static/. book/book/
           python3 scripts/check_book_links.py book/book
           python3 scripts/gen_sitemap.py --check
           python3 scripts/gen_llms_txt.py --self-test
