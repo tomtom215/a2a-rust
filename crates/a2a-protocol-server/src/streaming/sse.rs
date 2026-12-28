@@ -1213,11 +1213,36 @@ mod tests {
         );
     }
 
-    /// End-to-end streaming check: 4 sequential 15 MiB SSE streams on a
-    /// 2-worker Tokio runtime must drop back to <=64 KiB retained per-worker
-    /// `SSE_FRAME_BUF` capacity (and on Linux release RSS back to the OS).
+    /// Measure RSS in a fresh process. Otherwise concurrent tests contribute
+    /// to both samples and glibc may start caching 15 MiB allocations on a
+    /// different worker midway through the run. Pin its default mmap threshold
+    /// at startup so `free()` returns large allocations to the OS.
     #[test]
     fn sse_15_mib_streams_release_memory_after_drop() {
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("A2A_SSE_RSS_CHILD").is_none() {
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let name = format!("{module}::sse_15_mib_streams_release_memory_after_drop");
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name, "--nocapture"])
+                .env("A2A_SSE_RSS_CHILD", "1")
+                .env("MALLOC_MMAP_THRESHOLD_", "131072")
+                .output()
+                .expect("run isolated SSE measurement");
+            let log = String::from_utf8_lossy(&output.stderr);
+            eprint!("{log}");
+            assert!(
+                output.status.success(),
+                "SSE measurement: {}",
+                output.status
+            );
+            assert!(log.contains("SSE 8x15MiB RSS:"), "missing RSS samples");
+            return;
+        }
+        measure_sse_retention();
+    }
+
+    fn measure_sse_retention() {
         use crate::streaming::event_queue::EventQueueWriter as _;
         use a2a_protocol_types::artifact::Artifact;
         use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
@@ -1225,18 +1250,28 @@ mod tests {
         use a2a_protocol_types::task::{ContextId, TaskId};
 
         #[cfg(target_os = "linux")]
-        fn rss_kib() -> Option<u64> {
-            let status = std::fs::read_to_string("/proc/self/status").ok()?;
-            for line in status.lines() {
-                if let Some(rest) = line.strip_prefix("VmRSS:") {
-                    return rest.split_whitespace().next()?.parse().ok();
-                }
-            }
-            None
+        fn rss_kib() -> u64 {
+            std::fs::read_to_string("/proc/self/status")
+                .expect("read process status")
+                .lines()
+                .find_map(|line| line.strip_prefix("VmRSS:"))
+                .expect("VmRSS")
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse()
+                .expect("VmRSS in KiB")
         }
 
+        // Sampling spawned tasks can repeatedly visit just one worker.
+        // Collect each worker's actual TLS capacity before it exits.
+        let (tx, capacities) = std::sync::mpsc::channel();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .on_thread_stop(move || {
+                let cap = SSE_FRAME_BUF.with(|cell| cell.borrow().capacity());
+                tx.send(cap).unwrap();
+            })
             .enable_all()
             .build()
             .expect("2-worker runtime");
@@ -1294,7 +1329,6 @@ mod tests {
             for i in 0..4usize {
                 run_15_mib_stream(i).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
             #[cfg(target_os = "linux")]
             let rss_after_first_4 = rss_kib();
 
@@ -1302,35 +1336,16 @@ mod tests {
             for i in 4..8usize {
                 run_15_mib_stream(i).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-
-            // Verify every worker thread's TLS buffer is bounded <= 64 KiB.
-            let mut handles = Vec::new();
-            for _ in 0..16 {
-                handles.push(tokio::spawn(async {
-                    SSE_FRAME_BUF.with(|cell| cell.borrow().capacity())
-                }));
-            }
-            for h in handles {
-                let cap = h.await.expect("join");
-                assert!(
-                    cap <= 64 * 1024,
-                    "worker SSE_FRAME_BUF retained {cap} bytes (> 64 KiB)"
-                );
-            }
 
             #[cfg(target_os = "linux")]
-            if let (Some(before), Some(mid), Some(after)) = (rss_before, rss_after_first_4, rss_kib())
             {
+                let (before, mid, after) = (rss_before, rss_after_first_4, rss_kib());
                 let delta_first4_kib = mid.saturating_sub(before);
                 let delta_next4_kib = after.saturating_sub(mid);
                 eprintln!(
                     "SSE 8x15MiB RSS: before={before} KiB after4={mid} KiB (+{delta_first4_kib} KiB) after8={after} KiB (+{delta_next4_kib} KiB)"
                 );
-                // Pre-fix baseline retained +247.7 MiB across 4x 15 MiB streams.
-                // Even with glibc's default dynamic M_MMAP_THRESHOLD caching one
-                // freed arena chunk per thread, total delta stays well under 96 MiB
-                // and subsequent 15 MiB streams add ~0 KiB.
+                // Keep both the first-batch bound and the tighter steady-state bound.
                 assert!(
                     delta_first4_kib < 96 * 1024,
                     "RSS grew by {delta_first4_kib} KiB ({before} -> {mid} KiB) after 4x 15 MiB SSE streams"
@@ -1341,5 +1356,14 @@ mod tests {
                 );
             }
         });
+        drop(rt);
+        let capacities: Vec<_> = capacities.into_iter().collect();
+        assert_eq!(capacities.len(), 2, "both workers must report capacity");
+        for cap in capacities {
+            assert!(
+                cap <= MAX_RETAINED_SSE_BUF_CAP,
+                "worker SSE_FRAME_BUF retained {cap} bytes (> 64 KiB)"
+            );
+        }
     }
 }
