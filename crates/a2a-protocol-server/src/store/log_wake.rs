@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Waking a stream that waits on a task's event log (audit E-F25 (b), ADR
-//! 0057, `F-012` 64-shard `LISTEN/NOTIFY`).
+//! Waking streams waiting on a task's event log via 64-shard `PostgreSQL`
+//! `LISTEN`/`NOTIFY`.
 //!
 //! A `SubscribeToTask` stream on a replica that does not run the task learns
 //! of its events by reading the store, and until this existed it read on a
@@ -48,12 +48,10 @@ impl LogWake {
 /// the wait is not lost.
 pub type LogWatch = Pin<Box<dyn Future<Output = LogWake> + Send>>;
 
-#[cfg(any(feature = "postgres", test))]
 pub use registry::{LogWakers, key};
 #[cfg(feature = "postgres")]
 pub use registry::{SHARD_COUNT, shard_for_key};
 
-#[cfg(any(feature = "postgres", test))]
 mod registry {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -63,7 +61,7 @@ mod registry {
 
     use super::{LogWake, LogWatch};
 
-    /// Number of PostgreSQL `LISTEN`/`NOTIFY` shard channels (`F-012`).
+    /// Number of PostgreSQL `LISTEN`/`NOTIFY` shard channels.
     pub const SHARD_COUNT: usize = 64;
 
     /// The most bytes a task's key may take, which is the payload of its
@@ -236,7 +234,6 @@ mod registry {
         }
 
         /// Bitmask of shards (`0..64`) that currently have at least one active waiter.
-        #[cfg(any(feature = "postgres", test))]
         #[allow(dead_code)]
         pub(crate) fn active_mask(&self) -> u64 {
             self.inner.active_mask.load(Ordering::Acquire)
@@ -256,7 +253,6 @@ mod registry {
         }
 
         /// Wakes every waiter on `shard`.
-        #[cfg(any(feature = "postgres", test))]
         #[allow(dead_code)]
         pub(crate) fn resync_shard(&self, shard: u8) {
             self.inner.shard_resync[usize::from(shard) % SHARD_COUNT]

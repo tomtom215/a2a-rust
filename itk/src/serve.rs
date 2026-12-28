@@ -7,7 +7,8 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use a2a_protocol_server::dispatch::{JsonRpcDispatcher, RestDispatcher};
+use a2a_protocol_server::dispatch::{DispatchConfig, JsonRpcDispatcher, RestDispatcher};
+use a2a_protocol_types::ProtocolVersion;
 
 /// Serves JSON-RPC (POST /), REST (other paths), and the agent card on one
 /// listener — the same routing as the reference agents' HTTP port.
@@ -15,8 +16,13 @@ pub async fn serve_http(
     handler: Arc<a2a_protocol_server::handler::RequestHandler>,
     port: u16,
 ) -> std::io::Result<SocketAddr> {
-    let jsonrpc = Arc::new(JsonRpcDispatcher::new(Arc::clone(&handler)));
-    let rest = Arc::new(RestDispatcher::new(handler));
+    let cfg = DispatchConfig::default()
+        .with_supported_versions([ProtocolVersion::V1_0, ProtocolVersion::V1_1]);
+    let jsonrpc = Arc::new(JsonRpcDispatcher::with_config(
+        Arc::clone(&handler),
+        cfg.clone(),
+    ));
+    let rest = Arc::new(RestDispatcher::with_config(handler, cfg));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
 

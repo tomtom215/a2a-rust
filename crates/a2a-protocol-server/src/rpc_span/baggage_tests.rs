@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Inbound W3C baggage (audit C-10; ADR 0038 §1): opt-in by key, bounded
-//! (W3C Baggage §3.3.2), only under `Continue`, and `OTEL_PROPAGATORS`
-//! honoured when the handler is built.
+//! Inbound W3C baggage: opt-in by key, bounded (W3C Baggage §3.3.2), only
+//! under `Continue`, and `OTEL_PROPAGATORS` honoured when the handler is
+//! built.
 
 #![cfg(feature = "otel")]
 

@@ -59,10 +59,8 @@ one folder per extension. A vectors file lists `valid` values (each with what
 it `reads` as), `invalid` values a receiver MUST refuse as invalid params, and
 for some extensions `tolerated` values a receiver accepts but a sender MUST NOT
 write. This SDK's tests read every vector through its own readers and write
-each valid one back (`crates/a2a-protocol-extensions/tests/extension_vectors.rs`, and the hand-off marker's
-in the server's claim stores); `scripts/check_extension_vectors.py` checks
-every valid value against its schema and lists the invalid ones a schema
-cannot refuse (it needs `jsonschema` and is not yet a CI gate). Build against
+each valid one back (`crates/a2a-protocol-extensions/tests/extensions_suite/extension_vectors.rs`, and the hand-off marker's
+in the server's claim stores). Build against
 the files, not against this page: they are what the tests hold the SDK to. The JSON this SDK sends for each URI
 is also pinned in
 [`crates/a2a-protocol-extensions/tests/golden/uri_contracts/`](https://github.com/tomtom215/a2a-rust/tree/main/crates/a2a-protocol-extensions/tests/golden/uri_contracts).
@@ -181,7 +179,7 @@ for a halt to stop; the send that would continue it is refused. This SDK
 also ends such a task when a halt covers it, on a handler with turn claims:
 its reaper lists the store's parked tasks while a halt is in force and
 cancels each covered one through the executor's `cancel` hook, with the
-cause `halted` (2026-11-28). A handler without turn claims, or a task store
+cause `halted`. A handler without turn claims, or a task store
 that cannot list its parked tasks, leaves them parked and refused.
 
 ### Admin control plane (opt-in)
@@ -452,6 +450,5 @@ SDK's server and get the refusal of a malformed one, and that the Python SDK's
 leases and budgets, whose numbers it sends as doubles, are honoured. Draft upstream proposals (`a2a-task-lineage-halt-draft.md`,
 `a2a-standard-error-reasons-draft.md`,
 `a2a-deadline-budget-propagation-draft.md`, and
-`a2a-oversight-provenance-extensions-draft.md`) are indexed in
-[`docs/upstream/README.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/upstream/README.md);
-nothing has been sent.
+`a2a-oversight-provenance-extensions-draft.md`) live under
+[`docs/upstream/`](https://github.com/tomtom215/a2a-rust/tree/main/docs/upstream).

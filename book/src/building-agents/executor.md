@@ -6,11 +6,11 @@ The `AgentExecutor` trait is the heart of every A2A agent. It defines what happe
 
 | You want to… | Page |
 |---|---|
-| Skip the `Box::pin` boilerplate, or emit events without cloning ids | [Executor helpers](./executor/helpers.md) |
-| Read the message, the task, the caller's identity or tenant | [RequestContext](./executor/request-context.md) |
-| Write status and artifact events, and know what the queue refuses | [Writing events](./executor/event-queue.md) |
+| Skip the `Box::pin` boilerplate, or emit events without cloning ids | [Executor helpers](./executor/context-and-events.md#executor-helpers) |
+| Read the message, the task, the caller's identity or tenant | [RequestContext](./executor/context-and-events.md#requestcontext) |
+| Write status and artifact events, and know what the queue refuses | [Writing events](./executor/context-and-events.md#writing-events) |
 | Copy a working shape: the three-event run, failures, state, a timeout | [Common patterns](./executor/patterns.md) |
-| Ask the client for input or a credential, or release resources on cancel | [Input, authorization and cancellation](./executor/interrupted.md) |
+| Ask the client for input or a credential, or release resources on cancel | [Input, authorization and cancellation](./executor/patterns.md#input-authorization-and-cancellation) |
 | Answer with a model that calls tools, without writing an executor | [The Tool Loop](./tool-loop.md) |
 
 What happens around the executor — the handler that spawns it, the store that

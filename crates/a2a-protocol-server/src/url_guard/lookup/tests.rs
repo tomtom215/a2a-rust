@@ -118,3 +118,148 @@ async fn lookup_host_resolves_localhost() {
             .all(|a| a.ip().is_loopback() && a.port() == 8080)
     );
 }
+
+/// One tenant saturating its lookup permits MUST NOT starve another tenant's
+/// DNS lookup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tenant_a_flooding_lookups_does_not_starve_tenant_b() {
+    use crate::store::tenant::TenantContext;
+    use std::sync::{Condvar, Mutex};
+
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+
+    // Flood `MAX_CONCURRENT_LOOKUPS` slow lookups from tenant A.
+    // Pre-fix, a single global semaphore allows tenant A to occupy every permit
+    // so tenant B times out. Post-fix, tenant A is capped to its per-tenant
+    // partition so tenant B runs immediately.
+    let mut tenant_a_tasks = Vec::with_capacity(MAX_CONCURRENT_LOOKUPS);
+    for _ in 0..MAX_CONCURRENT_LOOKUPS {
+        let gate = Arc::clone(&gate);
+        let started_tx = started_tx.clone();
+        tenant_a_tasks.push(tokio::spawn(TenantContext::scope("tenant-a", async move {
+            let tenant = TenantContext::current();
+            run_for_tenant(&LOOKUPS, &tenant, move || {
+                let _ = started_tx.send(());
+                let (lock, cvar) = &*gate;
+                let mut open = lock.lock().unwrap();
+                while !*open {
+                    open = cvar.wait(open).unwrap();
+                }
+                drop(open);
+                Ok(one_address())
+            })
+            .await
+        })));
+    }
+
+    // Wait for tenant-a's per-tenant cap to fill, verifying it never exceeds
+    // MAX_CONCURRENT_LOOKUPS_PER_TENANT.
+    for _ in 0..MAX_CONCURRENT_LOOKUPS_PER_TENANT {
+        started_rx.recv().await.expect("tenant-a started");
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(
+        started_rx.try_recv().is_err(),
+        "tenant A must not occupy more than MAX_CONCURRENT_LOOKUPS_PER_TENANT slots"
+    );
+
+    // Tenant B must complete promptly while tenant A's lookups are blocked.
+    let tenant_b = tokio::time::timeout(
+        Duration::from_millis(300),
+        TenantContext::scope("tenant-b", lookup_host("127.0.0.1:8080".to_owned())),
+    )
+    .await;
+
+    // Always unblock tenant A's threads before asserting so threads never leak.
+    {
+        let (lock, cvar) = &*gate;
+        let mut open = lock.lock().unwrap();
+        *open = true;
+        drop(open);
+        cvar.notify_all();
+    }
+    for task in tenant_a_tasks {
+        let _ = task.await;
+    }
+
+    let addrs = tenant_b
+        .expect("tenant B was starved by tenant A's slow DNS lookups")
+        .expect("tenant B lookup succeeded");
+    assert_eq!(addrs, vec!["127.0.0.1:8080".parse::<SocketAddr>().unwrap()]);
+}
+
+/// Unbounded random tenant identifiers cannot grow the per-tenant semaphore
+/// table past `max_tracked_tenants`, and completed tenants are evicted cleanly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn per_tenant_table_is_bounded_and_evicts_idle_tenants() {
+    let cap = 8;
+    let limiter = Arc::new(LookupLimiter::new(16, 2, cap));
+    let peak_tracked = Arc::new(AtomicUsize::new(0));
+
+    let mut tasks = Vec::with_capacity(64);
+    for i in 0..64 {
+        let limiter = Arc::clone(&limiter);
+        let peak_tracked = Arc::clone(&peak_tracked);
+        tasks.push(tokio::spawn(async move {
+            let tenant = format!("random-tenant-{i}");
+            let limiter_inside = Arc::clone(&limiter);
+            run_for_tenant(&limiter, &tenant, move || {
+                peak_tracked.fetch_max(limiter_inside.tracked_tenant_count(), Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(one_address())
+            })
+            .await
+        }));
+    }
+    for task in tasks {
+        task.await.expect("task").expect("lookup");
+    }
+
+    assert!(
+        peak_tracked.load(Ordering::SeqCst) <= cap,
+        "tracked tenant map exceeded cap {cap}: {}",
+        peak_tracked.load(Ordering::SeqCst)
+    );
+    assert_eq!(
+        limiter.tracked_tenant_count(),
+        0,
+        "idle tenants must be evicted after completion"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_waiters_evict_idle_tenant_entries_without_leaking() {
+    let limiter = Arc::new(LookupLimiter::new(4, 1, 8));
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+
+    // Occupy tenant-a's sole per-tenant permit.
+    let limiter_a = Arc::clone(&limiter);
+    let holder = tokio::spawn(async move {
+        run_for_tenant(&limiter_a, "tenant-a", move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+            Ok(one_address())
+        })
+        .await
+    });
+    started_rx.recv().expect("holder started");
+
+    // Queue a second tenant-a waiter and cancel it while waiting on `tenant_sem`.
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(50),
+        run_for_tenant(&limiter, "tenant-a", || Ok(one_address())),
+    )
+    .await;
+    assert!(cancelled.is_err(), "second waiter timed out while queued");
+
+    // Release the holder and ensure tenant-a is completely evicted.
+    release_tx.send(()).expect("release");
+    holder.await.expect("join").expect("lookup");
+    assert_eq!(
+        limiter.tracked_tenant_count(),
+        0,
+        "cancelled waiters must not prevent eviction of idle tenant entries"
+    );
+}

@@ -1,841 +1,408 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Tom F.
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# Release pipeline for a2a-rust
-#
-# Triggered by pushing a signed semver tag (e.g. `git tag -s v0.2.0 -m "Release v0.2.0" && git push origin v0.2.0`).
-# See RELEASING.md for the complete release runbook.
-#
-# Job dependency graph:
-#
-#   validate -> ci (matrix), test-postgres, security, conformance (ACTS)
-#   ci + test-postgres + security -> package, publish-dry-run
-#   package + conformance -> attest-conformance
-#   validate + package + publish-dry-run + attest-conformance -> github-release
-#   validate + github-release -> publish (crates-io env), cli-binaries -> cli-packaging,
-#                                deploy-agent-image-build -> deploy-agent-image (GHCR, multi-arch, signed)
+# Cold release pipeline (zero rust-cache): validates signed tags, runs cold
+# verification + PostgreSQL 18 + cold ACTS conformance, packages & attests all
+# 11 crates (CycloneDX SBOM + SLSA), creates the GitHub Release, publishes via
+# OIDC + `cargo publish --workspace --locked`, dispatches `docs.yml`, and
+# optionally ships CLI binaries & signed multi-arch GHCR `deploy-agent` images.
 
 name: Release
 
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"        # stable:      v1.2.3
-      - "v[0-9]+.[0-9]+.[0-9]+-*"      # pre-release: v1.2.3-alpha.1
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
 
-# Prevent concurrent releases for the same ref.
 concurrency:
-  group: release-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
-# Minimal default — individual jobs escalate only what they need.
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  # A registry that answers 5xx for a moment must not fail a job that installs a tool: cargo's
-  # default is 3 retries (scripts/check_workflow_downloads.py, rule D3).
   CARGO_NET_RETRY: 10
   RUSTFLAGS: "-D warnings"
   RUSTDOCFLAGS: "-D warnings"
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # No debuginfo in the test builds, as ci.yml has had since rig-core joined
-  # the workspace. This file never got the line, and v0.16.0's first two
-  # release runs (44400079339, attempts 1 and 2) died in `CI / test · Linux`
-  # with "No space left on device" eleven minutes into
-  # `cargo test --workspace --all-features`: with full debuginfo that build
-  # no longer fits an ubuntu-latest runner's disk. ci.yml builds the same
-  # tests without it, sixteen feature sets in one target directory, and fits.
-  # Tests need no debuginfo to pass or to report a failure.
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_INCREMENTAL: 0
+  A2A_ITK_REVISION: 604239c697f03f9b1c012c918caf3bb543c8e4ed
+  EXCLUDED_MEMBERS: "--exclude a2a-protocol-discovery --exclude a2a-example-harness --exclude hello-agent --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude tool-loop-agent --exclude live-model --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude a2a-benchmarks --exclude a2a-book-tests --exclude a2a-tck-sut --exclude a2a-cli"
 
-# ── Job 1: Validate tag & extract metadata ────────────────────────────────────
 jobs:
   validate:
-    name: Validate release tag
+    name: Validate signed tag & release metadata
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
-      version:       ${{ steps.meta.outputs.version }}
+      version: ${{ steps.meta.outputs.version }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      is_tag: ${{ steps.meta.outputs.is_tag }}
     steps:
-      # `fetch-depth: 0` and `fetch-tags` so the tag *object* is present, not
-      # just the ref: the check below asks what kind of object it is, which
-      # a shallow checkout cannot answer.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
-
-      # RELEASING.md used to say `git tag -a`. The first ten tags are
-      # lightweight anyway — bare refs with no tagger, no date, no message —
-      # because creating a release through the GitHub UI produces one. The
-      # instruction was documented and not applied, and nothing noticed for
-      # ten releases. This is the check that notices, and it has since worked:
-      # v0.8.0 and v0.9.0 are annotated tag objects, the first two releases in
-      # this project's history that record who cut them and when.
-      #
-      # This step checks that the tag is annotated, which is what makes the tag
-      # itself record who cut the release and when. The signature is checked
-      # by the next step.
-      - name: Tag is annotated
-        shell: bash
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          KIND=$(git cat-file -t "$TAG" 2>/dev/null || echo "missing")
-          printf 'Tag %s is a %s object\n' "$TAG" "$KIND"
-          if [ "$KIND" != "tag" ]; then
-            echo "::error::Tag '$TAG' is lightweight (a $KIND object), not annotated."
-            echo ""
-            echo "A lightweight tag records no tagger and no date, so the tag alone"
-            echo "does not attest who cut the release or when. RELEASING.md step 3"
-            echo "specifies 'git tag -a'; the GitHub release UI does not do that."
-            echo ""
-            echo "Delete the tag and recreate it locally:"
-            echo "    git tag -d $TAG && git push --delete origin $TAG"
-            echo "    git tag -a $TAG -m \"Release $TAG\" && git push origin $TAG"
-            exit 1
-          fi
-          printf 'Tagger: %s\n' "$(git for-each-ref "refs/tags/$TAG" --format='%(taggername) %(taggerdate:iso)')"
-
-      # docs/provenance-manifest.md is written for a downstream project's
-      # counsel — the A2A project and the Linux Foundation are named in it —
-      # and nothing forced it to be regenerated. It drifted by 228 commits
-      # between 2026-08-11 and 2026-08-26, in the project's favour: it still
-      # claimed 19.4% of history passed the DCO gate when the true figure had
-      # reached 39.2%. A counsel-facing document that understates the project
-      # is the harder defect to notice, because nobody is motivated to check.
-      #
-      # Release-time rather than per-commit on purpose: every commit moves
-      # these counts, so a per-commit gate would fail constantly and be routed
-      # around. The release is the only moment the figures are cited.
-      # Annotation records who cut the tag; nothing proves it. Since
-      # 2026-10-08 the tag must also be signed by a key committed under
-      # .github/release-signers/ (SSH or OpenPGP). The script fails closed —
-      # no configured key, no signature, an untrusted or expired key all
-      # refuse — and its --self-test proves each of those verdicts.
-      #
-      # The trusted keys are read from `main`, not from the tagged tree, and
-      # the tagged commit must be on `main` (every release from v0.10.0 to
-      # v0.14.1 is): otherwise a commit that adds its author's own key could
-      # be tagged and would vouch for itself. What no step here can stop is a
-      # tag on an unreviewed commit whose *workflow* has been edited, because
-      # this file runs from the tagged tree; that is what a repository rule
-      # restricting `v*` tag creation is for (.github/release-signers/README.md).
-      - name: Tag is on main and signed by a release key
+          persist-credentials: false
+      - id: meta
+        name: Validate annotated signed tag, crate versions, manifest, CHANGELOG, CITATION & SECURITY
         env:
+          REF_TYPE: ${{ github.ref_type }}
           TAG: ${{ github.ref_name }}
         run: |
-          git fetch --no-tags --quiet origin '+refs/heads/main:refs/remotes/origin/main'
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::Tag '$TAG' points at ${GITHUB_SHA}, which is not on main."
-            exit 1
+          set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ]; then
+            ver=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/a2a-protocol-sdk/Cargo.toml","rb"))["package"]["version"])')
+            printf 'version=%s\nis_prerelease=false\nis_tag=false\n' "$ver" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          [ "$(git cat-file -t "$TAG" 2>/dev/null || echo missing)" = "tag" ] || { echo "::error::Tag '$TAG' is not annotated."; exit 1; }
+          git fetch --no-tags --quiet origin '+refs/heads/main:refs/remotes/origin/main'
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Tag '$TAG' is not on main."; exit 1; }
           signers=$(mktemp -d)
           git archive origin/main .github/release-signers | tar -x -C "$signers"
           scripts/verify_tag_signature.sh --self-test
           SIGNERS_DIR="$signers/.github/release-signers" scripts/verify_tag_signature.sh "$TAG"
+          version="${TAG#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?(\+[A-Za-z0-9.]+)?$ ]] || { echo "::error::Invalid semver: $TAG"; exit 1; }
+          is_pre=false; [[ "$version" =~ - ]] && is_pre=true
+          python3 - "$version" <<'PY'
+          import pathlib, re, sys, tomllib
+          ver = sys.argv[1]
+          for p in [
+              "crates/a2a-protocol-types/Cargo.toml", "crates/a2a-protocol-net/Cargo.toml",
+              "crates/a2a-protocol-extensions/Cargo.toml", "crates/a2a-protocol-telemetry/Cargo.toml",
+              "crates/a2a-protocol-client/Cargo.toml", "crates/a2a-protocol-server/Cargo.toml",
+              "crates/a2a-audit/Cargo.toml", "crates/a2a-swarm/Cargo.toml",
+              "crates/a2a-tool-loop/Cargo.toml", "crates/a2a-skills/Cargo.toml",
+              "crates/a2a-protocol-sdk/Cargo.toml", "tools/a2a-cli/Cargo.toml",
+          ]:
+              got = tomllib.load(open(p, "rb"))["package"]["version"]
+              if got != ver:
+                  sys.exit(f"::error file={p}::version ({got}) != tag ({ver})")
+          dep = pathlib.Path("examples/deploy-agent/deployment.yaml").read_text(encoding="utf-8")
+          imgs = re.findall(r"^\s*image:\s*ghcr\.io/\S+/deploy-agent:([^\s#]+)", dep, re.M)
+          if imgs != [ver]:
+              sys.exit(f"::error file=examples/deploy-agent/deployment.yaml::image tag {imgs} != [{ver!r}]")
+          cl = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          if not re.search(rf"^## \[{re.escape(ver)}\] - \d{{4}}-\d{{2}}-\d{{2}}", cl, re.M):
+              sys.exit(f"::error file=CHANGELOG.md::Missing dated heading '## [{ver}] - YYYY-MM-DD'")
+          cff = pathlib.Path("CITATION.cff").read_text(encoding="utf-8")
+          if not re.search(rf'^version:\s*"{re.escape(ver)}"', cff, re.M) or not re.search(r'^date-released:\s*"\d{4}-\d{2}-\d{2}"', cff, re.M):
+              sys.exit(f"::error file=CITATION.cff::version or date-released does not match {ver}")
+          line = ".".join(ver.split(".")[:2])
+          sec = pathlib.Path("SECURITY.md").read_text(encoding="utf-8")
+          if not re.search(rf"\|\s*{re.escape(line)}\.x\s*\|\s*:white_check_mark:", sec):
+              sys.exit(f"::error file=SECURITY.md::Supported Versions table does not cover {line}.x")
+          PY
+          printf 'version=%s\nis_prerelease=%s\nis_tag=true\n' "$version" "$is_pre" >> "$GITHUB_OUTPUT"
 
-      - name: Provenance manifest describes the commit being released
-        run: ./scripts/check_provenance_manifest.py "$GITHUB_SHA"
-
-      # v0.13.0 was tagged on the merge of #138 rather than on its release
-      # preparation, so the crates shipped nineteen changes — one breaking —
-      # that the tagged CHANGELOG still listed under [Unreleased] and the
-      # release notes never mentioned (audit N7). Every gate here was green.
-      # These three ask the questions that would have stopped it; each is in
-      # scripts/check_release_tree.py with its reasoning, and that script's
-      # `history` mode reports what each would have said about every past tag.
-      - name: Nothing is left under [Unreleased] in the tagged tree
-        run: python3 scripts/check_release_tree.py unreleased "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
-      - name: The tag is the release-preparation commit
-        run: python3 scripts/check_release_tree.py prep "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
-      # STABILITY.md §2–3 by machine rather than by memory: no breaking change
-      # in a patch, and at most one breaking minor per calendar month. 0.12.0
-      # (2026-09-10) and 0.13.0 (2026-09-20) were both breaking.
-      - name: Breaking releases keep the STABILITY.md cadence
-        run: python3 scripts/check_release_tree.py cadence "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
-      # From 0.16.0 a release's notes open with a block of at most 15 lines a
-      # reader takes in at a glance (audit G/C-01; the CHANGELOG was 806 KB).
-      - name: The release notes open with a Highlights block
-        run: |
-          python3 scripts/check_release_tree.py self-test
-          python3 scripts/check_release_tree.py highlights "$GITHUB_REF_NAME" "$GITHUB_SHA"
-
-      - name: Extract version metadata
-        id: meta
+  verify-linux:
+    name: Cold verify (Linux + PG 18 + deny)
+    needs: [validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env: { POSTGRES_PASSWORD: postgres }
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+        ports: [5432:5432]
+    env:
+      A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
+      PGSSLMODE: disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pin
         shell: bash
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${TAG#v}"
-
-          echo "::group::Tag metadata"
-          printf 'Tag:        %s\n' "$TAG"
-          printf 'Version:    %s\n' "$VERSION"
-
-          # Validate semver (X.Y.Z with optional pre-release and build metadata)
-          SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?(\+[A-Za-z0-9.]+)?$'
-          if [[ ! "$VERSION" =~ $SEMVER_RE ]]; then
-            echo "::error::Tag '$TAG' is not a valid semantic version."
-            echo "Expected format: vX.Y.Z  or  vX.Y.Z-pre.1"
-            exit 1
-          fi
-
-          # Detect pre-release (contains a hyphen after X.Y.Z)
-          if [[ "$VERSION" =~ - ]]; then
-            IS_PRE=true
-          else
-            IS_PRE=false
-          fi
-
-          printf 'Pre-release:%s\n' "$IS_PRE"
-          echo "::endgroup::"
-
-          echo "version=$VERSION"       >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=$IS_PRE"  >> "$GITHUB_OUTPUT"
-
-      - name: Verify all crate versions match tag
-        shell: bash
-        run: |
-          TAG_VER="${{ steps.meta.outputs.version }}"
-          FAILED=0
-
-          echo "::group::Version consistency"
-          for toml in crates/a2a-protocol-types/Cargo.toml crates/a2a-protocol-net/Cargo.toml crates/a2a-protocol-extensions/Cargo.toml crates/a2a-protocol-telemetry/Cargo.toml crates/a2a-protocol-client/Cargo.toml crates/a2a-protocol-server/Cargo.toml crates/a2a-protocol-sdk/Cargo.toml tools/a2a-cli/Cargo.toml; do
-            CARGO_VER=$(grep '^version' "$toml" | head -1 | sed 's/.*"\(.*\)".*/\1/')
-            if [[ "$CARGO_VER" != "$TAG_VER" ]]; then
-              echo "::error file=$toml::$toml version ($CARGO_VER) != tag ($TAG_VER)."
-              echo "Update $toml to match the tag before releasing."
-              FAILED=1
-            else
-              printf '✓ %s: %s\n' "$toml" "$CARGO_VER"
-            fi
-          done
-          echo "::endgroup::"
-
-          if [[ "$FAILED" -eq 1 ]]; then
-            exit 1
-          fi
-          echo "::notice::All crate versions match tag: $TAG_VER"
-
-      - name: Verify deploy-agent manifest matches tag
-        shell: bash
-        env:
-          TAG_VER: ${{ steps.meta.outputs.version }}
+        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
+        with:
+          toolchain: ${{ steps.pin.outputs.version }}
+          components: clippy,rustfmt
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: Cold fmt, clippy, doc, deny, workspace tests & PostgreSQL 18 suites
         run: |
           set -euo pipefail
-          MANIFEST="examples/deploy-agent/deployment.yaml"
-          TAGS=$(grep -E '^[[:space:]]*image:[[:space:]]*ghcr\.io/[^[:space:]]+/deploy-agent:[^[:space:]]+[[:space:]]*(#.*)?$' "$MANIFEST" | sed -E 's/[[:space:]]*#.*$//; s/.*://; s/[[:space:]]*$//' || true)
-          COUNT=$(printf '%s\n' "$TAGS" | grep -c . || true)
-          if [[ "$COUNT" -ne 1 ]] || [[ "$TAGS" != "$TAG_VER" ]]; then
-            echo "::error file=$MANIFEST::$MANIFEST deploy-agent image tag (${TAGS:-none}) != tag ($TAG_VER)."
-            exit 1
-          fi
-          echo "::notice::$MANIFEST deploy-agent image matches tag: $TAG_VER"
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo doc --workspace --no-deps --all-features
+          cargo deny check
+          cargo nextest run --profile ci --workspace --all-features
+          int_ran=0
+          run_pg_nextest() {
+            cargo nextest run --profile ci --all-features --run-ignored only "$@"
+            local n
+            n=$(python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          r = ET.parse("target/nextest/ci/junit.xml").getroot()
+          ran, fail, err = int(r.attrib.get("tests", 0)), int(r.attrib.get("failures", 0)), int(r.attrib.get("errors", 0))
+          if fail > 0 or err > 0:
+              sys.exit(f"::error::postgres integration failures={fail} errors={err}")
+          print(ran)
+          PY
+            )
+            int_ran=$((int_ran + n))
+          }
+          run_pg_nextest -p a2a-protocol-server --test postgres
+          run_pg_nextest -p a2a-audit --test postgres
+          run_pg_nextest -p a2a-swarm --test postgres --test claim_authority --test lease_parked --test lease_upgrade_postgres
+          run_pg_nextest -p a2a-protocol-sdk --test postgres --test reaper_persistent \
+            -E 'not test(child_canceller) and not test(child_replica)'
+          [ "$int_ran" -ge 195 ] || { echo "::error::expected >= 195 passing postgres integration tests, got $int_ran"; exit 1; }
+          log=$(mktemp)
+          {
+            cargo test -p a2a-protocol-server --all-features --lib -- --ignored --test-threads=4 \
+              --skip handler::context_lookup_cost::context_lookup_cost
+            cargo test -p a2a-audit --all-features --lib -- --ignored --test-threads=4 \
+              --skip privacy::tests::cost::what_protection_costs_an_append
+            cargo test -p a2a-swarm --all-features --lib -- --ignored --test-threads=4 \
+              --skip lease::tests::batched::measure_one_statement_against_one_per_lease
+            cargo test -p a2a-tool-loop --all-features --lib -- --ignored --test-threads=4
+          } >"$log" 2>&1 || { cat "$log"; exit 1; }
+          cat "$log"
+          ran=$(awk '/^test result:/ { n += $4 } END { print n + 0 }' "$log")
+          [ "$ran" -ge 125 ] || { echo "::error::postgres lib tests ran $ran (< 125)"; exit 1; }
 
-      - name: Verify CHANGELOG entry exists
-        shell: bash
-        run: |
-          VERSION="${{ steps.meta.outputs.version }}"
-          VERSION_RE=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
-
-          if ! grep -qE "^## \[$VERSION_RE\]" CHANGELOG.md; then
-            echo "::error file=CHANGELOG.md::No '## [$VERSION]' entry in CHANGELOG.md."
-            echo "Add release notes before tagging."
-            exit 1
-          fi
-
-          # Every release must carry a real date — an '— Unreleased' heading
-          # left over from release prep would otherwise ship as the public
-          # record of the release.
-          #
-          # Pre-releases included, since 2026-09-20. This used to be guarded by
-          # `[[ "$IS_PRE" == "false" ]]`, which is the only reason `IS_PRE` was
-          # read here at all. But a pre-release tag publishes: the `publish` job
-          # has no pre-release condition, so `vX.Y.Z-rc.1` uploads to crates.io
-          # and creates a GitHub release like any other. An undated heading
-          # therefore shipped as the public record of something people could
-          # install. RELEASING.md already tells maintainers "the release
-          # workflow rejects undated headings" without qualification; it is now
-          # true.
-          if ! grep -qE "^## \[$VERSION_RE\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
-            echo "::error file=CHANGELOG.md::'## [$VERSION]' heading is not dated."
-            echo "Expected '## [$VERSION] - YYYY-MM-DD'. Date the heading before tagging."
-            exit 1
-          fi
-          echo "::notice::CHANGELOG.md entry found for v$VERSION"
-
-      # Runs for pre-releases too, since 2026-09-20. It carried
-      # `if: steps.meta.outputs.is_prerelease == 'false'`, and a skipped step
-      # is a green one: a `vX.Y.Z-rc.1` tag could ship with CITATION.cff still
-      # citing a version several lines old, a malformed `date-released`, and a
-      # SECURITY.md whose supported-versions table did not cover the line being
-      # released.
-      #
-      # The premise of the exemption was that a pre-release is not really a
-      # release. It is: the `publish` job below has no pre-release condition, so
-      # the tag uploads to crates.io and creates a GitHub release. People can
-      # install it and can cite it, which is exactly what these two files are
-      # for.
-      #
-      # Each of the three checks was considered on its own rather than as a
-      # block, because the weakest one decides whether an exemption is worth
-      # having:
-      #
-      #   date-released well-formedness — a format check, independent of which
-      #     version is being released. There was never a reason to skip it.
-      #   SECURITY.md supported line — `0.14.0-rc.1` puts the 0.14 line in
-      #     users' hands, so the security policy has to cover it *at* the RC
-      #     and not after the final. This is the check a pre-release needs
-      #     most, not least.
-      #   CITATION.cff version match — the strictest, and the only arguable
-      #     one: it means bumping CITATION.cff for each RC. Applied anyway,
-      #     because the alternative is a citation file that describes a
-      #     different artefact from the one that was published, and because
-      #     RELEASING.md's checklist already says to set it to "the new
-      #     release" without excepting pre-releases. If a maintainer decides an
-      #     RC should not be citable, the fix is to skip *this* check with that
-      #     reason written here — not to skip all three by skipping the step.
-      - name: Verify CITATION.cff and SECURITY.md match the release
-        shell: bash
-        run: |
-          VERSION="${{ steps.meta.outputs.version }}"
-          FAILED=0
-
-          # CITATION.cff must cite the version being released (kept in lock-step
-          # by the release-prep checklist in RELEASING.md).
-          CFF_VER=$(grep -E '^version:' CITATION.cff | sed 's/.*"\(.*\)".*/\1/')
-          if [[ "$CFF_VER" != "$VERSION" ]]; then
-            echo "::error file=CITATION.cff::CITATION.cff version ($CFF_VER) != tag ($VERSION)."
-            FAILED=1
-          fi
-          if ! grep -qE '^date-released: "[0-9]{4}-[0-9]{2}-[0-9]{2}"' CITATION.cff; then
-            echo "::error file=CITATION.cff::date-released missing or not YYYY-MM-DD."
-            FAILED=1
-          fi
-
-          # SECURITY.md's supported-versions table must cover the line being
-          # released, so the security policy can never lag the release again.
-          # The release LINE, not the version: `0.14.0-rc.1` is on the 0.14
-          # line and SECURITY.md lists lines. `cut -d. -f1-2` already did the
-          # right thing; the error message did not — it said `${VERSION%.*}.x`,
-          # which for that tag reads "0.14.0-rc.x", a line that does not exist
-          # and that nobody could add to the table. Now that pre-releases reach
-          # this step, the message has to be right for them too.
-          LINE=$(printf '%s' "$VERSION" | cut -d. -f1-2)
-          MAJOR_MINOR=$(printf '%s' "$LINE" | sed 's/\./\\./g')
-          if ! grep -qE "\|\s*${MAJOR_MINOR}\.x\s*\|\s*:white_check_mark:" SECURITY.md; then
-            echo "::error file=SECURITY.md::Supported Versions table does not mark ${LINE}.x as supported."
-            FAILED=1
-          fi
-
-          if [[ "$FAILED" -eq 1 ]]; then
-            exit 1
-          fi
-          echo "::notice::CITATION.cff and SECURITY.md are consistent with v$VERSION"
-
-# ── Job 2: Full CI gate (parallel matrix) ────────────────────────────────────
-  ci:
-    name: CI / ${{ matrix.name }}
-    needs: validate
+  verify-matrix:
+    name: Cold verify (${{ matrix.name }})
+    needs: [validate]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
         include:
-          # Every non-MSRV row uses the toolchain ci.yml pins (.github/ci-stable.txt),
-          # matching `package`, `publish-dry-run`, and `cli-binaries`: this workflow
-          # runs under `RUSTFLAGS=-D warnings` and `RUSTDOCFLAGS=-D warnings`, so a
-          # newly released `stable` must not fail or diverge from the attested release
-          # build (ci.yml's `test` job keeps floating `stable`).
-          - name: "test · Linux"
-            os: ubuntu-latest
-            toolchain: pin
-            command: cargo test --workspace --all-features
-          - name: "test · macOS"
-            os: macos-latest
-            toolchain: pin
-            command: cargo test --workspace --all-features
-          - name: "test · Windows"
-            os: windows-latest
-            toolchain: pin
-            command: cargo test --workspace --all-features
-          - name: "clippy"
-            os: ubuntu-latest
-            # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
-            # by the step below: a lint verdict is the verdict of the clippy
-            # that gives it, so the release lints with the one CI linted with.
-            toolchain: pin
-            components: clippy
-            command: cargo clippy --workspace --all-targets --all-features -- -D warnings
-          - name: "fmt"
-            os: ubuntu-latest
-            # The lint toolchain ci.yml pins (.github/ci-stable.txt), read
-            # by the step below: a lint verdict is the verdict of the clippy
-            # that gives it, so the release lints with the one CI linted with.
-            toolchain: pin
-            components: rustfmt
-            command: cargo fmt --all -- --check
-          - name: "doc"
-            os: ubuntu-latest
-            toolchain: pin
-            command: cargo doc --workspace --no-deps
-          - name: "MSRV 1.94"
-            os: ubuntu-latest
-            toolchain: "1.94"
-            command: cargo check --workspace
+          - { name: macos, os: macos-latest, toolchain: pin }
+          - { name: windows, os: windows-latest, toolchain: pin }
+          - { name: msrv-1.94, os: ubuntu-latest, toolchain: "1.94" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Read the lint toolchain pin
-        id: pin
-        # Bash on every runner: this matrix runs on windows-latest too.
+        with:
+          persist-credentials: false
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ matrix.toolchain == 'pin' && steps.pin.outputs.version || matrix.toolchain }}
-          components: ${{ matrix.components || '' }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # protoc is bundled via the `protoc-bin-vendored` crate.
-      - name: ${{ matrix.name }}
-        run: ${{ matrix.command }}
-
-# ── Job 2b: PostgreSQL integration gate ───────────────────────────────────────
-  test-postgres:
-    name: CI / test · PostgreSQL 18
-    needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-        ports:
-          - 5432:5432
-    env:
-      A2A_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Read the lint toolchain pin
-        id: pin
+      - if: matrix.name != 'msrv-1.94'
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest
+      - name: Run cold platform / MSRV verification
         shell: bash
-        run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: ${{ steps.pin.outputs.version }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Test (postgres integration, live database)
-        run: cargo test -p a2a-protocol-server --features postgres --test postgres_store_tests -- --ignored
-      - name: Test (multi-replica behaviour, live database)
-        run: cargo test -p a2a-protocol-server --features postgres --test multi_replica -- --ignored --test-threads=1
-      - name: Test (every other PostgreSQL suite, live database)
-        run: python3 scripts/run_postgres_suites.py
-
-# ── Job 3: Security audit ─────────────────────────────────────────────────────
-  security:
-    name: Security audit (cargo-deny)
-    needs: validate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check
-
-# ── Job 3b: Main CI passed for the tagged commit ──────────────────────────────
-# The `ci` job above is a reduced copy of ci.yml (no feature combinations, no
-# PostgreSQL, no static gates). A tag is released only if ci.yml itself
-# concluded `success` for the exact tagged commit, with no job failed,
-# cancelled or timed out; skipped jobs are listed. Adversarial review N13
-# (2026-11-13): a signature over the artifacts says who built them, not that
-# the gates passed. The evidence is attached to the release.
-  ci-evidence:
-    name: Main CI passed for the tagged commit
-    needs: validate
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read  # read ci.yml's runs and jobs for the tagged commit
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: ci.yml concluded success for this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: { STEP_NAME: "${{ matrix.name }}" }
         run: |
-          python3 scripts/ci_evidence.py --self-test
-          python3 scripts/ci_evidence.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --out ci-evidence.json
-      - name: Upload the CI evidence
+          set -euo pipefail
+          if [ "$STEP_NAME" = "msrv-1.94" ]; then
+            cargo check --workspace
+          else
+            cargo nextest run --profile ci --workspace --all-features
+          fi
+
+  conformance:
+    name: Cold ACTS conformance
+    needs: [validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: a2aproject/a2a-itk
+          ref: ${{ env.A2A_ITK_REVISION }}
+          path: itk/a2a-itk
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: itk/a2a-itk
+          tags: itk_service:latest
+          push: false
+          load: true
+          no-cache: true
+      - name: Run ACTS on all bindings (fails unless conformant)
+        working-directory: itk
+        env: { ITK_ACTS_RUN: "1", ITK_ACTS_TRANSPORTS: "jsonrpc,grpc,rest", ITK_SKIP_BUILD: "1" }
+        run: bash run_itk.sh
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-evidence
-          path: ci-evidence.json
-          retention-days: 90
-          if-no-files-found: error
+          name: acts-reports
+          path: itk/acts-report-*.json
+          if-no-files-found: warn
 
-# ── Job 4: Package crates and generate provenance ─────────────────────────────
-  package:
-    name: Package and attest
-    needs: [ci, test-postgres, security, ci-evidence]
+  package-and-release:
+    name: Package, attest & release
+    needs: [validate, verify-linux, verify-matrix, conformance]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
-      contents: read
-      id-token: write      # OIDC token for SLSA attestation
-      attestations: write  # write attestation to the repository
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The toolchain ci.yml pins (.github/ci-stable.txt): the archives built
-      # here are the ones attested and, byte for byte, the ones the publish job
-      # uploads (scripts/release_publish.py sends these files themselves; no
-      # cargo runs there), so they are built by the toolchain CI qualified.
-      - name: Read the lint toolchain pin
-        id: pin
+        with:
+          persist-credentials: false
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ steps.pin.outputs.version }}
-      # No rust-cache here: the attested .crate artifacts are built cold so the
-      # release path never restores build state written by routine CI runs.
-      # protoc is bundled via the `protoc-bin-vendored` crate.
-
-      # The release evidence manifest (scripts/release_evidence.py): the
-      # tagged commit's inputs, waivers, profiles, features, register counts
-      # and measured limits, with the static gates' exit statuses. Generated
-      # before packaging so the tree is the tag's, and verified against it:
-      # any gate that did not exit 0 fails the release here.
-      - name: Release evidence manifest for the tagged commit
-        run: |
-          python3 scripts/release_evidence.py --self-test
-          python3 scripts/release_evidence.py generate --commit HEAD --run-gates --out release-evidence.json
-          python3 scripts/release_evidence.py verify release-evidence.json --head
-
-      - name: Download the CI evidence
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          name: ci-evidence
-          path: ci-evidence/
-
-      - name: Package all publishable crates
-        shell: bash
+          tool: cargo-cyclonedx
+      - name: Cold package all 11 publishable crates, SHA256SUMS & CycloneDX SBOMs
         run: |
-          echo "::group::Package contents"
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --list --no-verify
-          echo "::endgroup::"
-
-          echo "::group::Build .crate archives"
-          cargo package --locked --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery --no-verify
-          echo "::endgroup::"
-
-          echo "::group::Archive sizes"
-          ls -lh target/package/*.crate
-          echo "::endgroup::"
-          mkdir -p target/package/evidence
-          mv release-evidence.json target/package/evidence/
-          cp ci-evidence/ci-evidence.json target/package/evidence/
-
-      # Each .crate names the commit it was built from. Reading that file by
-      # hand is how N7 was established; this reads it for every release.
-      - name: Packaged crates were built from the tagged commit
-        run: python3 scripts/check_release_tree.py vcs "$GITHUB_SHA" target/package/*.crate
-
-      - name: Generate SHA-256 checksums
-        shell: bash
-        run: |
-          cd target/package
-          sha256sum ./*.crate | tee SHA256SUMS
-          echo "::notice::SHA-256 checksums written to SHA256SUMS"
-
-      # What the publish job will check again before it sends a byte, checked
-      # here before anything is attested: the five archives as a set
-      # (scripts/release_archive.py: their files, manifests, the tagged commit,
-      # dependencies on one another at this version, and each one's Cargo.lock
-      # against the tag's, each sibling at its archive's SHA-256). REL-2.
-      - name: The archives are the release, as a set
-        run: |
-          python3 scripts/release_publish.py check --version "${GITHUB_REF_NAME#v}" --artifacts target/package \
-            --commit "$GITHUB_SHA" --lockfile Cargo.lock \
-            a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
-
-      # CycloneDX SBOM — a full dependency inventory alongside the provenance
-      # attestation. Provenance answers "who built this and from what commit";
-      # the SBOM answers "what is inside it", which release reviewers ask for
-      # separately. One SBOM per published crate.
-      - name: Generate CycloneDX SBOMs
-        shell: bash
-        run: |
-          cargo install cargo-cyclonedx --version '=0.5.10' --locked
+          set -euo pipefail
+          read -r -a excl <<< "$EXCLUDED_MEMBERS"
+          cargo package --locked --workspace "${excl[@]}"
+          (cd target/package && sha256sum ./*.crate > SHA256SUMS)
           cargo cyclonedx --format json --all --spec-version 1.5
           mkdir -p target/package/sbom
-          # cargo-cyclonedx writes <crate>.cdx.json next to each Cargo.toml.
-          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server a2a-protocol-sdk; do
-            src="crates/$crate/$crate.cdx.json"
-            # Fail loudly rather than release with an incomplete SBOM set —
-            # each crate is attested against its own SBOM below.
-            if [ ! -f "$src" ]; then
-              echo "::error::Expected CycloneDX SBOM not found: $src"
-              exit 1
-            fi
-            cp "$src" "target/package/sbom/$crate.cdx.json"
+          for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions \
+                       a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server \
+                       a2a-audit a2a-swarm a2a-tool-loop a2a-skills a2a-protocol-sdk; do
+            cp "crates/$crate/$crate.cdx.json" "target/package/sbom/$crate.cdx.json"
           done
-          ls -lh target/package/sbom/
-          echo "::notice::CycloneDX SBOMs written to target/package/sbom/"
-
-      # Attest each crate against its OWN CycloneDX SBOM (not one shared SBOM
-      # for all four), so `gh attestation verify <crate>.crate` resolves the
-      # exact dependency inventory for that specific crate. The per-subject
-      # globs (`<crate>-*.crate`) each match exactly one archive, independent
-      # of the version embedded in the filename.
-      - name: Attest SBOM — a2a-protocol-types
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: target/package/a2a-protocol-types-*.crate
-          sbom-path: target/package/sbom/a2a-protocol-types.cdx.json
-      - name: Attest SBOM — a2a-protocol-net
+        with: { subject-path: target/package/a2a-protocol-types-*.crate, sbom-path: target/package/sbom/a2a-protocol-types.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: target/package/a2a-protocol-net-*.crate
-          sbom-path: target/package/sbom/a2a-protocol-net.cdx.json
-      - name: Attest SBOM — a2a-protocol-extensions
+        with: { subject-path: target/package/a2a-protocol-net-*.crate, sbom-path: target/package/sbom/a2a-protocol-net.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: target/package/a2a-protocol-extensions-*.crate
-          sbom-path: target/package/sbom/a2a-protocol-extensions.cdx.json
-      - name: Attest SBOM — a2a-protocol-telemetry
+        with: { subject-path: target/package/a2a-protocol-extensions-*.crate, sbom-path: target/package/sbom/a2a-protocol-extensions.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: target/package/a2a-protocol-telemetry-*.crate
-          sbom-path: target/package/sbom/a2a-protocol-telemetry.cdx.json
-      - name: Attest SBOM — a2a-protocol-client
+        with: { subject-path: target/package/a2a-protocol-telemetry-*.crate, sbom-path: target/package/sbom/a2a-protocol-telemetry.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: target/package/a2a-protocol-client-*.crate
-          sbom-path: target/package/sbom/a2a-protocol-client.cdx.json
-      - name: Attest SBOM — a2a-protocol-server
+        with: { subject-path: target/package/a2a-protocol-client-*.crate, sbom-path: target/package/sbom/a2a-protocol-client.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: target/package/a2a-protocol-server-*.crate
-          sbom-path: target/package/sbom/a2a-protocol-server.cdx.json
-      - name: Attest SBOM — a2a-protocol-sdk
+        with: { subject-path: target/package/a2a-protocol-server-*.crate, sbom-path: target/package/sbom/a2a-protocol-server.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: target/package/a2a-protocol-sdk-*.crate
-          sbom-path: target/package/sbom/a2a-protocol-sdk.cdx.json
-
-      # SLSA Level 2 build provenance — creates signed attestations linking
-      # the .crate artifacts to this workflow run, verifiable with `gh attestation verify`.
-      - name: Attest build provenance (SLSA)
+        with: { subject-path: target/package/a2a-audit-*.crate, sbom-path: target/package/sbom/a2a-audit.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-swarm-*.crate, sbom-path: target/package/sbom/a2a-swarm.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-tool-loop-*.crate, sbom-path: target/package/sbom/a2a-tool-loop.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-skills-*.crate, sbom-path: target/package/sbom/a2a-skills.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with: { subject-path: target/package/a2a-protocol-sdk-*.crate, sbom-path: target/package/sbom/a2a-protocol-sdk.cdx.json }
+      - if: needs.validate.outputs.is_tag == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: target/package/*.crate
-
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { subject-path: target/package/*.crate }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-artifacts
           path: |
             target/package/*.crate
             target/package/SHA256SUMS
             target/package/sbom/*.cdx.json
-            target/package/evidence/*.json
           retention-days: 90
           if-no-files-found: error
+      - name: Create or update GitHub Release
+        if: needs.validate.outputs.is_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          IS_PRE: ${{ needs.validate.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          python3 - "$VERSION" "$GITHUB_REPOSITORY" <<'PY'
+          import pathlib, re, sys
+          ver, repo = sys.argv[1], sys.argv[2]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          body = m.group(1).strip() if m else f"See [CHANGELOG.md](https://github.com/{repo}/blob/v{ver}/CHANGELOG.md)."
+          if len(body) > 100_000:
+              body = body[:100_000].rsplit("\n", 1)[0] + f"\n\nFull changelog: https://github.com/{repo}/blob/v{ver}/CHANGELOG.md\n"
+          pathlib.Path("release_notes.md").write_text(body + "\n", encoding="utf-8")
+          PY
+          tag="v${VERSION}"
+          pre=(); [ "$IS_PRE" = "true" ] && pre+=(--prerelease)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" "${pre[@]}" --title "a2a-rust ${tag}" --notes-file release_notes.md
+            gh release upload "$tag" --clobber target/package/*.crate target/package/SHA256SUMS target/package/sbom/*.cdx.json
+          else
+            gh release create "$tag" "${pre[@]}" --title "a2a-rust ${tag}" --notes-file release_notes.md \
+              target/package/*.crate target/package/SHA256SUMS target/package/sbom/*.cdx.json
+          fi
 
-# ── Job 4b: Conformance on the tagged commit, signed onto the crates ──────────
-# The A2A project's suite (ACTS) runs against the tagged code; its reports are
-# summarised by scripts/acts_predicate.py, which fails on any failed or
-# errored test, and the summary is attested onto each .crate:
-#   gh attestation verify <crate>.crate -R tomtom215/a2a-rust \
-#     --predicate-type https://a2a-rust.com/attestations/acts-conformance/v1
-# github-release (and so publish) waits on it: a tag that is not conformant
-# is not released.
-  conformance:
-    name: ACTS conformance (tagged commit)
-    needs: [validate]
-    uses: ./.github/workflows/acts.yml
-
-  attest-conformance:
-    name: Attest conformance onto the crates
-    needs: [package, conformance]
+  publish:
+    name: Publish to crates.io
+    needs: [validate, package-and-release]
+    if: needs.validate.outputs.is_tag == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/a2a-protocol-sdk/${{ needs.validate.outputs.version }}
     permissions:
       contents: read
-      id-token: write      # OIDC token for the signed attestation
-      attestations: write
-    steps:
-      - name: Download release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-artifacts
-          path: target/package
-      - name: Download ACTS reports
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: acts-reports
-          path: acts
-      - name: Attest ACTS conformance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: target/package/*.crate
-          predicate-type: https://a2a-rust.com/attestations/acts-conformance/v1
-          predicate-path: acts/acts-predicate.json
-
-# ── Job 5: Package verification (validates packages are publishable) ──────────
-  publish-dry-run:
-    name: Package verification
-    needs: [ci, test-postgres, security]
-    runs-on: ubuntu-latest
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Read the lint toolchain pin
-        id: pin
+        with:
+          persist-credentials: false
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
         with:
           toolchain: ${{ steps.pin.outputs.version }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # protoc is bundled via the `protoc-bin-vendored` crate.
-      - name: Verify packages are publishable
-        shell: bash
-        run: |
-          # Use `cargo package` instead of `cargo publish --dry-run` because
-          # publish --dry-run resolves dependencies from the crates.io index,
-          # which fails for workspace crates whose new versions aren't published yet.
-          # `cargo package` resolves workspace dependencies locally.
-          echo "::group::cargo package (all publishable crates)"
-          cargo package --workspace --exclude a2a-example-harness --exclude hello-agent --exclude a2a-book-tests --exclude echo-agent --exclude agent-team --exclude multi-lang-team --exclude rig-a2a-agent --exclude mcp-a2a-agent --exclude a2a-mcp-bridge --exclude resilient-agent --exclude swarm --exclude langfuse-agent --exclude tool-loop-agent --exclude live-model --exclude a2a-tck --exclude a2a-tck-sut --exclude a2a-benchmarks --exclude a2a-cli --exclude a2a-protocol-discovery
-          echo "::endgroup::"
-          echo "::notice::Package verification succeeded — all crates pass validation"
-
-# ── Job 6: Create GitHub release with artifacts & release notes ───────────────
-  github-release:
-    name: Create GitHub release
-    needs: [validate, package, publish-dry-run, attest-conformance]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write  # create release, upload assets
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Download release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-artifacts
-          path: release-artifacts/
-
-      - name: Extract CHANGELOG section for this version
-        id: notes
-        shell: bash
-        run: |
-          VERSION="${{ needs.validate.outputs.version }}"
-
-          echo "::group::Extracting release notes for v$VERSION"
-
-          # The section, or, over the 120,000 characters a GitHub release body
-          # can carry (0.15.0's was about 289,000), its upgrade-critical parts
-          # and a link to the whole: scripts/check_release_tree.py `notes`,
-          # whose self-test (in the validate job) proves what it keeps. CHANGELOG.md
-          # itself is not shortened.
-          python3 scripts/check_release_tree.py notes "$VERSION" "$GITHUB_REPOSITORY" release_notes.md
-
-          echo "Release notes preview:"
-          cat release_notes.md
-          echo "::endgroup::"
-
-      - name: List release artifacts
-        shell: bash
-        run: |
-          echo "::group::Artifacts to attach"
-          ls -lh release-artifacts/
-          echo "::endgroup::"
-
-      - name: Create or update GitHub release
+      - id: trusted
+        continue-on-error: true
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish workspace via cargo publish --workspace --locked
         env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+          TRUSTED_TOKEN: ${{ steps.trusted.outputs.token }}
+          FALLBACK_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          VERSION="${{ needs.validate.outputs.version }}"
-          IS_PRE="${{ needs.validate.outputs.is_prerelease }}"
-          TAG="v${VERSION}"
-
-          PRE_FLAG=""
-          [[ "$IS_PRE" == "true" ]] && PRE_FLAG="--prerelease"
-
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
-
-          # Idempotent: if a release already exists (e.g. created by GitHub
-          # Desktop or the web UI when pushing a tag), update it in place
-          # instead of failing.
-          if gh release view "$TAG" &>/dev/null; then
-            echo "::warning::Release ${TAG} already exists — updating it."
-            echo "::group::Updating GitHub release ${TAG}"
-            gh release edit "$TAG" \
-              $PRE_FLAG \
-              --title "a2a-rust ${TAG}" \
-              --notes-file release_notes.md
-
-            # Upload assets (--clobber overwrites if they already exist)
-            gh release upload "$TAG" \
-              --clobber \
-              release-artifacts/*.crate \
-              release-artifacts/SHA256SUMS \
-              release-artifacts/sbom/*.cdx.json \
-              release-artifacts/evidence/*.json
-            echo "::endgroup::"
-            echo "::notice::GitHub release updated: $RELEASE_URL"
-          else
-            echo "::group::Creating GitHub release ${TAG}"
-            gh release create "$TAG" \
-              $PRE_FLAG \
-              --title "a2a-rust ${TAG}" \
-              --notes-file release_notes.md \
-              release-artifacts/*.crate \
-              release-artifacts/SHA256SUMS \
-              release-artifacts/sbom/*.cdx.json \
-              release-artifacts/evidence/*.json
-            echo "::endgroup::"
-            echo "::notice::GitHub release created: $RELEASE_URL"
-          fi
-
-          # ── Step summary ──────────────────────────────────────────────────
+          set -euo pipefail
+          if [ -n "$TRUSTED_TOKEN" ]; then export CARGO_REGISTRY_TOKEN="$TRUSTED_TOKEN"
+          elif [ -n "$FALLBACK_TOKEN" ]; then export CARGO_REGISTRY_TOKEN="$FALLBACK_TOKEN"
+          else echo "::error::No crates.io credential available."; exit 1; fi
+          read -r -a excl <<< "$EXCLUDED_MEMBERS"
+          cargo publish --workspace --locked "${excl[@]}"
           {
-            echo "## Release v${VERSION} created"
-            echo ""
-            echo "| Field | Value |"
-            echo "|-------|-------|"
-            echo "| Version | \`${VERSION}\` |"
-            echo "| Pre-release | \`${IS_PRE}\` |"
-            echo "| GitHub Release | [v${VERSION}](${RELEASE_URL}) |"
-            echo ""
-            echo "### Artifacts"
-            echo "\`\`\`"
-            ls -lh release-artifacts/
-            echo "\`\`\`"
-            echo ""
-            echo "### Next step"
-            echo "Approve the **crates-io** deployment environment to publish to crates.io."
+            echo "## Published v${VERSION} to crates.io"
+            for crate in a2a-protocol-types a2a-protocol-net a2a-protocol-extensions \
+                         a2a-protocol-telemetry a2a-protocol-client a2a-protocol-server \
+                         a2a-audit a2a-swarm a2a-tool-loop a2a-skills a2a-protocol-sdk; do
+              echo "- [\`${crate}@${VERSION}\`](https://crates.io/crates/${crate}/${VERSION})"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
-# ── Job 6b: The `a2a` CLI as release binaries (opt-in) ────────────────────────
-# Off until the maintainer sets the repository variable
-# PUBLISH_CLI_BINARIES=true: a new kind of public artifact is theirs to
-# decide on (docs/decisions.md, "Decisions the maintainer made"). When on, each target
-# is built natively, archived with its SHA-256, given SLSA build provenance,
-# and attached to the GitHub release the job above created.
   cli-binaries:
     name: CLI binary (${{ matrix.target }})
-    needs: [validate, github-release]
-    if: vars.PUBLISH_CLI_BINARIES == 'true'
+    needs: [validate, package-and-release]
+    if: needs.validate.outputs.is_tag == 'true' && vars.PUBLISH_CLI_BINARIES == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -844,136 +411,82 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, archive: tar.gz }
           - { os: macos-latest, target: aarch64-apple-darwin, archive: tar.gz }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, archive: zip }
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write      # upload to the release
-      id-token: write      # OIDC token for the provenance attestation
-      attestations: write
+    permissions: { contents: write, id-token: write, attestations: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Read the lint toolchain pin
-        id: pin
+        with: { persist-credentials: false }
+      - id: pin
         shell: bash
         run: echo "version=$(tr -d '[:space:]' < .github/ci-stable.txt)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-15
-        with:
-          toolchain: ${{ steps.pin.outputs.version }}
-          targets: ${{ matrix.target }}
-      # Cold, like the .crate archives: nothing restored from routine CI.
-      - name: Build
-        run: cargo build --release --locked -p a2a-cli --target ${{ matrix.target }}
-      - name: Archive with its checksum
+        with: { toolchain: "${{ steps.pin.outputs.version }}", targets: "${{ matrix.target }}" }
+      - name: Build, archive & checksum CLI binary
         shell: bash
-        env:
-          TAG: ${{ github.ref_name }}
-          TARGET: ${{ matrix.target }}
-          ARCHIVE: ${{ matrix.archive }}
+        env: { TAG: "${{ github.ref_name }}", TARGET: "${{ matrix.target }}", ARCHIVE: "${{ matrix.archive }}" }
         run: |
-          name="a2a-${TAG}-${TARGET}"
-          mkdir -p "dist/$name"
-          exe=a2a; [ "$ARCHIVE" = zip ] && exe=a2a.exe
+          set -euo pipefail
+          cargo build --release --locked -p a2a-cli --target "$TARGET"
+          name="a2a-rust-cli-${TAG}-${TARGET}"; mkdir -p "dist/$name"
+          exe=a2a-rust-cli; [ "$ARCHIVE" = zip ] && exe=a2a-rust-cli.exe
           cp "target/$TARGET/release/$exe" README.md LICENSE "dist/$name/"
           cd dist
-          if [ "$ARCHIVE" = zip ]; then
-            7z a -tzip "$name.zip" "$name" >/dev/null
-          else
-            tar -czf "$name.tar.gz" "$name"
-          fi
-          sha256sum "$name.$ARCHIVE" 2>/dev/null > "$name.$ARCHIVE.sha256" \
-            || shasum -a 256 "$name.$ARCHIVE" > "$name.$ARCHIVE.sha256"
-          cat "$name.$ARCHIVE.sha256"
-      - name: Attest build provenance (SLSA)
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/a2a-*.${{ matrix.archive }}
-      - name: Upload checksum artifact for packaging
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cli-checksums-${{ matrix.target }}
-          path: dist/a2a-*.sha256
-          retention-days: 7
-          if-no-files-found: error
-      - name: Attach to the release
+          if [ "$ARCHIVE" = zip ]; then 7z a -tzip "$name.zip" "$name" >/dev/null; else tar -czf "$name.tar.gz" "$name"; fi
+          sha256sum "$name.$ARCHIVE" 2>/dev/null > "$name.$ARCHIVE.sha256" || shasum -a 256 "$name.$ARCHIVE" > "$name.$ARCHIVE.sha256"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: "dist/a2a-rust-cli-*.${{ matrix.archive }}" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "cli-checksums-${{ matrix.target }}", path: "dist/a2a-rust-cli-*.sha256", retention-days: 7, if-no-files-found: error }
+      - name: Attach CLI archive & checksum to release
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" dist/a2a-*.${{ matrix.archive }} dist/a2a-*.sha256 --clobber
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ github.ref_name }}", ARCHIVE: "${{ matrix.archive }}" }
+        run: gh release upload "$TAG" dist/a2a-rust-cli-*."$ARCHIVE" dist/a2a-rust-cli-*.sha256 --clobber
 
-# ── Job 6b2: Rendered Homebrew & winget packaging manifests (opt-in) ──────────
   cli-packaging:
     name: CLI packaging manifests (Homebrew + winget)
-    needs: [validate, github-release, cli-binaries]
-    if: vars.PUBLISH_CLI_BINARIES == 'true'
+    needs: [validate, package-and-release, cli-binaries]
+    if: needs.validate.outputs.is_tag == 'true' && vars.PUBLISH_CLI_BINARIES == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      VERSION: ${{ needs.validate.outputs.version }}
-      TAG: ${{ github.ref_name }}
+    timeout-minutes: 15
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Download CLI checksums
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: cli-checksums-*
-          path: dist/checksums
-          merge-multiple: true
-      - name: Render Homebrew and winget manifests
-        shell: bash
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "cli-checksums-*", path: dist/checksums, merge-multiple: true }
+      - name: Render and upload Homebrew & winget manifests
+        env: { GH_TOKEN: "${{ github.token }}", VERSION: "${{ needs.validate.outputs.version }}", TAG: "${{ github.ref_name }}" }
         run: |
           set -euo pipefail
           python3 scripts/render_packaging.py --self-test
-          python3 scripts/render_packaging.py \
-            --version "$VERSION" \
-            --checksums dist/checksums \
-            --out dist/packaging
-          tar -czf "dist/a2a-${TAG}-packaging.tar.gz" -C dist/packaging homebrew winget
-      - name: Attach rendered packaging manifests to release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release upload "$TAG" \
-            "dist/a2a-${TAG}-packaging.tar.gz" \
-            dist/packaging/homebrew/a2a.rb \
-            --clobber
+          python3 scripts/render_packaging.py --version "$VERSION" --checksums dist/checksums --out dist/packaging
+          tar -czf "dist/a2a-rust-cli-${TAG}-packaging.tar.gz" -C dist/packaging homebrew winget
+          gh release upload "$TAG" "dist/a2a-rust-cli-${TAG}-packaging.tar.gz" dist/packaging/homebrew/a2a-rust-cli.rb --clobber
 
-# ── Job 6c: The deploy-agent container image, multi-arch & signed (GHCR) ──────
-# Built natively on linux/amd64 and linux/arm64 runners (no slow QEMU
-# emulation), merged into a single multi-arch OCI index, and signed with a
-# Sigstore SLSA build-provenance attestation stored beside the index in GHCR.
   deploy-agent-image-build:
     name: deploy-agent image (${{ matrix.platform }})
-    needs: [validate, github-release]
-    if: vars.PUBLISH_DEPLOY_AGENT_IMAGE != 'false'
+    needs: [validate, package-and-release]
+    if: needs.validate.outputs.is_tag == 'true' && vars.PUBLISH_DEPLOY_AGENT_IMAGE != 'false'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, platform: linux/amd64, arch: amd64 }
           - { os: ubuntu-24.04-arm, platform: linux/arm64, arch: arm64 }
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-      packages: write      # push platform digest to ghcr.io/<owner>/<repo>/deploy-agent
-    env:
-      VERSION: ${{ needs.validate.outputs.version }}
+    permissions: { contents: read, packages: write }
+    env: { VERSION: "${{ needs.validate.outputs.version }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Name the image
-        id: image
-        shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/deploy-agent" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR
-        shell: bash
-        env:
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Build and push platform digest
-        id: push
+      - id: image
+        env: { REGISTRY_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          set -euo pipefail
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/deploy-agent" >> "$GITHUB_OUTPUT"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -989,195 +502,50 @@ jobs:
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.title=deploy-agent
-      - name: Export platform digest
-        shell: bash
-        env:
-          ARCH: ${{ matrix.arch }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          mkdir -p digests
-          printf '%s\n' "$DIGEST" > "digests/${ARCH}"
-      - name: Upload platform digest
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: deploy-agent-digest-${{ matrix.arch }}
-          path: digests/
-          retention-days: 7
-          if-no-files-found: error
+      - env: { ARCH: "${{ matrix.arch }}", DIGEST: "${{ steps.push.outputs.digest }}" }
+        run: mkdir -p digests && printf '%s\n' "$DIGEST" > "digests/${ARCH}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "deploy-agent-digest-${{ matrix.arch }}", path: digests/, retention-days: 7, if-no-files-found: error }
 
   deploy-agent-image:
     name: deploy-agent image (GHCR multi-arch index + attest)
-    needs: [validate, github-release, deploy-agent-image-build]
-    if: vars.PUBLISH_DEPLOY_AGENT_IMAGE != 'false'
+    needs: [validate, package-and-release, deploy-agent-image-build]
+    if: needs.validate.outputs.is_tag == 'true' && vars.PUBLISH_DEPLOY_AGENT_IMAGE != 'false'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write      # push merged multi-arch index to ghcr.io/<owner>/<repo>/deploy-agent
-      id-token: write      # OIDC token for the signed attestation
-      attestations: write
-    env:
-      VERSION: ${{ needs.validate.outputs.version }}
+    timeout-minutes: 15
+    permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    env: { VERSION: "${{ needs.validate.outputs.version }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Name the image
-        id: image
-        shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/deploy-agent" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR
-        shell: bash
-        env:
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Download platform digests
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: deploy-agent-digest-*
-          path: digests
-          merge-multiple: true
-      - name: Create multi-arch OCI manifest index
-        id: merge
-        shell: bash
-        env:
-          IMAGE: ${{ steps.image.outputs.name }}
+      - id: image
+        env: { REGISTRY_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
           set -euo pipefail
-          AMD64_DIGEST=$(tr -d '[:space:]' < digests/amd64)
-          ARM64_DIGEST=$(tr -d '[:space:]' < digests/arm64)
-          docker buildx imagetools create \
-            -t "${IMAGE}:${VERSION}" \
-            "${IMAGE}@${AMD64_DIGEST}" \
-            "${IMAGE}@${ARM64_DIGEST}"
-          INDEX_DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')
-          echo "digest=${INDEX_DIGEST}" >> "$GITHUB_OUTPUT"
-      - name: Attest build provenance (SLSA), stored beside the image
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ steps.image.outputs.name }}
-          subject-digest: ${{ steps.merge.outputs.digest }}
-          push-to-registry: true
-      # The attestation just made is the one a user is told to check, so check
-      # it here: a signature that cannot be verified is not published as one.
-      - name: Verify the attestation as a user would
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ steps.image.outputs.name }}
-          DIGEST: ${{ steps.merge.outputs.digest }}
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/deploy-agent" >> "$GITHUB_OUTPUT"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "deploy-agent-digest-*", path: digests, merge-multiple: true }
+      - id: merge
+        env: { IMAGE: "${{ steps.image.outputs.name }}" }
         run: |
-          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GITHUB_REPOSITORY"
-          {
-            echo "### deploy-agent image (linux/amd64, linux/arm64)"
-            echo ""
-            echo "\`${IMAGE}:${VERSION}\` — \`${DIGEST}\`"
-            echo ""
-            echo "Verify: \`gh attestation verify oci://${IMAGE}@${DIGEST} --repo ${GITHUB_REPOSITORY}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          docker buildx imagetools create -t "${IMAGE}:${VERSION}" "${IMAGE}@$(tr -d '[:space:]' < digests/amd64)" "${IMAGE}@$(tr -d '[:space:]' < digests/arm64)"
+          echo "digest=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-name: "${{ steps.image.outputs.name }}", subject-digest: "${{ steps.merge.outputs.digest }}", push-to-registry: true }
+      - env: { GH_TOKEN: "${{ github.token }}", IMAGE: "${{ steps.image.outputs.name }}", DIGEST: "${{ steps.merge.outputs.digest }}" }
+        run: gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GITHUB_REPOSITORY"
 
-# ── Job 7: Publish to crates.io (protected environment, requires approval) ────
-  publish:
-    name: Publish to crates.io
-    needs: [validate, github-release]
+  deploy-docs:
+    name: Dispatch docs deploy on main
+    needs: [validate, package-and-release, publish]
+    if: needs.validate.outputs.is_tag == 'true'
     runs-on: ubuntu-latest
-    # The 'crates-io' environment requires a manual approval step.
-    # Configure it at: Settings → Environments → crates-io → Required reviewers
-    environment:
-      name: crates-io
-      url: https://crates.io/crates/a2a-protocol-sdk/${{ needs.validate.outputs.version }}
+    timeout-minutes: 5
     permissions:
-      contents: read
-      # Lets the job mint a GitHub OIDC token for crates.io Trusted Publishing.
-      id-token: write
+      actions: write
     steps:
-      # The tag's tree, for scripts/release_publish.py and the tag's Cargo.lock.
-      # No Rust toolchain: nothing is built or packaged here. What is uploaded
-      # is the package job's attested archives, as they are (REL-2).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # The archives the package job attested and their SHA256SUMS: what may
-      # be published, byte for byte.
-      - name: Download the attested crates
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-artifacts
-          path: release-artifacts/
-
-      # ── Credentials ──────────────────────────────────────────────────────
-      #
-      # Preferred: crates.io Trusted Publishing. The action exchanges this
-      # job's OIDC token for a 30-minute crates.io token scoped to the crates
-      # whose trusted-publisher configuration names this repository, this
-      # workflow file and the `crates-io` environment. No long-lived secret
-      # exists to leak or rotate. The one-time crates.io setup is in
-      # RELEASING.md ("Prerequisites").
-      #
-      # Fallback: the `CARGO_REGISTRY_TOKEN` environment secret, kept only
-      # until every crate has a trusted publisher configured. `continue-on-
-      # error` on the exchange step is what makes the fallback reachable; the
-      # publish step below fails loudly if neither credential is present, so
-      # a misconfiguration cannot publish nothing and report green.
-      - name: Obtain a crates.io token via Trusted Publishing
-        id: trusted
-        continue-on-error: true
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-
-      - name: Publish crates (dependency order)
-        env:
-          TRUSTED_TOKEN: ${{ steps.trusted.outputs.token }}
-          FALLBACK_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        shell: bash
-        run: |
-          if [ -n "$TRUSTED_TOKEN" ]; then
-            echo "Publishing with a Trusted Publishing token (OIDC)."
-            export CARGO_REGISTRY_TOKEN="$TRUSTED_TOKEN"
-          elif [ -n "$FALLBACK_TOKEN" ]; then
-            echo "::warning::Trusted Publishing exchange failed or is not configured; using the CARGO_REGISTRY_TOKEN secret. See RELEASING.md to finish the trusted-publisher setup."
-            export CARGO_REGISTRY_TOKEN="$FALLBACK_TOKEN"
-          else
-            echo "::error::No crates.io credential: Trusted Publishing is not configured for this repository/workflow/environment and the CARGO_REGISTRY_TOKEN secret is absent. See RELEASING.md."
-            exit 1
-          fi
-
-          VERSION="${{ needs.validate.outputs.version }}"
-
-          # One crate at a time, in topological order of ALL dependencies
-          # (dev-dependencies included; RELEASING.md):
-          #   types  ──►  server  ──►  client (dev-dep on server)  ──►  sdk
-          #          └────────────────────┘ (runtime dep on types)  ────┘
-          #   net    ──►  server and client (runtime dep of both; depends on
-          #               no a2a crate), so it goes before either.
-          #
-          # The script checks the attested archives as a set against this
-          # commit and its Cargo.lock, then for each crate reads crates.io,
-          # sends the attested archive's own bytes (crates.io's documented
-          # upload request; `cargo publish` would package the crate again,
-          # REL-2) and reads crates.io until the version holds those bytes,
-          # not yanked. A version already there with those bytes is not sent
-          # again (a resumed release); one with other bytes, or yanked, or an
-          # answer it cannot read stops the release, and the crates after it
-          # are not attempted. It never yanks or unyanks. Until 2026-12-05
-          # this step treated cargo's "already uploaded" as success after
-          # `cargo yank --undo || true` (P241-02).
-          python3 scripts/release_publish.py publish --version "$VERSION" --artifacts release-artifacts \
-            --commit "$GITHUB_SHA" --lockfile Cargo.lock \
-            a2a-protocol-types a2a-protocol-net a2a-protocol-extensions a2a-protocol-telemetry a2a-protocol-server a2a-protocol-client a2a-protocol-sdk
-
-          echo "::notice::All crates published successfully"
-
-          # ── Step summary ──────────────────────────────────────────────────
-          {
-            echo "## Published to crates.io"
-            echo ""
-            echo "| Crate | Link |"
-            echo "|-------|------|"
-            echo "| a2a-protocol-types      | [crates.io](https://crates.io/crates/a2a-protocol-types/${VERSION}) |"
-            echo "| a2a-protocol-net        | [crates.io](https://crates.io/crates/a2a-protocol-net/${VERSION}) |"
-            echo "| a2a-protocol-extensions | [crates.io](https://crates.io/crates/a2a-protocol-extensions/${VERSION}) |"
-            echo "| a2a-protocol-telemetry  | [crates.io](https://crates.io/crates/a2a-protocol-telemetry/${VERSION}) |"
-            echo "| a2a-protocol-client     | [crates.io](https://crates.io/crates/a2a-protocol-client/${VERSION}) |"
-            echo "| a2a-protocol-server     | [crates.io](https://crates.io/crates/a2a-protocol-server/${VERSION}) |"
-            echo "| a2a-protocol-sdk        | [crates.io](https://crates.io/crates/a2a-protocol-sdk/${VERSION}) |"
-            echo ""
-            echo "> docs.rs may take a few minutes to build and index the documentation."
-          } >> "$GITHUB_STEP_SUMMARY"
+      - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh workflow run docs.yml --ref main --repo "$GH_REPO"

@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The turn is claimed before the key: the window a key used to be held in,
-//! and a send whose retry took the turn first (audit E-F24).
+//! and a send whose retry took the turn first.
 
 use super::*;
 
@@ -63,7 +63,7 @@ async fn a_send_asking_for_its_turn_holds_no_key() {
             IdempotencyHolder::new(MessageId::new("m1"), TaskId::new(TASK)).with_fingerprint(Some(
                 super::super::super::fingerprint::of_send(
                     "",
-                    &continuation("m1").message,
+                    continuation("m1").message.as_ref().unwrap(),
                     continuation("m1").configuration.as_ref(),
                 )
             ))
@@ -159,4 +159,43 @@ async fn a_waiting_send_is_answered_when_its_retry_takes_the_key() {
         0,
         "the waiting send ran nothing"
     );
+}
+
+/// The generation matched on entry. Another writer advances it while this
+/// send tries to acquire the turn, then keeps the claim until our deadline.
+#[tokio::test(start_paused = true)]
+async fn a_stale_generation_takes_precedence_over_a_busy_turn() {
+    use a2a_protocol_types::error::ErrorCode;
+
+    let store = store_with_a_parked_task().await;
+    let pause = Arc::new(Pause::default());
+    let mut gated = Gated::new(&Arc::new(InMemoryTurnClaims::new()));
+    gated.pause = Some(Arc::clone(&pause));
+    gated.elsewhere.store(true, Ordering::SeqCst);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let handler = replica(
+        &store,
+        gated,
+        CountingExecutor(Arc::clone(&runs)),
+        Duration::from_millis(100),
+    );
+    let mut params = continuation("contender");
+    params.configuration.as_mut().unwrap().if_generation_match = Some(0);
+    let send = tokio::spawn(async move {
+        let headers = std::collections::HashMap::from([("a2a-version".into(), "1.1".into())]);
+        handler.on_send_message(params, false, Some(&headers)).await
+    });
+    pause.entered.notified().await;
+    let mut task = store.get(&TaskId::new(TASK)).await.unwrap().unwrap();
+    task.generation = Some(1);
+    store.save(&task).await.unwrap();
+    pause.proceed.notify_one();
+
+    let error = send.await.unwrap().expect_err("stale continuation");
+    assert!(
+        matches!(&error, ServerError::Protocol(e) if e.code == ErrorCode::TaskGenerationMismatch),
+        "{error:?}"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    assert!(holder(&store).await.is_none());
 }

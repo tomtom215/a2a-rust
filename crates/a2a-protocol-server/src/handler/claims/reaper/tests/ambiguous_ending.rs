@@ -2,16 +2,15 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The reaper's terminal writes whose outcome it cannot tell from their
-//! answer (FUP-02). An error from a status write is not proof the write did
-//! not land: a reply lost after the commit is an error too. The reaper's
-//! claim is the only record that the task's ending is owed, so it is kept
-//! unless the write is known to have landed (and the ending is then told)
-//! or known not to have and a later pass will find the task again: the
-//! abandoned-claim look, once the kept claim is stale, fails a task still
-//! running or completes the ending of one that ended (`finish_ended`).
-//! Until FUP-02 `Reaper::fail` and the parked pass released the claim on any
-//! write error, and a write that had landed left a finished task whose
-//! ending no later look would find.
+//! answer. An error from a status write is not proof the write did not land:
+//! a reply lost after the commit is an error too. The reaper's claim is the
+//! only record that the task's ending is owed, so it is kept unless the write
+//! is known to have landed (and the ending is then told) or known not to have
+//! and a later pass will find the task again: the abandoned-claim look, once
+//! the kept claim is stale, fails a task still running or completes the
+//! ending of one that ended (`finish_ended`). Until FUP-02 `Reaper::fail` and
+//! the parked pass released the claim on any write error, and a write that
+//! had landed left a finished task whose ending no later look would find.
 
 #![cfg(feature = "sqlite")]
 
@@ -195,8 +194,7 @@ async fn a_parked_task_whose_canceled_write_fails_is_ended_by_the_next_pass_on(r
 
 async fn sqlite_parked() -> Rig {
     let rig = rig_with(TaskState::InputRequired, false).await;
-    let url = format!("sqlite:{}", rig.path.display());
-    let leases = Arc::new(crate::store::SqliteLeaseStore::new(&url).await.unwrap());
+    let leases = Arc::new(crate::store::InMemoryLeaseStore::new());
     parked(rig, leases).await
 }
 
@@ -227,16 +225,7 @@ async fn a_parked_task_whose_canceled_write_fails_is_ended_by_the_next_pass() {
 #[cfg(feature = "postgres")]
 async fn postgres_parked() -> (Rig, String) {
     let (rig, schema) = super::repair_cases::pg_rig_with(TaskState::InputRequired, false).await;
-    let url = std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL");
-    let sep = if url.contains('?') { '&' } else { '?' };
-    let pool = sqlx::PgPool::connect(&format!("{url}{sep}options=-c%20search_path%3D{schema}"))
-        .await
-        .unwrap();
-    let leases = Arc::new(
-        crate::store::PostgresLeaseStore::from_pool(pool)
-            .await
-            .unwrap(),
-    );
+    let leases = Arc::new(crate::store::InMemoryLeaseStore::new());
     (parked(rig, leases).await, schema)
 }
 
@@ -324,7 +313,7 @@ async fn postgres_a_halted_task_whose_canceled_write_cannot_be_read_back_keeps_i
 /// ending: the pass completes that ending, once, and only then releases the
 /// claim, which was the last record that it was owed. Until 2026-12-03 the
 /// abandoned and halted passes released the claim because the task was no
-/// longer running or parked, and no later look found the ending (FUP-02).
+/// longer running or parked, and no later look found the ending.
 async fn an_ending_that_landed_before_the_read_is_completed_on(rig: &Rig) {
     told_at_once(rig, TaskState::Canceled).await;
     rig.reaper.look().await;

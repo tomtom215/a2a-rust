@@ -7,9 +7,9 @@
 //! A client's message is checked when it arrives; what the executor writes
 //! was not. A message with no id or role, an artifact with no id, or a task
 //! in `TASK_STATE_UNSPECIFIED` was stored and served, and over gRPC the last
-//! reads as a task with no state (audit register R36). Checked here, on the
-//! one writer every event passes through before it is persisted or
-//! broadcast, as the artifact-parts check beside it already was.
+//! reads as a task with no state. Checked here, on the one writer every event
+//! passes through before it is persisted or broadcast, as the artifact-parts
+//! check beside it already was.
 
 use a2a_protocol_types::artifact::Artifact;
 use a2a_protocol_types::error::{A2aError, A2aResult};
@@ -17,7 +17,7 @@ use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, Part, PartContent};
 use a2a_protocol_types::task::TaskStatus;
 
-use crate::portable::{inexact_number, standard_base64};
+use crate::portable::inexact_number;
 
 /// Refuses `event` when a REQUIRED field is unset: a message's `message_id`,
 /// `role` or `parts`, an artifact's `artifact_id` or `parts` (an appended
@@ -25,10 +25,9 @@ use crate::portable::{inexact_number, standard_base64};
 /// task snapshot's status, artifacts and history; or when a message or
 /// artifact carries malformed provenance.
 ///
-/// The REQUIRED fields are checked by
-/// [`a2a_protocol_types::required::check_event`], which moved to the types
-/// crate on 2026-10-23 so that a client holds what it receives to the same
-/// rules (it had none).
+/// REQUIRED fields are validated by
+/// [`a2a_protocol_types::required::check_event`], shared with the client
+/// crate so both sides enforce the same rules.
 ///
 /// # Errors
 ///
@@ -43,6 +42,7 @@ pub(super) fn check_required_fields(event: &StreamResponse) -> A2aResult<()> {
             .as_ref()
             .map_or(Ok(()), check_provenance),
         StreamResponse::ArtifactUpdate(update) => check_provenance(&update.artifact),
+        StreamResponse::MessageUpdate(update) => check_provenance(&update.message),
         StreamResponse::Task(task) => {
             if let Some(message) = &task.status.message {
                 check_provenance(message)?;
@@ -53,6 +53,19 @@ pub(super) fn check_required_fields(event: &StreamResponse) -> A2aResult<()> {
             for message in task.history.iter().flatten() {
                 check_provenance(message)?;
             }
+            for entry in task.timeline.iter().flatten() {
+                match entry.entry.as_ref() {
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Message(message)) => {
+                        check_provenance(message)?;
+                    }
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Status(status)) => {
+                        if let Some(message) = &status.message {
+                            check_provenance(message)?;
+                        }
+                    }
+                    None | Some(_) => {}
+                }
+            }
             Ok(())
         }
         // `StreamResponse` is `#[non_exhaustive]`; an event this check does
@@ -62,18 +75,18 @@ pub(super) fn check_required_fields(event: &StreamResponse) -> A2aResult<()> {
 }
 
 /// Refuses content whose provenance key (`a2a-rust.com/provenance`) holds
-/// something that is not provenance: a server that signs what it serves
-/// (ADR 0027) could sign it on no read, so the task would be unreadable.
+/// something that is not provenance: a server that signs what it serves could
+/// sign it on no read, so the task would be unreadable.
 fn check_provenance<C: a2a_protocol_extensions::provenance::Content>(content: &C) -> A2aResult<()> {
     a2a_protocol_extensions::provenance::provenance_of(content).map(drop)
 }
 
 /// Refuses `event` when it holds what the gRPC binding cannot carry (spec §4:
-/// every binding MUST represent the same thing): a part's `raw` that is not
-/// base64, an integer beyond ±2^53, or a `metadata` that is not a JSON
-/// object. A `raw` that is base64 is kept in the standard padded form a gRPC
-/// read gives. A client's message is held to the same rules when it arrives
-/// (audit register R64: an executor's events were not).
+/// every binding MUST represent the same thing): an integer beyond ±2^53, or a
+/// `metadata` that is not a JSON object. (`PartContent::Raw(Bytes)` enforces
+/// valid binary bytes and canonical padded base64 JSON serialization at the
+/// type boundary.) A client's message is held to the same rules when it
+/// arrives.
 ///
 /// # Errors
 ///
@@ -89,6 +102,10 @@ pub(super) fn make_portable(event: &mut StreamResponse) -> A2aResult<()> {
             portable_metadata(update.metadata.as_ref(), "metadata")?;
             portable_artifact(&mut update.artifact, "artifact")
         }
+        StreamResponse::MessageUpdate(update) => {
+            portable_metadata(update.metadata.as_ref(), "metadata")?;
+            portable_message(&mut update.message, "message")
+        }
         StreamResponse::Task(task) => {
             portable_metadata(task.metadata.as_ref(), "metadata")?;
             portable_status(&mut task.status)?;
@@ -97,6 +114,17 @@ pub(super) fn make_portable(event: &mut StreamResponse) -> A2aResult<()> {
             }
             for (i, message) in task.history.iter_mut().flatten().enumerate() {
                 portable_message(message, &format!("history[{i}]"))?;
+            }
+            for (i, entry) in task.timeline.iter_mut().flatten().enumerate() {
+                match entry.entry.as_mut() {
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Message(message)) => {
+                        portable_message(message, &format!("timeline[{i}].message"))?;
+                    }
+                    Some(a2a_protocol_types::task::TimelineEntryContent::Status(status)) => {
+                        portable_status(status)?;
+                    }
+                    None | Some(_) => {}
+                }
             }
             Ok(())
         }
@@ -135,6 +163,12 @@ fn portable_artifact(artifact: &mut Artifact, at: &str) -> A2aResult<()> {
     unset_if_empty(&mut artifact.name);
     unset_if_empty(&mut artifact.description);
     unset_if_empty_list(&mut artifact.extensions);
+    if let Some(ts) = artifact.updated_at.as_deref()
+        && let Some(canonical) = a2a_protocol_types::canonicalize_proto_rfc3339(ts)
+        && canonical != ts
+    {
+        artifact.updated_at = Some(canonical);
+    }
     portable_parts(&mut artifact.parts, at)
 }
 
@@ -156,14 +190,8 @@ fn portable_parts(parts: &mut [Part], at: &str) -> A2aResult<()> {
         portable_metadata(part.metadata.as_ref(), &format!("{field}.metadata"))?;
         unset_if_empty(&mut part.filename);
         unset_if_empty(&mut part.media_type);
-        match &mut part.content {
-            PartContent::Raw(raw) => {
-                *raw = standard_base64(raw).map_err(|e| {
-                    A2aError::invalid_params(format!("{field}.raw is not base64: {e}"))
-                })?;
-            }
-            PartContent::Data(data) => exact(data, &format!("{field}.data"))?,
-            _ => {}
+        if let PartContent::Data(data) = &part.content {
+            exact(data, &format!("{field}.data"))?;
         }
     }
     Ok(())

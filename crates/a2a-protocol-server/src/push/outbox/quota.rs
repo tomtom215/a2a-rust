@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Hard bounds on what deliveries hold in the outbox (X4-4): per tenant, and
-//! in total across every tenant.
+//! Hard bounds on what deliveries hold in the outbox: per tenant, and in
+//! total across every tenant.
 //!
 //! Each tenant's rows, waiting, claimed or reserved, may hold at most
 //! [`OutboxQuota::rows`] rows and [`OutboxQuota::bytes`] bytes of stored event
@@ -25,8 +25,7 @@
 //!   and make room.
 //! * [`outbox_oversized`] when it could not fit even into an empty outbox: its
 //!   own rows, with nothing else held, pass a bound. Waiting cannot help, so it
-//!   is not tried again. Until 2026-12-04 a recording into a tenant that held
-//!   nothing was admitted whatever its size, and the bound was exceeded by it.
+//!   is not tried again.
 
 use a2a_protocol_types::error::A2aError;
 

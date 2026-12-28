@@ -106,7 +106,7 @@ pub async fn add_fingerprint(pool: &SqlitePool, table: &'static str) -> Result<(
 }
 
 /// Adds the `pending_until` column (epoch millis; `NULL` = committed) to
-/// `table` unless it already has it (F-015).
+/// `table` unless it already has it.
 pub async fn add_pending_until(pool: &SqlitePool, table: &'static str) -> Result<(), sqlx::Error> {
     add_column(pool, table, "pending_until", "INTEGER").await
 }

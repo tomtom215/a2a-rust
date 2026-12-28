@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Settling push reservations a stopped replica left (ADR 0037, audit H14): which
-//! of them were stored, from what the task store holds, and arming or removing
-//! them. The outbox worker looks every [`SETTLE_EVERY`]; the reaper settles one
-//! task's at once (`PushLanes::settle_task`).
+//! Settling push reservations a stopped replica left: which of them were stored,
+//! from what the task store holds, and arming or removing them. The outbox worker
+//! looks every [`SETTLE_EVERY`]; the reaper settles one task's at once
+//! (`PushLanes::settle_task`).
 
 use std::time::Duration;
 
@@ -144,19 +144,20 @@ pub(super) async fn verdict_for(
     // The log is read only when the task reflects the position: a task that
     // has not reached it did not store the event, whatever the log holds.
     let logged = if position.is_some_and(|stored| stored >= log_seq) {
-        match tasks
-            .read_events(task_id, log_seq.saturating_sub(1), 1)
-            .await
-        {
-            Ok(events) => events
-                .into_iter()
-                .next()
-                .filter(|recorded| recorded.seq == log_seq)
-                .map(|recorded| recorded.event),
-            Err(_err) => {
-                trace_warn!(task_id = %task_id, error = %_err, "a held push reservation's event could not be looked up in its log; trying again");
-                return None;
+        if let Some(log) = tasks.event_log() {
+            match log.read_events(task_id, log_seq.saturating_sub(1), 1).await {
+                Ok(events) => events
+                    .into_iter()
+                    .next()
+                    .filter(|recorded| recorded.seq == log_seq)
+                    .map(|recorded| recorded.event),
+                Err(_err) => {
+                    trace_warn!(task_id = %task_id, error = %_err, "a held push reservation's event could not be looked up in its log; trying again");
+                    return None;
+                }
             }
+        } else {
+            None
         }
     } else {
         None

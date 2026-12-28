@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! How an SQL outbox stores a row's event: its JSON, or, with a
-//! [`PushConfigCipher`], sealed the way the push-config stores seal configs
+//! [`AeadCipher`], sealed the way the push-config stores seal configs
 //! (`push::cipher`), under a context naming the row, so a sealed body moved
 //! to another row does not open.
 
@@ -13,7 +13,7 @@ use a2a_protocol_types::events::StreamResponse;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use crate::push::PushConfigCipher;
+use crate::push::AeadCipher;
 
 /// Marks a sealed body.
 const SEALED_PREFIX: &str = "a2a-sealed:v1:";
@@ -21,7 +21,7 @@ const SEALED_PREFIX: &str = "a2a-sealed:v1:";
 /// Sealed or plain, as the store was built.
 #[derive(Clone, Default)]
 pub struct Body {
-    cipher: Option<Arc<dyn PushConfigCipher>>,
+    cipher: Option<Arc<dyn AeadCipher>>,
 }
 
 impl std::fmt::Debug for Body {
@@ -50,8 +50,8 @@ pub enum DecodeError {
     /// unsealed outbox, or plain row read by a sealing outbox). Left
     /// unquarantined so a misconfigured replica cannot wipe valid fleet rows.
     ConfigMismatch(A2aError),
-    /// Transient cipher/KMS unavailability (`err.is_unavailable()`). Left
-    /// leased to retry once the cipher recovers.
+    /// Transient cipher/KMS unavailability (`err.is_unavailable()`). Released
+    /// immediately so the row can be retried once the cipher recovers.
     Transient(A2aError),
 }
 
@@ -66,13 +66,13 @@ impl std::fmt::Display for DecodeError {
 }
 
 impl Body {
-    /// Whether bodies are sealed at rest with a [`PushConfigCipher`].
+    /// Whether bodies are sealed at rest with a [`AeadCipher`].
     pub const fn is_sealed(&self) -> bool {
         self.cipher.is_some()
     }
 
     /// Seals every body from now on with `cipher`.
-    pub fn with_cipher(cipher: Arc<dyn PushConfigCipher>) -> Self {
+    pub fn with_cipher(cipher: Arc<dyn AeadCipher>) -> Self {
         Self {
             cipher: Some(cipher),
         }
@@ -126,6 +126,8 @@ impl Body {
                 )));
             }
         };
+        #[cfg(any(feature = "encryption", feature = "auth-jwt"))]
+        let json = zeroize::Zeroizing::new(json);
         serde_json::from_slice(&json).map_err(|e| {
             DecodeError::Poison(A2aError::internal(format!("push outbox: deserialize: {e}")))
         })

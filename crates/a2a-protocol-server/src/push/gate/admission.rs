@@ -10,9 +10,9 @@
 //! Until 0.16.0 a delivery's wait for a permit counted against
 //! `push_delivery_timeout`, so a gate held full by one caller's tarpits made
 //! every other caller's webhooks end as `timeout` without a request being
-//! made (audit NEW-f-2). Now the wait has its own bound, the same length, and
-//! the time a webhook is given starts when its delivery is let through: a
-//! delivery that is never let through ends as
+//! made. Now the wait has its own bound, the same length, and the time a
+//! webhook is given starts when its delivery is let through: a delivery that
+//! is never let through ends as
 //! [`push_outcome::THROTTLED`](crate::metrics::push_outcome::THROTTLED), one
 //! that is let through has the whole of `push_delivery_timeout` for its
 //! webhook.
@@ -20,11 +20,11 @@
 //! # Why the address bound can give permits back
 //!
 //! The destination bound is taken by name before any lookup, and by address
-//! once the sender has resolved the name (audit NEW-d-3: a thousand names in
-//! a wildcard record are one victim). The address is known only after the
-//! delivery holds its partition and overall permits, and a delivery that
-//! waited for an address while holding them would let one victim's queue
-//! hold every overall permit, the starvation the name bound was ordered to
+//! once the sender has resolved the name (so multiple hostnames resolving to
+//! the same IP share one destination bound). The address is known only after
+//! the delivery holds its partition and overall permits, and a delivery that
+//! waited for an address while holding them would let one victim's queue hold
+//! every overall permit, the starvation the name bound was ordered to
 //! prevent. So a delivery whose address is full gives its partition and
 //! overall permits back, waits for the address, and takes them again.
 

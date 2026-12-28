@@ -15,9 +15,8 @@
 //! for this once with `DEFAULT_MAX_PAGE_SIZE`. A comment asking the next
 //! person to keep four copies in step is not a guard; one function is.
 //!
-//! Three of the five change behaviour, and two currently restate a `sqlx`
-//! default. Measured 2026-08-26 by deleting each line in turn and re-running
-//! the test below, rather than read off anyone's documentation:
+//! Each pragma below is verified by the unit test suite (three change default
+//! SQLite behavior and two explicitly pin defaults):
 //!
 //! | pragma | removing it | why it is set |
 //! |---|---|---|
@@ -42,6 +41,10 @@ mod network_fs;
 const DEFAULT_MAX_CONNECTIONS: u32 = 8;
 
 /// Creates a `SqlitePool` with production-ready defaults and the default size.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` encountered while parsing `url` or connecting to `SQLite`.
 pub async fn sqlite_pool(url: &str) -> Result<SqlitePool, sqlx::Error> {
     sqlite_pool_with_size(
         url,
@@ -96,10 +99,8 @@ async fn sqlite_pool_with_size(
 /// field prints as `in_memory: true`. The test below pins that: a sqlx that
 /// renames the field fails it rather than passing every pool as a file. A
 /// file whose path itself contains that text is taken for memory, which
-/// refuses it as process-local: the cautious side. Until 2026-11-27 this read
-/// only the file name sqlx gives `sqlite::memory:`, `file:sqlx-in-memory-N`,
-/// so a named in-memory database was taken for a file and passed a check that
-/// refuses process-local stores.
+/// refuses it as process-local: the cautious side.
+#[must_use]
 pub fn is_in_memory(pool: &SqlitePool) -> bool {
     format!("{:?}", pool.connect_options()).contains("in_memory: true")
 }
@@ -109,6 +110,10 @@ pub fn is_in_memory(pool: &SqlitePool) -> bool {
 /// Acquires the reserved write lock up front so concurrent writers wait under
 /// `busy_timeout` instead of taking a deferred read snapshot and failing
 /// immediately with `SQLITE_BUSY` / `SQLITE_BUSY_SNAPSHOT` on write upgrade.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` from acquiring a connection or starting the transaction.
 pub async fn begin_immediate(
     pool: &SqlitePool,
 ) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, sqlx::Error> {
@@ -118,7 +123,11 @@ pub async fn begin_immediate(
 /// Acquires a `SQLite` connection with `PRAGMA secure_delete = ON` explicitly
 /// enforced on that connection (even when the pool was supplied externally via
 /// `from_pool`) so deleted rows are overwritten with zeros in the database file
-/// (`AUD-P0-06`, GDPR Art. 17).
+/// (GDPR Art. 17).
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` from acquiring a connection or setting the pragma.
 pub async fn acquire_secure_delete(
     pool: &SqlitePool,
 ) -> Result<sqlx::pool::PoolConnection<sqlx::Sqlite>, sqlx::Error> {
@@ -131,6 +140,10 @@ pub async fn acquire_secure_delete(
 
 /// Begins a `BEGIN IMMEDIATE` write transaction on an already-acquired
 /// `SQLite` connection.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` from starting the `BEGIN IMMEDIATE` transaction.
 pub async fn begin_immediate_on(
     conn: &mut sqlx::SqliteConnection,
 ) -> Result<sqlx::Transaction<'_, sqlx::Sqlite>, sqlx::Error> {
@@ -140,7 +153,7 @@ pub async fn begin_immediate_on(
 
 /// Runs `PRAGMA wal_checkpoint(TRUNCATE)` on `conn` after an erasure commit so
 /// earlier WAL page images holding erased PII are flushed and truncated
-/// (`AUD-P0-06`, GDPR Art. 17).
+/// (GDPR Art. 17).
 pub async fn checkpoint_truncate(conn: &mut sqlx::SqliteConnection) {
     use sqlx::Row as _;
     match sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")

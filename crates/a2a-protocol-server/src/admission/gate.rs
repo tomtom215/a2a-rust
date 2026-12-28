@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The gate itself: who holds a slot, who waits, and who gets the next one
-//! (ADR 0045).
+//! The gate itself: who holds a slot, who waits, and who gets the next one.
 //!
 //! All of it is under one `std` mutex, never held across an `.await`: a
 //! grant, a release and the hand-off of freed slots to waiters are each a

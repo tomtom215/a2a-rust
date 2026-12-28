@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The telemetry pipeline's own health as a metric (audit C-13).
+//! The telemetry pipeline's own health as a metric.
 //!
 //! A lost export used to be visible only as a rate-limited warning and in
 //! what `shutdown` and `force_flush` return. When metrics are exported,

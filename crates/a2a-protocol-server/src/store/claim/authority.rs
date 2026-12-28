@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Which turn claims a lease grant's fence checks (X4-32).
+//! Which turn claims a lease grant's fence checks.
 //!
 //! A SQL lease store checks a turn's claim in the statement that grants its
 //! lease, against the `a2a_task_claims` table of its own database. That such
@@ -44,6 +44,10 @@ const SELECT: &str = "SELECT id FROM a2a_claim_authority WHERE singleton = 1";
 
 /// Makes the database's identity if it has none, and reads it. For a store
 /// that keeps claims, after it made the claims table.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` while creating or querying `a2a_claim_authority`.
 #[cfg(feature = "sqlite")]
 pub async fn sqlite_establish(pool: &sqlx::SqlitePool) -> Result<Arc<str>, sqlx::Error> {
     sqlx::query(SQLITE_CREATE).execute(pool).await?;
@@ -56,6 +60,10 @@ pub async fn sqlite_establish(pool: &sqlx::SqlitePool) -> Result<Arc<str>, sqlx:
 }
 
 /// The identity beside the claims in this database, if it keeps both.
+///
+/// # Errors
+///
+/// Returns any `sqlx::Error` while querying `sqlite_master` or `a2a_claim_authority`.
 #[cfg(feature = "sqlite")]
 pub async fn sqlite_read(pool: &sqlx::SqlitePool) -> Result<Option<Arc<str>>, sqlx::Error> {
     if !sqlx::query_scalar::<_, bool>(SQLITE_BOTH_HERE)
@@ -72,7 +80,3 @@ pub async fn sqlite_read(pool: &sqlx::SqlitePool) -> Result<Option<Arc<str>>, sq
 mod postgres;
 #[cfg(feature = "postgres")]
 pub use postgres::{pg_establish, pg_read};
-
-#[cfg(test)]
-#[path = "authority_tests.rs"]
-mod tests;

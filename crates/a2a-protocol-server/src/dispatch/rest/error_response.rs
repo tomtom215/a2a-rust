@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The REST dispatcher's error responses: AIP-193 `google.rpc.Status` bodies
-//! (spec §11.6). The axum adapter answers through these too, so this
-//! crate's two HTTP+JSON dispatchers send one error shape (audit N37).
+//! (spec §11.6). The axum adapter answers through these too, so this crate's
+//! two HTTP+JSON dispatchers send one error shape.
 
 use std::convert::Infallible;
 
@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(resp.status().as_u16(), 413);
     }
 
-    /// An overload is the retryable 503, not a 500 (audit N20).
+    /// An overload is the retryable 503, not a 500.
     #[tokio::test]
     async fn server_error_overloaded_maps_to_503() {
         let err = ServerError::Overloaded("at capacity".into());
@@ -388,7 +388,7 @@ mod tests {
 
     /// Each JSON-RPC-standard code leads its details with the reason a2a-go
     /// and a2a-python map by; an A2A code and a credential refusal do not get
-    /// one (ADR 0049). The parity test drives the reachable ones through both
+    /// one. The parity test drives the reachable ones through both
     /// dispatchers; parse error, method not found and invalid request are
     /// answered by this builder alone on this binding.
     #[test]
@@ -418,6 +418,29 @@ mod tests {
                 .iter()
                 .all(|d| d["domain"] != "a2a-protocol.org")
         );
+    }
+
+    #[test]
+    fn rest_error_details_deduplicates_matching_standard_error_info_with_metadata() {
+        use a2a_protocol_types::{A2aError, ErrorCode};
+        let err = A2aError::with_data(
+            ErrorCode::InvalidParams,
+            "bad field",
+            serde_json::json!({
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "INVALID_PARAMS",
+                "domain": a2a_protocol_types::error::A2A_ERROR_DOMAIN,
+                "metadata": { "field": "artifactUpdates[0]" },
+            }),
+        );
+        let details = rest_error_details(&err);
+        assert_eq!(
+            details.len(),
+            1,
+            "must not emit duplicate standard ErrorInfo alongside metadata-carrying ErrorInfo: {details:?}"
+        );
+        assert_eq!(details[0]["reason"], "INVALID_PARAMS");
+        assert_eq!(details[0]["metadata"]["field"], "artifactUpdates[0]");
     }
 
     #[cfg(feature = "axum")]

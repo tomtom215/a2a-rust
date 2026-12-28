@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The push lanes with an outbox (ADR 0037): what is recorded, what the
-//! worker delivers, retries, ends, and leaves for the next process.
+//! The push lanes with an outbox: what is recorded, what the worker delivers,
+//! retries, ends, and leaves for the next process.
 //!
 //! The clock is paused: a backoff or a poll passes as soon as nothing else
 //! can run, so these tests wait for what they assert, never for time.

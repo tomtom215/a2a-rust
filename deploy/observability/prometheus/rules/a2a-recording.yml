@@ -40,12 +40,12 @@ groups:
       # The server's own failures: error_type set, neither an abandoned
       # call nor the caller's mistake.
       - record: a2a:rpc_server_errors:rate5m
-        expr: sum by (job, rpc_system_name, rpc_method) (rate(rpc_server_call_duration_seconds_count{error_type!="",error_type!~"cancelled|-32700|-32600|-32601|-32602|-32001|-32002|-32003|-32004|-32005|-32007|-32008|-32009|4[0-9][0-9]|CANCELLED|INVALID_ARGUMENT|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNAUTHENTICATED"}[5m]))
+        expr: sum by (job, rpc_system_name, rpc_method) (rate(rpc_server_call_duration_seconds_count{error_type!="",error_type!~"cancelled|-32700|-32600|-32601|-32602|-32001|-32002|-32003|-32004|-32005|-32007|-32008|-32009|-32010|4[0-9][0-9]|CANCELLED|INVALID_ARGUMENT|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNAUTHENTICATED"}[5m]))
       # Calls refused as the caller's mistake, on every binding: kept visible
       # (a client polling for tasks that retention removed shows here), not
       # counted as failures.
       - record: a2a:rpc_server_caller_errors:rate5m
-        expr: sum by (job, rpc_system_name, rpc_method) (rate(rpc_server_call_duration_seconds_count{rpc_status_code=~"-32700|-32600|-32601|-32602|-32001|-32002|-32003|-32004|-32005|-32007|-32008|-32009|4[0-9][0-9]|CANCELLED|INVALID_ARGUMENT|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNAUTHENTICATED"}[5m]))
+        expr: sum by (job, rpc_system_name, rpc_method) (rate(rpc_server_call_duration_seconds_count{rpc_status_code=~"-32700|-32600|-32601|-32602|-32001|-32002|-32003|-32004|-32005|-32007|-32008|-32009|-32010|4[0-9][0-9]|CANCELLED|INVALID_ARGUMENT|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNAUTHENTICATED"}[5m]))
       # Calls the client abandoned. The bindings record that two ways: a
       # gRPC call with rpc.status_code=CANCELLED and no error.type (semantic
       # conventions, grpc.md; audit C-09), every other binding with
@@ -105,16 +105,30 @@ groups:
         expr: sum by (job, method, error) (rate(a2a_server_errors_total[5m]))
       - record: a2a:push_deliveries:rate5m
         expr: sum by (job, outcome) (rate(a2a_server_push_deliveries_total[5m]))
+      # reservation_settled is an outbox crash-recovery counter, not a delivery
+      # attempt, so exclude it from both numerator and denominator.
       - record: a2a:push_delivery_failure_ratio:rate5m
         expr: |
-          sum by (job) (rate(a2a_server_push_deliveries_total{outcome!="delivered"}[5m]))
+          sum by (job) (rate(a2a_server_push_deliveries_total{outcome!~"delivered|reservation_settled"}[5m]))
             /
-          sum by (job) (rate(a2a_server_push_deliveries_total[5m]))
+          sum by (job) (rate(a2a_server_push_deliveries_total{outcome!="reservation_settled"}[5m]))
       # A store operation run again after a failure that then passed: nothing
       # lost, but a rate that stays up is a store degrading before
       # persistence_errors counts what it lost.
       - record: a2a:store_retries:rate5m
         expr: sum by (job, operation, cause) (rate(a2a_server_store_retries_total[5m]))
+      - record: a2a:server_refusals:rate5m
+        expr: sum by (job, cause) (rate(a2a_server_refusals_total[5m]))
+      - record: a2a:server_lease_events:rate5m
+        expr: sum by (job, event) (rate(a2a_server_lease_events_total[5m]))
+      - record: a2a:server_claim_events:rate5m
+        expr: sum by (job, event) (rate(a2a_server_claim_events_total[5m]))
+      - record: a2a:server_subscribe_wakes:rate5m
+        expr: sum by (job, cause) (rate(a2a_server_subscribe_wakes_total[5m]))
+      - record: a2a:server_steering:rate5m
+        expr: sum by (job, outcome) (rate(a2a_server_steering_total[5m]))
+      - record: a2a:telemetry_export_failed:rate5m
+        expr: sum by (job, signal) (rate(a2a_telemetry_export_failed_total[5m]))
       - record: a2a:executor_runs:rate5m
         expr: sum by (job, outcome) (rate(a2a_server_executor_duration_seconds_count[5m]))
       # Runs that returned an error or never returned (a panic, a dropped
@@ -139,7 +153,7 @@ groups:
       # mistakes, which "Failures by kind" on the client dashboard still shows.
       - record: a2a:rpc_client_error_ratio:rate5m
         expr: |
-          sum by (job, server_address) (rate(rpc_client_call_duration_seconds_count{error_type!="",error_type!~"cancelled|-32700|-32600|-32601|-32602|-32001|-32002|-32003|-32004|-32005|-32007|-32008|-32009|4[0-9][0-9]|CANCELLED|INVALID_ARGUMENT|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNAUTHENTICATED"}[5m]))
+          sum by (job, server_address) (rate(rpc_client_call_duration_seconds_count{error_type!="",error_type!~"cancelled|-32700|-32600|-32601|-32602|-32001|-32002|-32003|-32004|-32005|-32007|-32008|-32009|-32010|4[0-9][0-9]|CANCELLED|INVALID_ARGUMENT|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNAUTHENTICATED"}[5m]))
             /
           sum by (job, server_address) (rate(rpc_client_call_duration_seconds_count[5m]))
       - record: a2a:rpc_client_unary_latency:p95_5m

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The bounds on the journal's writes (audit NEW-h-s0-3), in paused time so
-//! that each is pinned to the millisecond, not to how long a loop took.
+//! The bounds on the journal's writes, in paused time so that each is pinned
+//! to the millisecond, not to how long a loop took.
 
 use std::future::Future;
 use std::pin::Pin;

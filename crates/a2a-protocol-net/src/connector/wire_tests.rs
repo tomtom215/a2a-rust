@@ -235,3 +235,59 @@ async fn a_tunnelled_destination_is_verified() {
     let head = proxy.await.unwrap();
     assert!(head[0].starts_with("CONNECT localhost:"), "{head:?}");
 }
+
+/// Uppercase and mixed-case `HTTPS://` destinations through an `http://` proxy
+/// MUST still open a `CONNECT` tunnel with TLS inside — never silently
+/// downgrade to a plaintext forwarded connection.
+#[tokio::test]
+async fn an_uppercase_https_destination_is_tunnelled_with_tls_inside() {
+    for scheme in ["HTTPS", "HtTpS"] {
+        let (server_tls, client_tls, _) = tls_pair();
+        let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_port = target.local_addr().unwrap().port();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_tls));
+        let destination = tokio::spawn(async move {
+            let (tcp, _) = target.accept().await.unwrap();
+            let mut tls = acceptor
+                .accept(tcp)
+                .await
+                .expect("TLS handshake inside the tunnel");
+            let mut request = Vec::new();
+            tls.read_to_end(&mut request).await.unwrap();
+            tls.write_all(b"pong").await.unwrap();
+            tls.shutdown().await.unwrap();
+            request
+        });
+        let (proxy_port, proxy) = connect_proxy(target_port).await;
+
+        let mut connector = through(client_tls, &format!("http://127.0.0.1:{proxy_port}"));
+        let conn = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            connector.call(uri(&format!("{scheme}://localhost:{target_port}/"))),
+        )
+        .await
+        .expect("within 10 s")
+        .expect("tunnelled");
+        assert!(
+            matches!(
+                conn,
+                Conn::Stream {
+                    inner: hyper_rustls::MaybeHttpsStream::Https(_)
+                }
+            ),
+            "{scheme}:// through proxy must negotiate TLS, not downgrade to plaintext"
+        );
+        assert!(
+            !conn.connected().is_proxied(),
+            "{scheme}: tunnelled, not forwarded"
+        );
+        assert_eq!(ping(conn).await, b"pong");
+        assert_eq!(destination.await.unwrap(), b"ping");
+        let head = proxy.await.unwrap();
+        assert_eq!(
+            head[0],
+            format!("CONNECT localhost:{target_port} HTTP/1.1"),
+            "{head:?}"
+        );
+    }
+}

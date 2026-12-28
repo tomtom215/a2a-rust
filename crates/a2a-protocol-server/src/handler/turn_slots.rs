@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The send path's side of the admission gate (ADR 0045): taking a slot for
-//! the current tenant, and what a refusal is answered with.
+//! The send path's side of the admission gate: taking a slot for the current
+//! tenant, and what a refusal is answered with.
 
 use a2a_protocol_types::message::Message;
 use tokio::sync::OwnedSemaphorePermit;
@@ -42,7 +42,7 @@ impl RequestHandler {
     /// already run out on arrival (`budget::requested`).
     pub(crate) async fn take_admission_slot(
         &self,
-        message: &Message,
+        message: Option<&Message>,
         call_ctx: &CallContext,
     ) -> ServerResult<Option<AdmissionPermit>> {
         let Some(gate) = &self.admission else {
@@ -50,9 +50,12 @@ impl RequestHandler {
         };
         // A malformed budget is refused by the commit, with its own error;
         // here it only bounds the wait.
-        let budget_left = super::budget::requested(message, call_ctx.received_at())
-            .ok()
-            .flatten()
+        let budget_left = message
+            .and_then(|msg| {
+                super::budget::requested(msg, call_ctx.received_at())
+                    .ok()
+                    .flatten()
+            })
             .and_then(|budget| budget.remaining_time());
         let tenant = TenantContext::current();
         match gate.acquire(&tenant, budget_left).await {
@@ -69,7 +72,7 @@ impl RequestHandler {
         }
     }
 
-    /// What the admission gate holds now (ADR 0045), or `None` without one.
+    /// What the admission gate holds now, or `None` without one.
     #[must_use]
     pub fn admission_load(&self) -> Option<AdmissionLoad> {
         self.admission

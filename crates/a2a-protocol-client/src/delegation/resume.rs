@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Getting a lost stream back, and picking a child up again (audit H4,
-//! ADR 0030).
+//! Getting a lost stream back, and picking a child up again.
 //!
-//! Until 2026-10-31 any end of a child's stream before the child settled, a
-//! reset connection, a proxy rollout or the idle timeout, was read as "the
-//! child is lost": the delegation cancelled it. The client already had what a
-//! resume needs (`EventStream::last_event_id`, `subscribe_to_task_from`, and
-//! servers that replay from a `Last-Event-ID`) and nothing used it, so one
-//! blip on one link killed healthy work, and in a tree of delegations the
-//! cancel cascaded.
+//! When a child's stream ends before the child settles (due to a reset
+//! connection, proxy rollout, or idle timeout), the delegation can resume via
+//! `EventStream::last_event_id` and `subscribe_to_task_from` rather than
+//! immediately canceling healthy work and cascading cancellations across a
+//! delegation tree.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,7 +57,7 @@ impl Delegation {
     /// A child that has settled in the meantime returns a handle that is
     /// already settled, so [`wait`](Self::wait) answers at once with what it
     /// became. The handle owns the child again: dropped unsettled, it
-    /// cancels. A lease or budget grant is not restored (ADR 0030).
+    /// cancels. A lease or budget grant is not restored.
     ///
     /// # Errors
     ///

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The resource a [`TelemetryBuilder`] gives every signal: service name,
-//! instance id and detected attributes. Split out of `builder.rs` at the
-//! 500-line ratchet.
+//! The resource a [`TelemetryBuilder`] attaches to every signal: service
+//! name, instance id, and detected host/process attributes.
 
 use super::{Resource, TelemetryBuilder, config, detect};
 

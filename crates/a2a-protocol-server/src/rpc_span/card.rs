@@ -142,8 +142,8 @@ fn scheme<B>(req: &hyper::Request<B>, tls: bool) -> &'static str {
         return "https";
     }
     match req.uri().scheme_str() {
-        Some("https") => return "https",
-        Some("http") => return "http",
+        Some(s) if s.eq_ignore_ascii_case("https") => return "https",
+        Some(s) if s.eq_ignore_ascii_case("http") => return "http",
         _ => {}
     }
     match req

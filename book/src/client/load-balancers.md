@@ -50,7 +50,7 @@ There are four remedies. Use whichever your deployment allows:
    # }
    ```
 
-   From a shell: `a2a send URL TEXT --no-wait`, then `a2a task get URL ID`
+   From a shell: `a2a-rust-cli send URL TEXT --no-wait`, then `a2a-rust-cli task get URL ID`
    (see [the command-line client](../reference/cli.md)).
 
 2. **Stream.** `send_streaming_message` (or `subscribe_to_task` on a task you
@@ -106,7 +106,7 @@ There are four remedies. Use whichever your deployment allows:
    - `with_send_timeout` still bounds the whole send. A stream cut before the
      task settles ends the send with the stream's error, as a cut blocking
      send does; the task goes on, and
-     [`follow_task`](../building-agents/executor/interrupted.md) picks it up.
+     [`follow_task`](../building-agents/executor/patterns.md#input-authorization-and-cancellation) picks it up.
 
    Tested against this repository's server behind a proxy that closes a
    connection after 600 ms of silence: the plain blocking send is cut, on

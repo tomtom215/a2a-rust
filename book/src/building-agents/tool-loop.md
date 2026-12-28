@@ -42,7 +42,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use a2a_protocol_sdk::prelude::*;
-use a2a_protocol_sdk::server::tool_loop::{
+use a2a_protocol_sdk::tool_loop::{
     OpenAiChatModel, Tool, ToolError, ToolInvocation, ToolLoop, ToolLoopExecutor, ToolSet,
 };
 
@@ -97,9 +97,15 @@ with two tools, run end to end against a live model.
 ## What one run does
 
 <figure class="diagram">
-<a href="../images/diagrams/ba-tool-loop-run.light.svg"><img class="diagram-light" src="../images/diagrams/ba-tool-loop-run.light.svg" alt="A run checks for cancellation and the budget, asks the model for a turn, and answers if the reply has no tool calls and is not a tool call written as JSON text. Otherwise it derives each call's idempotency key, sends back the earlier result for a repeated call to a tool that is not read-only or runs the tool, sends the result or error back to the model, adds a trace line, and takes another turn until the turn bound ends the run."></a>
-<a href="../images/diagrams/ba-tool-loop-run.dark.svg"><img class="diagram-dark" src="../images/diagrams/ba-tool-loop-run.dark.svg" alt=""></a>
-<figcaption>One run of <code>ToolLoop</code>: turns until the model answers, or a bound ends it.</figcaption>
+<a href="../images/diagrams/ba-tool-loop-turn.light.svg"><img class="diagram-light" src="../images/diagrams/ba-tool-loop-turn.light.svg" alt="Model turn phase: a run checks for cancellation and budget, sends a model turn (chat span), and answers directly if the reply contains neither structured tool calls nor a single JSON tool call; otherwise it dispatches tool execution."></a>
+<a href="../images/diagrams/ba-tool-loop-turn.dark.svg"><img class="diagram-dark" src="../images/diagrams/ba-tool-loop-turn.dark.svg" alt=""></a>
+<figcaption>Phase 1 of a <code>ToolLoop</code> run: guard checks and the model turn.</figcaption>
+</figure>
+
+<figure class="diagram">
+<a href="../images/diagrams/ba-tool-loop-exec.light.svg"><img class="diagram-light" src="../images/diagrams/ba-tool-loop-exec.light.svg" alt="Tool execution phase: each tool call derives an idempotency key; if the same key already succeeded for a non-read-only tool, the cached result is returned, otherwise the tool executes (execute_tool span) and returns its result or error to the model, appending to the trace until turns remain or TurnLimit ends the run."></a>
+<a href="../images/diagrams/ba-tool-loop-exec.dark.svg"><img class="diagram-dark" src="../images/diagrams/ba-tool-loop-exec.dark.svg" alt=""></a>
+<figcaption>Phase 2 of a <code>ToolLoop</code> run: idempotent tool dispatch, trace recording, and turn limit check.</figcaption>
 </figure>
 
 - Each turn sends the preamble, the whole conversation and the whole
@@ -121,7 +127,7 @@ with two tools, run end to end against a live model.
 | Write a tool, report its errors, and make its side effects safe to repeat | [Tools and idempotency](./tool-loop/tools.md) |
 | Point the loop at OpenAI, llama-server, vLLM or Ollama, or at a provider of your own | [Model clients](./tool-loop/models.md) |
 | Bound the turns, honour the caller's budget, read the artifacts, and know how a run fails | [Running the loop](./tool-loop/running.md) |
-| See each model turn and tool call in your traces and metrics | [Spans and metrics](./tool-loop/telemetry.md) |
+| See each model turn and tool call in your traces and metrics | [Spans and metrics](./tool-loop/running.md#spans-and-metrics) |
 | Give the model reusable procedures from a directory of `SKILL.md` files, without running their scripts | [Agent Skills](./tool-loop/skills.md) |
 
 ## Next steps

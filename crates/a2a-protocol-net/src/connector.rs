@@ -3,7 +3,7 @@
 
 //! The connector every outbound HTTP client of the client and server crates
 //! dials through, by the [`proxy`](crate::proxy) rules. It was run live
-//! through Squid 6.13 (open, denying, and requiring a login; 2026-10-28):
+//! through Squid 6.13 (open, denying, and requiring a login):
 //!
 //! - `https://` destination, `http://` proxy: an `HTTP CONNECT` tunnel, TLS
 //!   inside it, so the destination's certificate is verified end to end;
@@ -18,9 +18,9 @@
 //!
 //! The connector is generic over the resolver of its TCP connector
 //! (`HttpConnector<R>`). The server's resolves through pins, so a webhook's
-//! host answers only the addresses that were checked (audit D-13, SEC-13);
-//! the client's bounds each lookup by the connect timeout (audit B-28). The
-//! proxy's own name goes through the same resolver, unpinned.
+//! host answers only the addresses that were checked; the client's bounds
+//! each lookup by the connect timeout. The proxy's own name goes through the
+//! same resolver, unpinned.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -195,19 +195,21 @@ where
     // Equivalent mutant: cargo-mutants replaces the body with
     // `Poll::from(Ok(()))`, and `Poll::from(t)` is `Poll::Ready(t)`, the value
     // written here. No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }
 
     fn call(&mut self, dst: http::Uri) -> Self::Future {
-        let https = dst.scheme_str() == Some("https");
+        let https = dst
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("https"));
         match (intercept(&self.rules, &dst), https) {
             (None, _) => {
                 if let Some(scheme) = unsupported(&self.rules, &dst) {
+                    let safe_dst = redact_uri(&dst);
                     if !self.allow_direct_on_unsupported_proxy {
                         let msg = format!(
-                            "the proxy for {dst} uses unsupported scheme `{scheme}://` \
+                            "the proxy for {safe_dst} uses unsupported scheme `{scheme}://` \
                              (only `http://` proxies are supported); refusing to bypass proxy"
                         );
                         return Box::pin(std::future::ready(Err(std::io::Error::new(
@@ -218,7 +220,7 @@ where
                     }
                     if !self.said_unsupported.swap(true, Ordering::Relaxed) {
                         trace_warn!(
-                            "the proxy for {dst} is `{scheme}://`, which is not supported \
+                            "the proxy for {safe_dst} is `{scheme}://`, which is not supported \
                              (only `http://` proxies are); connecting directly"
                         );
                     }
@@ -226,6 +228,12 @@ where
                 let mut direct = self.direct.clone();
                 Box::pin(async move {
                     let inner = direct.call(dst).await?;
+                    if let hyper_rustls::MaybeHttpsStream::Https(ref tls) = inner {
+                        let _ = crate::pq_tls::observe_tls_negotiation(
+                            tls.inner().get_ref().1,
+                            "client",
+                        );
+                    }
                     Ok(Conn::Stream { inner })
                 })
             }
@@ -233,6 +241,12 @@ where
                 let mut through = self.tunnelled_tls(&proxy);
                 Box::pin(async move {
                     let inner = through.call(dst).await?;
+                    if let hyper_rustls::MaybeHttpsStream::Https(ref tls) = inner {
+                        let _ = crate::pq_tls::observe_tls_negotiation(
+                            tls.inner().get_ref().1,
+                            "client",
+                        );
+                    }
                     Ok(Conn::Stream { inner })
                 })
             }
@@ -246,6 +260,29 @@ where
             }
         }
     }
+}
+
+/// Formats `uri` without userinfo or query string so credentials in URLs never
+/// leak into error messages or logs.
+fn redact_uri(uri: &http::Uri) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    if let Some(scheme) = uri.scheme_str() {
+        out.push_str(scheme);
+        out.push_str("://");
+    }
+    if let Some(authority) = uri.authority() {
+        out.push_str(authority.host());
+        if let Some(port) = authority.port_u16() {
+            let _ = write!(out, ":{port}");
+        }
+    }
+    let path = uri.path();
+    if !path.is_empty() {
+        out.push_str(path);
+    }
+    out
 }
 
 impl<R> std::fmt::Debug for ProxyConnector<R> {

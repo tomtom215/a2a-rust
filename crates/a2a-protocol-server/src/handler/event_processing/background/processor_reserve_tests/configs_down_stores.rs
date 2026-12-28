@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A push-config store that cannot be read, under `DurableProduction`
-//! (X4-5), over the real stores on one SQLite file and one PostgreSQL schema:
-//! an event waits for its configs, as for the outbox, with nothing stored
-//! and nothing reserved; a shutdown during the wait ends it the same way; a
-//! canceled ending, on the replica that takes over, waits too, and once the
-//! configs can be read it is stored and delivered once.
+//! A push-config store that cannot be read, under `DurableProduction`, over
+//! the real stores on one SQLite file and one PostgreSQL schema: an event
+//! waits for its configs, as for the outbox, with nothing stored and nothing
+//! reserved; a shutdown during the wait ends it the same way; a canceled
+//! ending, on the replica that takes over, waits too, and once the configs
+//! can be read it is stored and delivered once.
 
 use std::future::Future;
 use std::pin::Pin;

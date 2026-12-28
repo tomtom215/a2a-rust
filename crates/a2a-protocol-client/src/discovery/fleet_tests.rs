@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Card resolution at fleet scale (ADR 0051, audit H8): one client per
-//! resolver, one fetch at a time, stale-if-error, jittered expiry and the
-//! URL-keyed [`CardCache`](super::CardCache). Each case counts what a real server on a socket
-//! saw: the connections it accepted and the requests it answered. Time moves
-//! by pausing tokio's clock between resolves, never while one is in flight.
+//! Card resolution at fleet scale: one client per resolver, one fetch at a time,
+//! stale-if-error, jittered expiry and the URL-keyed [`CardCache`](super::CardCache). Each
+//! case counts what a real server on a socket saw: the connections it accepted and the
+//! requests it answered. Time moves by pausing tokio's clock between resolves, never while
+//! one is in flight.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

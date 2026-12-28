@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`BalancedTransport`]: a [`Transport`] over a set of endpoints, with
-//! hedging of idempotent unary calls (ADR 0050).
+//! hedging of idempotent unary calls.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -32,6 +32,7 @@ pub struct BalancedTransport {
     max_ejected_percent: u8,
     hedge: Option<(Duration, Ledger)>,
     peer_honours_idempotency: bool,
+    supports_typed: bool,
     picks: AtomicU64,
     p2c_seed: AtomicU64,
     warned_unhonoured_key: AtomicBool,
@@ -51,10 +52,19 @@ impl BalancedTransport {
             max_ejected_percent: policy.max_ejected_percent,
             hedge: policy.hedge.map(|h| (h.delay, Ledger::new(h.budget))),
             peer_honours_idempotency,
+            supports_typed: true,
             picks: AtomicU64::new(0),
             p2c_seed: AtomicU64::new(0),
             warned_unhonoured_key: AtomicBool::new(false),
         }
+    }
+
+    /// Configures whether member transports accept the v1.0 typed fast path
+    /// (`false` for A2A `0.x` wire translators).
+    #[must_use]
+    pub const fn with_supports_typed(mut self, supports_typed: bool) -> Self {
+        self.supports_typed = supports_typed;
+        self
     }
 
     /// Chooses an endpoint other than `exclude` and starts a call to it.
@@ -90,6 +100,17 @@ impl BalancedTransport {
         );
         crate::retry::is_idempotent_method(method)
             || crate::retry::carries_idempotency_key(method, params, self.peer_honours_idempotency)
+    }
+
+    /// Whether a typed call may be sent twice.
+    fn hedgeable_typed(&self, request: &crate::transport::TypedRequest) -> bool {
+        crate::retry::warn_if_unhonoured_idempotency_key_typed(
+            request,
+            self.peer_honours_idempotency,
+            &self.warned_unhonoured_key,
+        );
+        crate::retry::is_idempotent_method(request.method_name())
+            || (self.peer_honours_idempotency && request.has_valid_idempotency_key())
     }
 
     #[cfg(test)]
@@ -130,6 +151,41 @@ impl Transport for BalancedTransport {
 
     fn supports_borrowed_params(&self) -> bool {
         true
+    }
+
+    fn supports_typed(&self) -> bool {
+        self.supports_typed
+    }
+
+    fn send_typed_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::transport::TypedResponse>> + Send + 'a>>
+    {
+        Box::pin(self.execute_typed(request, extra_headers, query))
+    }
+
+    fn send_typed_streaming_request_with_query<'a>(
+        &'a self,
+        request: &'a crate::transport::TypedRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<EventStream>> + Send + 'a>> {
+        Box::pin(async move {
+            let set = self.members.get().await?;
+            let (member, guard) = self.pick(&set, None)?;
+            origin_calls::stream(
+                guard,
+                member.transport.send_typed_streaming_request_with_query(
+                    request,
+                    extra_headers,
+                    query,
+                ),
+            )
+            .await
+        })
     }
 
     fn send_borrowed_request_with_query<'a>(
@@ -218,9 +274,109 @@ impl Transport for BalancedTransport {
             .await
         })
     }
+
+    fn open_live_stream<'a>(
+        &'a self,
+        opening: a2a_protocol_types::params::StreamRequest,
+        extra_headers: &'a HashMap<String, String>,
+        query: &'a [(String, String)],
+    ) -> Pin<Box<dyn Future<Output = ClientResult<crate::streaming::LiveSession>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let set = self.members.get().await?;
+            let (member, guard) = self.pick(&set, None)?;
+            origin_calls::live_stream(
+                guard,
+                member
+                    .transport
+                    .open_live_stream(opening, extra_headers, query),
+            )
+            .await
+        })
+    }
 }
 
 impl BalancedTransport {
+    async fn execute_typed(
+        &self,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+    ) -> ClientResult<crate::transport::TypedResponse> {
+        let set = self.members.get().await?;
+        let hedge = self
+            .hedge
+            .as_ref()
+            .filter(|_| self.hedgeable_typed(request));
+        if let Some((delay, ledger)) = hedge {
+            return self
+                .execute_hedged_typed(&set, request, extra_headers, query, *delay, ledger)
+                .await;
+        }
+        let (first_member, guard) = self.pick(&set, None)?;
+        origin_calls::unary(
+            guard,
+            first_member
+                .transport
+                .send_typed_request_with_query(request, extra_headers, query),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_hedged_typed(
+        &self,
+        set: &Set,
+        request: &crate::transport::TypedRequest,
+        extra_headers: &HashMap<String, String>,
+        query: &[(String, String)],
+        delay: Duration,
+        ledger: &Ledger,
+    ) -> ClientResult<crate::transport::TypedResponse> {
+        let (first_member, guard) = self.pick(set, None)?;
+        let first = origin_calls::unary(
+            guard,
+            first_member
+                .transport
+                .send_typed_request_with_query(request, extra_headers, query),
+        );
+        ledger.deposit();
+        tokio::pin!(first);
+        tokio::select! {
+            result = &mut first => return result,
+            () = tokio::time::sleep(delay) => {}
+        }
+        if !ledger.withdraw() {
+            return first.await;
+        }
+        let Ok((second_member, guard)) = self.pick(set, Some(&first_member)) else {
+            ledger.refund();
+            return first.await;
+        };
+        let _method = request.method_name();
+        trace_debug!(
+            method = _method,
+            "no answer within the hedge delay; sent a second copy"
+        );
+        let second = origin_calls::unary(
+            guard,
+            second_member
+                .transport
+                .send_typed_request_with_query(request, extra_headers, query),
+        );
+        tokio::pin!(second);
+        tokio::select! {
+            result = &mut first => match result {
+                Ok(value) => Ok(value),
+                Err(e) => second.await.map_err(|_| e),
+            },
+            result = &mut second => match result {
+                Ok(value) => Ok(value),
+                Err(_) => first.await,
+            },
+        }
+    }
+
     async fn execute_borrowed(
         &self,
         method: &str,

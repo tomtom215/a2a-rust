@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Compaction of a live task's event log to its stored snapshot (audit H13,
-//! ADR 0047, option C), driven by
+//! Compaction of a live task's event log to its stored snapshot (option C), driven by
 //! [`RetentionPolicy::max_events_per_live_task`](super::RetentionPolicy::max_events_per_live_task).
 //!
 //! A live task's log otherwise grows for as long as the task runs: rows go
@@ -41,9 +40,11 @@ pub async fn compact_task<S: TaskStore + ?Sized>(
     if task.status.state.is_terminal() {
         return Ok(0);
     }
-    let last = store.last_event_seq(task_id).await?;
-    store
-        .trim_event_log(task_id, trim_point(last, applied, keep))
+    let Some(log) = store.event_log() else {
+        return Ok(0);
+    };
+    let last = log.last_event_seq(task_id).await?;
+    log.trim_event_log(task_id, trim_point(last, applied, keep))
         .await
 }
 

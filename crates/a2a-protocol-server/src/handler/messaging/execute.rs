@@ -18,11 +18,12 @@ use super::super::turn_slots::TurnSlots;
 use a2a_protocol_extensions::failure::{FailureClass, error_class};
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
-use a2a_protocol_types::task::{TaskId, TaskStatus};
+use a2a_protocol_types::task::TaskStatus;
 use tokio::task::JoinHandle;
 
 use crate::executor::AgentExecutor;
 use crate::request_context::RequestContext;
+use crate::store::tenant::PartitionedTaskKey;
 use crate::streaming::{EventQueueManager, EventQueueWriter, InMemoryQueueWriter};
 
 use super::super::budget;
@@ -39,16 +40,17 @@ pub use super::super::event_processing::watched::WatchedExecutor;
 use super::super::{CancellationEntry, ExecutorTurn, RequestHandler};
 
 /// The handler's cancellation-token map, as the spawned task holds it.
-pub(super) type CancellationTokens = Arc<tokio::sync::RwLock<HashMap<TaskId, CancellationEntry>>>;
+pub(super) type CancellationTokens =
+    Arc<tokio::sync::RwLock<HashMap<PartitionedTaskKey, CancellationEntry>>>;
 
 /// Releases a task's event queue and cancellation token when the executor's
 /// future is dropped before reaching its explicit cleanup — a panic, or an
-/// abort of the `JoinHandle` (FIX(L5)).
+/// abort of the `JoinHandle` (FIX).
 ///
 /// # Lifetime
 ///
 /// Armed at the top of the spawned future, before the executor runs, and
-/// **disarmed** (`task_id` taken) only after the explicit cleanup at the end
+/// **disarmed** (`key` taken) only after the explicit cleanup at the end
 /// of that future has run. So exactly one of the two releases the resources:
 ///
 /// * normal exit, success or handled error — the explicit cleanup runs, then
@@ -61,15 +63,32 @@ pub(super) type CancellationTokens = Arc<tokio::sync::RwLock<HashMap<TaskId, Can
 /// reuses its id) may by then own a *new* queue and token under the same id,
 /// which a stray second release would destroy.
 struct CleanupGuard {
-    task_id: Option<TaskId>,
+    key: Option<PartitionedTaskKey>,
     queue_mgr: EventQueueManager,
     tokens: CancellationTokens,
     turn: Arc<ExecutorTurn>,
 }
 
+/// Removes `key` from `tokens` only if it still refers to `turn`, so a
+/// late-exiting or panicked executor can never remove a newer turn's token
+/// registered under the same `(partition, task_id)`.
+async fn remove_turn_token(
+    tokens: &CancellationTokens,
+    key: &PartitionedTaskKey,
+    turn: &Arc<ExecutorTurn>,
+) {
+    let mut map = tokens.write().await;
+    if map
+        .get(key)
+        .is_some_and(|entry| Arc::ptr_eq(&entry.turn, turn))
+    {
+        map.remove(key);
+    }
+}
+
 impl Drop for CleanupGuard {
     fn drop(&mut self) {
-        if let Some(tid) = self.task_id.take() {
+        if let Some(key) = self.key.take() {
             let qmgr = self.queue_mgr.clone();
             let tokens = Arc::clone(&self.tokens);
             let turn = Arc::clone(&self.turn);
@@ -81,8 +100,8 @@ impl Drop for CleanupGuard {
             // Without a runtime nothing can run the release; the turn is
             // still marked finished, which needs no await (audit D-23).
             if !super::drop_spawn::spawn(async move {
-                qmgr.destroy(&tid).await;
-                tokens.write().await.remove(&tid);
+                qmgr.destroy_key(&key).await;
+                remove_turn_token(&tokens, &key, &turn).await;
                 turn.finished.cancel();
             }) {
                 finished.finished.cancel();
@@ -167,9 +186,9 @@ impl RequestHandler {
 
     /// The executor span of the turn `ctx`. Opened before `ctx` moves into
     /// the executor's future: the span records the ids, the agent, the turn's
-    /// lineage (ADR 0034) and — when captured — the request's message when it
-    /// is created. The call's own span learns the task and context here too,
-    /// the first point both are known.
+    /// lineage and — when captured — the request's message when it is
+    /// created. The call's own span learns the task and context here too, the
+    /// first point both are known.
     fn open_executor_span(&self, ctx: &RequestContext) -> crate::rpc_span::ExecutorSpan {
         #[cfg(feature = "tracing")]
         crate::rpc_span::record_task(&ctx.task_id.0, Some(ctx.context_id.as_ref()));
@@ -222,9 +241,9 @@ impl RequestHandler {
         // processor and the sync collector already do exactly this; this
         // spawn was the one that did not.
         let tenant = crate::store::tenant::TenantContext::capture();
+        let key = PartitionedTaskKey::new(tenant.partition(), task_id.clone());
         let shutdown = self.in_flight.shutdown_token();
         let expose_internal = self.interceptors.exposes_internal_errors();
-        #[cfg(feature = "audit")]
         let audit = self.audit_hook();
 
         let span = self.open_executor_span(&ctx);
@@ -251,15 +270,18 @@ impl RequestHandler {
                 // fires. There is no `catch_unwind` here — the guard *is* the
                 // panic handling.
                 let mut cleanup_guard = CleanupGuard {
-                    task_id: Some(task_id.clone()),
+                    key: Some(key.clone()),
                     queue_mgr: event_queue_mgr.clone(),
                     tokens: Arc::clone(&cancel_tokens),
                     turn: Arc::clone(&turn),
                 };
 
                 // Before the executor runs, so the run is registered first.
-                #[cfg(feature = "audit")]
-                crate::audit::record_run_started(audit.as_ref(), &ctx).await;
+                if let Some((sink, audit_metrics)) = &audit {
+                    Arc::clone(sink)
+                        .record_run_started(&ctx, &**audit_metrics)
+                        .await;
+                }
 
                 let writer =
                     TerminalTracking::new(writer, Arc::clone(&turn)).with_budget(ctx.budget());
@@ -288,9 +310,9 @@ impl RequestHandler {
                 drop(writer);
                 // Explicit cleanup, then disarm the guard so it does not release
                 // a second time on normal exit.
-                event_queue_mgr.destroy(&task_id).await;
-                cancel_tokens.write().await.remove(&task_id);
-                cleanup_guard.task_id = None;
+                event_queue_mgr.destroy_key(&key).await;
+                remove_turn_token(&cancel_tokens, &key, &turn).await;
+                cleanup_guard.key = None;
                 // Last: a continuation waiting in admission may now lease
                 // a queue and register a token under the same id.
                 turn.finished.cancel();
@@ -301,12 +323,12 @@ impl RequestHandler {
 
 /// Runs the executor under the resolved timeout, if there is one.
 ///
-/// A timeout is reported as an internal error, so it takes the same failure
-/// path as an executor that returned `Err`. An executor's own error is
-/// classified by [`error_class`]: a class the executor recorded on it with
-/// `set_error_class` (as the client's `From<ClientError>` does for a
-/// delegated call's timeout) wins over the one its code implies.
-/// An executor's internal error has its text withheld (SEC-07); a deadline's stays.
+/// A timeout is reported as an internal error, so it takes the same failure path as
+/// an executor that returned `Err`. An executor's own error is classified by
+/// [`error_class`]: a class the executor recorded on it with `set_error_class` (as
+/// the client's `From<ClientError>` does for a delegated call's timeout) wins over
+/// the one its code implies. An executor's internal error has its text withheld; a
+/// deadline's stays.
 async fn run_executor(
     executor: &dyn AgentExecutor,
     ctx: &RequestContext,

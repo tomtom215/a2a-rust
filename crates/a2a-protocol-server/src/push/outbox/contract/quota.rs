@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The quota every store keeps (X4-4): hard bounds on rows and bytes, per
-//! tenant and in total, refused whole and marked, never dropped; headroom for
-//! endings under each; one tenant's backlog does not refuse another's below
-//! the total; a recording no empty outbox could hold refused for good; a
+//! The quota every store keeps: hard bounds on rows and bytes, per tenant and
+//! in total, refused whole and marked, never dropped; headroom for endings
+//! under each; one tenant's backlog does not refuse another's below the
+//! total; a recording no empty outbox could hold refused for good; a
 //! recording made again after a reply was lost is not refused; and room comes
 //! back as rows are done.
 
@@ -159,10 +159,9 @@ pub async fn room_comes_back_as_rows_are_done(outbox: &dyn PushOutbox) {
     assert_eq!(outbox.pending().await.unwrap(), 2);
 }
 
-/// A recording that would pass the quota with nothing else held is refused
-/// as oversized, every time, and nothing of it is kept: no room will be made
-/// for it. Until 2026-12-04 a tenant that held nothing took it, and the bound
-/// was exceeded by it. An ending may use its headroom, and no more.
+/// A recording that would pass the quota with nothing else held is refused as
+/// oversized, every time, and nothing of it is kept: no room will be made for
+/// it. An ending may use its headroom, and no more.
 pub async fn a_recording_no_room_could_hold_is_refused_for_good(outbox: &dyn PushOutbox) {
     for _ in 0..2 {
         let refused = outbox

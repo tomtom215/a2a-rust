@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! How a blocking send's endings are logged and announced (ENG-07's
-//! lifecycle trace, 2026-11-29), on the path the send takes
-//! (`collect_then_follow`) where it matters.
+//! How a blocking send's endings are logged and announced (ENG-07's lifecycle
+//! trace), on the path the send takes (`collect_then_follow`) where it
+//! matters.
 //!
 //! D2: a terminal event the store refuses, because another writer (a
 //! `CancelTask` taken on another replica) stored the task's ending first.
@@ -15,6 +15,7 @@
 //! was in the log and the audit chain, the stored `canceled` was neither
 //! logged nor sent to a webhook, and nothing repaired it.
 
+use crate::store::TaskRepository as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -86,13 +87,20 @@ async fn stored_state(store: &dyn TaskStore) -> TaskState {
 
 /// The positions of `t`'s log, in order.
 async fn positions(store: &dyn TaskStore) -> Vec<u64> {
-    let log = store.read_events(&TaskId::new("t"), 0, 100).await.unwrap();
+    let log = store
+        .event_log()
+        .expect("event log")
+        .read_events(&TaskId::new("t"), 0, 100)
+        .await
+        .unwrap();
     log.iter().map(|recorded| recorded.seq).collect()
 }
 
 /// The states of the status updates in the task's log, in order.
 async fn logged(store: &dyn TaskStore) -> Vec<TaskState> {
     store
+        .event_log()
+        .expect("event log")
         .read_events(&TaskId::new("t"), 0, 100)
         .await
         .unwrap()
@@ -286,7 +294,7 @@ struct Ordered {
     rows_at_ending: std::sync::Mutex<Vec<usize>>,
 }
 
-impl TaskStore for Ordered {
+impl crate::store::TaskRepository for Ordered {
     fn save<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
         self.inner.save(t)
     }
@@ -314,9 +322,9 @@ impl TaskStore for Ordered {
     fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+}
+
+impl crate::store::EventLog for Ordered {
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         Box::pin(async move {
             if crate::streaming::event_queue::carries_terminal_state(e) {
@@ -336,6 +344,18 @@ impl TaskStore for Ordered {
         limit: usize,
     ) -> F<'a, Vec<crate::store::RecordedEvent>> {
         self.inner.read_events(id, after, limit)
+    }
+    fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> F<'a, Option<u64>> {
+        self.inner.earliest_event_seq(id)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> F<'a, u64> {
+        self.inner.trim_event_log(id, below)
+    }
+}
+
+impl TaskStore for Ordered {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        Some(self)
     }
 }
 
@@ -434,4 +454,401 @@ async fn an_invalid_transition_fails_the_task_as_the_streaming_path_does() {
             state: Some(TaskState::Failed)
         }
     );
+}
+
+/// Store wrapper whose `save` and `save_status_delta` fail once `fail_writes`
+/// is armed (non-retryable internal error), while `insert_if_absent` and `get`
+/// continue to work against the backing `InMemoryTaskStore`.
+struct FailingSaveStore {
+    inner: InMemoryTaskStore,
+    fail_writes: Arc<std::sync::atomic::AtomicBool>,
+    claims: Option<Arc<crate::store::InMemoryTurnClaims>>,
+}
+
+impl crate::store::TaskRepository for FailingSaveStore {
+    fn turn_claims(&self) -> Option<Arc<dyn crate::store::TurnClaimStore>> {
+        self.claims
+            .as_ref()
+            .map(|c| Arc::clone(c) as Arc<dyn crate::store::TurnClaimStore>)
+    }
+    fn save<'a>(&'a self, task: &'a Task) -> F<'a, ()> {
+        let fail = self.fail_writes.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            if fail {
+                return Err(a2a_protocol_types::error::A2aError::internal(
+                    "simulated save failure",
+                ));
+            }
+            self.inner.save(task).await
+        })
+    }
+
+    fn save_status_delta<'a>(&'a self, task: &'a Task) -> F<'a, ()> {
+        let fail = self.fail_writes.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            if fail {
+                return Err(a2a_protocol_types::error::A2aError::internal(
+                    "simulated status delta failure",
+                ));
+            }
+            self.inner.save_status_delta(task).await
+        })
+    }
+
+    fn get<'a>(&'a self, id: &'a TaskId) -> F<'a, Option<Task>> {
+        self.inner.get(id)
+    }
+
+    fn list<'a>(
+        &'a self,
+        params: &'a a2a_protocol_types::params::ListTasksParams,
+    ) -> F<'a, a2a_protocol_types::responses::TaskListResponse> {
+        self.inner.list(params)
+    }
+
+    fn insert_if_absent<'a>(&'a self, task: &'a Task) -> F<'a, bool> {
+        self.inner.insert_if_absent(task)
+    }
+
+    fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
+        self.inner.delete(id)
+    }
+}
+
+impl TaskStore for FailingSaveStore {}
+
+struct PanickingExecutor {
+    fail_writes: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl crate::executor::AgentExecutor for PanickingExecutor {
+    fn execute<'a>(
+        &'a self,
+        _ctx: &'a crate::request_context::RequestContext,
+        _queue: &'a dyn EventQueueWriter,
+    ) -> F<'a, ()> {
+        let fail_writes = Arc::clone(&self.fail_writes);
+        Box::pin(async move {
+            fail_writes.store(true, std::sync::atomic::Ordering::SeqCst);
+            panic!("simulated executor panic");
+        })
+    }
+}
+
+struct FailingExecutor {
+    fail_writes: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl crate::executor::AgentExecutor for FailingExecutor {
+    fn execute<'a>(
+        &'a self,
+        _ctx: &'a crate::request_context::RequestContext,
+        _queue: &'a dyn EventQueueWriter,
+    ) -> F<'a, ()> {
+        let fail_writes = Arc::clone(&self.fail_writes);
+        Box::pin(async move {
+            fail_writes.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(a2a_protocol_types::error::A2aError::internal(
+                "simulated executor error",
+            ))
+        })
+    }
+}
+
+/// Blocking `SendMessage` where the executor panics AND persisting the failed
+/// state returns a store error must note that the ending is owed so the turn
+/// claim is kept for the reaper rather than silently released.
+#[tokio::test]
+async fn executor_panic_with_store_save_failure_notes_ending_owed_and_keeps_claim() {
+    use crate::store::{InMemoryTurnClaims, TurnClaimStore};
+
+    let fail_writes = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = Arc::new(FailingSaveStore {
+        inner: InMemoryTaskStore::new(),
+        fail_writes: Arc::clone(&fail_writes),
+        claims: None,
+    });
+
+    // 1. Direct unit check on SyncCollector::collect_then_follow under owing_ending.
+    store
+        .inner
+        .save(&Task::new(
+            "t",
+            ContextId::new("c"),
+            TaskStatus::new(TaskState::Working),
+        ))
+        .await
+        .unwrap();
+    let handler = RequestHandlerBuilder::new(Idle)
+        .without_agent_card()
+        .with_task_store_arc(Arc::clone(&store) as Arc<dyn TaskStore>)
+        .build()
+        .unwrap();
+    fail_writes.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_tx, reader) = tokio::sync::mpsc::channel(8);
+    let mut panicked_exec = crate::handler::event_processing::watched::WatchedExecutor::Spawned(
+        Some(tokio::spawn(async {
+            panic!("direct panic");
+        })),
+    );
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let ((), owed) =
+        super::super::owing_ending(Box::pin(handler.sync_collector().collect_then_follow(
+            reader,
+            TaskId::new("t"),
+            Some(Task::new(
+                "t",
+                ContextId::new("c"),
+                TaskStatus::new(TaskState::Working),
+            )),
+            &mut panicked_exec,
+            answer,
+        )))
+        .await;
+    assert!(answered.await.expect("answered").is_err());
+    assert!(
+        owed,
+        "store save failure after executor panic must call note_ending_owed()"
+    );
+
+    // 2. End-to-end blocking SendMessage check: turn claim must NOT be released.
+    let e2e_fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let claims = Arc::new(InMemoryTurnClaims::new());
+    let e2e_store = Arc::new(FailingSaveStore {
+        inner: InMemoryTaskStore::new(),
+        fail_writes: Arc::clone(&e2e_fail),
+        claims: Some(Arc::clone(&claims)),
+    });
+    let e2e_handler = RequestHandlerBuilder::new(PanickingExecutor {
+        fail_writes: Arc::clone(&e2e_fail),
+    })
+    .without_agent_card()
+    .with_task_store_arc(Arc::clone(&e2e_store) as Arc<dyn TaskStore>)
+    .build()
+    .unwrap();
+
+    let params = a2a_protocol_types::params::MessageSendParams::new(
+        a2a_protocol_types::message::Message::user_text("m-panic", "go"),
+    );
+    let res = e2e_handler.on_send_message(params, false, None).await;
+    assert!(
+        res.is_err(),
+        "store save failure must return Err, got {res:?}"
+    );
+    // Give any fire-and-forget drop release task a chance to run.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    let tasks = e2e_store
+        .inner
+        .list(&a2a_protocol_types::params::ListTasksParams::default())
+        .await
+        .unwrap();
+    assert_eq!(tasks.tasks.len(), 1);
+    let task_id = tasks.tasks[0].id.as_ref();
+    let stolen = claims
+        .claim(
+            "",
+            task_id,
+            "other-replica",
+            "other-tok",
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !stolen,
+        "turn claim must remain held for the reaper when panic failed-state save fails"
+    );
+}
+
+/// Blocking `SendMessage` where the executor returns `Err` AND persisting the
+/// failed status returns a store error must note that the ending is owed so
+/// the turn claim is kept for the reaper rather than silently released.
+#[tokio::test]
+async fn executor_error_with_store_save_failure_notes_ending_owed_and_keeps_claim() {
+    use crate::store::{InMemoryTurnClaims, TurnClaimStore};
+
+    let fail_writes = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = Arc::new(FailingSaveStore {
+        inner: InMemoryTaskStore::new(),
+        fail_writes: Arc::clone(&fail_writes),
+        claims: None,
+    });
+
+    // 1. Direct unit check on SyncCollector::collect_then_follow under owing_ending.
+    store
+        .inner
+        .save(&Task::new(
+            "t",
+            ContextId::new("c"),
+            TaskStatus::new(TaskState::Working),
+        ))
+        .await
+        .unwrap();
+    let handler = RequestHandlerBuilder::new(Idle)
+        .without_agent_card()
+        .with_task_store_arc(Arc::clone(&store) as Arc<dyn TaskStore>)
+        .build()
+        .unwrap();
+    fail_writes.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (tx, reader) = tokio::sync::mpsc::channel(8);
+    tx.send(Arc::new(Err(
+        a2a_protocol_types::error::A2aError::internal("executor boom"),
+    )))
+    .await
+    .unwrap();
+    drop(tx);
+    let mut exec = crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(
+        tokio::spawn(async {}),
+    ));
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let ((), owed) =
+        super::super::owing_ending(Box::pin(handler.sync_collector().collect_then_follow(
+            reader,
+            TaskId::new("t"),
+            Some(Task::new(
+                "t",
+                ContextId::new("c"),
+                TaskStatus::new(TaskState::Working),
+            )),
+            &mut exec,
+            answer,
+        )))
+        .await;
+    assert!(answered.await.expect("answered").is_err());
+    assert!(
+        owed,
+        "store save failure after executor Err must call note_ending_owed()"
+    );
+
+    // 2. End-to-end blocking SendMessage check: turn claim must NOT be released.
+    let e2e_fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let claims = Arc::new(InMemoryTurnClaims::new());
+    let e2e_store = Arc::new(FailingSaveStore {
+        inner: InMemoryTaskStore::new(),
+        fail_writes: Arc::clone(&e2e_fail),
+        claims: Some(Arc::clone(&claims)),
+    });
+    let e2e_handler = RequestHandlerBuilder::new(FailingExecutor {
+        fail_writes: Arc::clone(&e2e_fail),
+    })
+    .without_agent_card()
+    .with_task_store_arc(Arc::clone(&e2e_store) as Arc<dyn TaskStore>)
+    .build()
+    .unwrap();
+
+    let params = a2a_protocol_types::params::MessageSendParams::new(
+        a2a_protocol_types::message::Message::user_text("m-err", "go"),
+    );
+    let res = e2e_handler.on_send_message(params, false, None).await;
+    assert!(
+        res.is_err(),
+        "store save failure must return Err, got {res:?}"
+    );
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    let tasks = e2e_store
+        .inner
+        .list(&a2a_protocol_types::params::ListTasksParams::default())
+        .await
+        .unwrap();
+    assert_eq!(tasks.tasks.len(), 1);
+    let task_id = tasks.tasks[0].id.as_ref();
+    let stolen = claims
+        .claim(
+            "",
+            task_id,
+            "other-replica",
+            "other-tok",
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !stolen,
+        "turn claim must remain held for the reaper when executor-Err failed-state save fails"
+    );
+}
+
+/// When another writer already stored a terminal state (`TerminalStateConflict`)
+/// before the executor panicked or returned `Err`, the stored ending supersedes
+/// the failure and `note_ending_owed()` is NOT spuriously set.
+#[tokio::test]
+async fn superseded_panic_or_error_does_not_spuriously_note_ending_owed() {
+    let store = Arc::new(InMemoryTaskStore::new());
+    store
+        .save(&Task::new(
+            "t",
+            ContextId::new("c"),
+            TaskStatus::new(TaskState::Working),
+        ))
+        .await
+        .unwrap();
+    canceled_elsewhere(&*store).await;
+
+    let handler = RequestHandlerBuilder::new(Idle)
+        .without_agent_card()
+        .with_task_store_arc(Arc::clone(&store) as Arc<dyn TaskStore>)
+        .build()
+        .unwrap();
+
+    // 1. Panic superseded by Canceled.
+    let (_tx, reader) = tokio::sync::mpsc::channel(8);
+    let mut panicked = crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(
+        tokio::spawn(async {
+            panic!("superseded panic");
+        }),
+    ));
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let ((), owed) =
+        super::super::owing_ending(Box::pin(handler.sync_collector().collect_then_follow(
+            reader,
+            TaskId::new("t"),
+            Some(Task::new(
+                "t",
+                ContextId::new("c"),
+                TaskStatus::new(TaskState::Working),
+            )),
+            &mut panicked,
+            answer,
+        )))
+        .await;
+    assert_eq!(
+        answered.await.unwrap().unwrap().task.status.state,
+        TaskState::Canceled
+    );
+    assert!(!owed, "superseded panic must not leave ending owed");
+
+    // 2. Executor Err superseded by Canceled.
+    let (tx, reader) = tokio::sync::mpsc::channel(8);
+    tx.send(Arc::new(Err(
+        a2a_protocol_types::error::A2aError::internal("superseded err"),
+    )))
+    .await
+    .unwrap();
+    drop(tx);
+    let mut done = crate::handler::event_processing::watched::WatchedExecutor::Spawned(Some(
+        tokio::spawn(async {}),
+    ));
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let ((), owed) =
+        super::super::owing_ending(Box::pin(handler.sync_collector().collect_then_follow(
+            reader,
+            TaskId::new("t"),
+            Some(Task::new(
+                "t",
+                ContextId::new("c"),
+                TaskStatus::new(TaskState::Working),
+            )),
+            &mut done,
+            answer,
+        )))
+        .await;
+    assert_eq!(
+        answered.await.unwrap().unwrap().task.status.state,
+        TaskState::Canceled
+    );
+    assert!(!owed, "superseded executor Err must not leave ending owed");
 }

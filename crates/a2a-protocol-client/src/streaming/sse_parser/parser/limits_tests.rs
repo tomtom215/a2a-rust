@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What the parser retains, and what it costs to retain it: the event size
-//! limit charged for every byte an event keeps (R-002).
+//! limit charged for every byte an event keeps.
 
 use super::*;
 

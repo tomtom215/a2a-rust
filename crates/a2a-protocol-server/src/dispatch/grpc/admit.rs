@@ -2,22 +2,18 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What every gRPC method does before its call runs: read the metadata —
-//! refusing an unsupported `A2A-Version` — and convert the request. A
-//! request refused here never reaches the handler or the call's span, so it
-//! is recorded in `rpc.server.call.duration` here, with the status it was
+//! refusing an unsupported `A2A-Version` — and convert the request. A request
+//! refused here never reaches the handler or the call's span, so it is
+//! recorded in `rpc.server.call.duration` here, with the status it was
 //! answered with, as the JSON-RPC binding records the requests it refuses
-//! before routing (ADR 0013). Until 2026-10-20 these refusals were recorded
-//! nowhere.
+//! before routing.
 //!
-//! A request that does not convert is admitted before it is refused: until
-//! 2026-10-20 it was answered `INVALID_ARGUMENT` naming the field to a
-//! caller with no credential, where a well-formed request was refused
-//! `UNAUTHENTICATED` (`docs/handoff.md`, "Open engineering"). It now gets
-//! the interceptor chain's refusal, and `INVALID_ARGUMENT` only when the
-//! chain admits it (`RequestHandler::admit_unreadable`). The version check
-//! still comes first: §3.6.2 makes the version the semantics the request is
-//! read with, and it refuses a well-formed request alike. So does a message
-//! tonic cannot decode at all, which never reaches this service.
+//! Requests that fail protobuf-to-domain conversion are admitted through the
+//! interceptor chain before returning `INVALID_ARGUMENT`
+//! (`RequestHandler::admit_unreadable`), ensuring unauthenticated callers
+//! receive `UNAUTHENTICATED` rather than field-validation errors. The
+//! `A2A-Version` check (SPEC §3.6.2) and wire-level protobuf decoding still
+//! run first.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -41,11 +37,26 @@ impl A2aServiceImpl {
         decode: impl FnOnce(T) -> Result<P, ConvertError>,
     ) -> Result<(HashMap<String, String>, P), Status> {
         let started = Instant::now();
-        let admitted = match request_headers(
-            &request,
-            self.config.require_version_header,
-            &self.config.supported_versions,
-        ) {
+        // `lf.a2a.v1.A2AService` exclusively speaks A2A >= 1.0 (`a2a.v1.A2AService`
+        // handles v0.3). Never admit `0.x` or headerless v0.3 calls on the v1.0
+        // gRPC service even when `GrpcConfig::with_v0_compat()` is enabled.
+        let v1_supported: Vec<a2a_protocol_types::ProtocolVersion> = self
+            .config
+            .supported_versions
+            .iter()
+            .copied()
+            .filter(|v| !v.is_v0())
+            .collect();
+        let headers_result = if v1_supported.is_empty() {
+            Err(server_error_to_status(&ServerError::Protocol(
+                a2a_protocol_types::error::A2aError::version_not_supported(
+                    "lf.a2a.v1.A2AService is disabled; this server only accepts A2A 0.3 on a2a.v1.A2AService",
+                ),
+            )))
+        } else {
+            request_headers(&request, self.config.require_version_header, &v1_supported)
+        };
+        let admitted = match headers_result {
             Err(status) => Err(self.stamp_load_status(status)),
             Ok(headers) => match decode(request.into_inner()) {
                 Ok(params) => Ok((headers, params)),
@@ -70,7 +81,7 @@ impl A2aServiceImpl {
     /// The status a `method` call that did not convert is refused with: the
     /// interceptor chain's refusal when it does not admit the caller, and
     /// [`bad_request`] when it does.
-    async fn refuse_unreadable(
+    pub(super) async fn refuse_unreadable(
         &self,
         method: &str,
         headers: &HashMap<String, String>,
@@ -100,13 +111,19 @@ where
     request.try_into()
 }
 
-/// Maps a request-side conversion failure to `INVALID_ARGUMENT`, with a
+/// Maps a request-side conversion failure to `INVALID_ARGUMENT`, with
+/// `google.rpc.ErrorInfo` (`INVALID_PARAMS`, `a2a-protocol.org`) and a
 /// `google.rpc.BadRequest` naming the field (spec §10.6 / §9.5: well-known
-/// detail types for validation errors), as the HTTP bindings now send.
+/// detail types for validation errors), matching the HTTP+JSON binding.
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn bad_request(err: ConvertError) -> Status {
     use tonic_types::StatusExt as _;
     let mut details = tonic_types::ErrorDetails::new();
+    details.set_error_info(
+        "INVALID_PARAMS",
+        a2a_protocol_types::error::A2A_ERROR_DOMAIN,
+        HashMap::new(),
+    );
     details.add_bad_request_violation(err.field, err.reason.clone());
     Status::with_error_details(tonic::Code::InvalidArgument, err.to_string(), details)
 }
@@ -131,6 +148,11 @@ mod tests {
         ));
         assert_eq!(status.code(), tonic::Code::InvalidArgument);
         assert!(status.message().contains("message.role"));
+        let info = status
+            .get_details_error_info()
+            .expect("a google.rpc.ErrorInfo detail");
+        assert_eq!(info.reason, "INVALID_PARAMS");
+        assert_eq!(info.domain, a2a_protocol_types::error::A2A_ERROR_DOMAIN);
         let violations = status
             .get_error_details()
             .bad_request()
@@ -161,16 +183,16 @@ mod tests {
     fn service(seen: &Seen) -> A2aServiceImpl {
         struct Idle;
         crate::agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });
-        A2aServiceImpl {
-            handler: Arc::new(
+        A2aServiceImpl::new(
+            Arc::new(
                 crate::RequestHandlerBuilder::new(Idle)
                     .without_agent_card()
                     .with_metrics(Recording(Arc::clone(seen)))
                     .build()
                     .unwrap(),
             ),
-            config: super::super::GrpcConfig::default(),
-        }
+            super::super::GrpcConfig::default(),
+        )
     }
 
     fn get_task(version: Option<&'static str>, id: &str) -> Request<apb::GetTaskRequest> {

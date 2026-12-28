@@ -46,7 +46,7 @@ pub fn open(url: &str) -> tracing::Span {
 /// `Error` status on failure.
 pub fn ended(span: &tracing::Span, error: Option<&crate::error::ClientError>) {
     if let Some(error) = error {
-        span.record("error.type", crate::call_span::error_type(error).as_str());
+        span.record("error.type", crate::call_span::error_type(error));
         span.record("otel.status_code", "ERROR");
     }
 }
@@ -54,8 +54,8 @@ pub fn ended(span: &tracing::Span, error: Option<&crate::error::ClientError>) {
 /// `server.port`: the URL's port, or its scheme's default.
 fn port(uri: &hyper::Uri) -> Option<u16> {
     uri.port_u16().or_else(|| match uri.scheme_str() {
-        Some("https") => Some(443),
-        Some("http") => Some(80),
+        Some(s) if s.eq_ignore_ascii_case("https") => Some(443),
+        Some(s) if s.eq_ignore_ascii_case("http") => Some(80),
         _ => None,
     })
 }

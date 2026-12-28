@@ -3,13 +3,13 @@
 
 //! Percent-decoding in `OTEL_RESOURCE_ATTRIBUTES`.
 //!
-//! The specification (resource/sdk.md, "Specifying resource information via
-//! an environment variable", read 2026-10-26) says the `,` and `=` characters
-//! in keys and values MUST be percent-encoded, which a reader must undo:
+//! The specification (resource/sdk.md, "Specifying resource information via an
+//! environment variable") says the `,` and `=` characters in keys and values MUST
+//! be percent-encoded, which a reader must undo:
 //! `deployment.environment=prod%2Cwest` is the value `prod,west`.
-//! `opentelemetry_sdk` 0.33.1's `EnvResourceDetector` splits on `,` and `=`
-//! and keeps the text as written (`resource/env.rs`, `construct_otel_resources`),
-//! so the value arrived as the literal `prod%2Cwest`.
+//! `opentelemetry_sdk` 0.33.1's `EnvResourceDetector` splits on `,` and `=` and
+//! keeps the text as written (`resource/env.rs`, `construct_otel_resources`), so
+//! the value arrived as the literal `prod%2Cwest`.
 //!
 //! The SDK's resource is built as before and this module then replaces the
 //! attributes whose text holds a `%`. An entry that is not valid percent-encoding

@@ -7,6 +7,7 @@
 //! budget is ridden out, and an ending whose deliveries no outbox durably took
 //! is left owed rather than logged.
 
+use crate::store::TaskRepository as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
@@ -24,7 +25,7 @@ use crate::handler::event_processing::background::reserve_testing::{Flaky, Stopp
 use crate::handler::event_processing::end_status::NOT_STORED;
 use crate::handler::event_processing::owing_ending;
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
-use crate::store::TaskStore;
+use crate::store::{EventLog, TaskStore};
 use crate::streaming::StreamEvent;
 
 struct Idle;
@@ -137,7 +138,7 @@ async fn stored(store: &Stopping) -> Task {
 
 /// An update the store refused fails the task: the request is answered with
 /// the error, and the store says why the task stopped, rather than holding it
-/// `working` with nothing left to end it (until 2026-12-03).
+/// `working` with nothing left to end it.
 #[tokio::test(start_paused = true)]
 async fn a_lost_update_fails_the_task() {
     let store = Stopping::new();
@@ -155,7 +156,11 @@ async fn a_lost_update_fails_the_task() {
     assert_eq!(task.status.state, TaskState::Failed, "not `completed`");
     assert!(!has_artifact(&task));
     let note = task.status.message.expect("a message on the failure");
-    assert!(format!("{note:?}").contains(NOT_STORED), "{note:?}");
+    assert!(
+        note.text().is_some_and(|t| t.contains(NOT_STORED)),
+        "{:?}",
+        note.text()
+    );
     assert!(!owed, "the failure was stored");
 }
 
@@ -208,9 +213,9 @@ async fn a_new_artifact_rides_out_a_blip() {
 }
 
 /// An ending this path writes itself (here, the failure of an update the
-/// store refused) whose deliveries the outbox did not take is not logged,
-/// and is left owed: the log's missing ending is what the reaper looks for
-/// (N06). Until 2026-12-03 it was logged and nothing was owed.
+/// store refused) whose deliveries the outbox did not take is not logged, and
+/// is left owed: the log's missing ending is what the reaper looks for. Until
+/// 2026-12-03 it was logged and nothing was owed.
 #[tokio::test(start_paused = true)]
 async fn an_ending_no_outbox_durably_took_is_left_owed_and_not_logged() {
     let store = Stopping::new();
@@ -248,7 +253,7 @@ type Fut<'a, T> = std::pin::Pin<
 /// of its own does.
 struct WholeWrites(Arc<Stopping>);
 
-impl TaskStore for WholeWrites {
+impl crate::store::TaskRepository for WholeWrites {
     fn save<'a>(&'a self, task: &'a Task) -> Fut<'a, ()> {
         self.0.save(task)
     }
@@ -268,6 +273,8 @@ impl TaskStore for WholeWrites {
         self.0.delete(id)
     }
 }
+
+impl crate::store::TaskStore for WholeWrites {}
 
 /// On a store that writes a status as the whole task, the failure is written
 /// without the artifact the store refused: the refused artifact is taken back

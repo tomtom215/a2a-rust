@@ -6,7 +6,7 @@
 //! One type and one [`trim`](HistoryLimit::trim), used by every place a
 //! history grows — a send's turn appended by the store, and an agent's
 //! messages appended by the event processors. There were four copies of a
-//! count-only trim, and none bounded bytes (release audit F2).
+//! count-only trim, and none bounded bytes.
 
 use a2a_protocol_types::message::Message;
 
@@ -56,12 +56,8 @@ impl HistoryLimit {
     /// bounded by `max_bytes` (plus one message) however long the history
     /// was.
     ///
-    /// Measured 2026-10-18 (release build, 4-vCPU Xeon at 2.8 GHz, 60 runs
-    /// each, a timing harness not kept in the tree): 1,024 messages of 100
-    /// bytes, median 10.2 µs (p90 16.6) with the bound against 108 µs (p90
-    /// 149) for the exact walk alone, which every turn of a long conversation
-    /// would otherwise pay; a history of sixteen 1 MiB messages, which the
-    /// bound cannot clear, median 11.0 ms either way.
+    /// The fast upper bound avoids walking large message histories on every
+    /// turn when the history is well below the byte limit.
     pub fn trim(self, history: &mut Vec<Message>) {
         let _dropped = self.trim_returning(history);
     }
@@ -133,7 +129,8 @@ fn upper_bound_len(message: &Message) -> usize {
 fn part_bound(part: &a2a_protocol_types::message::Part) -> usize {
     use a2a_protocol_types::message::PartContent;
     let content = match &part.content {
-        PartContent::Text(s) | PartContent::Raw(s) | PartContent::Url(s) => str_bound(s),
+        PartContent::Text(s) | PartContent::Url(s) => str_bound(s),
+        PartContent::Raw(b) => bytes_bound(b),
         PartContent::Data(v) => value_bound(v),
         // A variant added later is measured exactly rather than guessed at.
         other => serde_json::to_vec(other).map_or(usize::MAX, |v| v.len()),
@@ -147,6 +144,10 @@ fn part_bound(part: &a2a_protocol_types::message::Part) -> usize {
 
 const fn str_bound(s: &str) -> usize {
     s.len().saturating_mul(6).saturating_add(2)
+}
+
+const fn bytes_bound(b: &[u8]) -> usize {
+    b.len().div_ceil(3).saturating_mul(4).saturating_add(2)
 }
 
 fn value_bound(value: &serde_json::Value) -> usize {
@@ -203,8 +204,7 @@ fn serialized_len(message: &Message) -> usize {
 /// further truncates what is returned to clients.
 pub const MAX_TASK_HISTORY_MESSAGES: usize = 1024;
 
-/// Hard cap on the serialized bytes retained in `Task.history` (release audit
-/// F2).
+/// Hard cap on the serialized bytes retained in `Task.history`.
 ///
 /// The count above bounds nothing in bytes: 1,024 messages at the default
 /// 4 MiB request body is 4 GiB in one task, from remote input. 16 MiB keeps at
@@ -348,7 +348,7 @@ mod tests {
             let mut part = Part::text("");
             part.content = match self.below(4) {
                 0 => PartContent::Text(self.string()),
-                1 => PartContent::Raw(self.string()),
+                1 => PartContent::Raw(self.string().into_bytes().into()),
                 2 => PartContent::Url(self.string()),
                 _ => PartContent::Data(self.value(0)),
             };

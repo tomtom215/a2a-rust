@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The refusal of a halted server, as a caller reads it (COR-05, ADR 0049
-//! decision 4).
+//! The refusal of a halted server, as a caller reads it.
 //!
 //! An operator's halt of a server, a tenant or a job refuses new work with a
 //! `google.rpc.ErrorInfo` detail, reason [`HALTED_REASON`] in the

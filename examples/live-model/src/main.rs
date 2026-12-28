@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use a2a_protocol_sdk::prelude::Telemetry;
-use a2a_protocol_sdk::server::tool_loop::OpenAiChatModel;
+use a2a_protocol_sdk::tool_loop::OpenAiChatModel;
 
 mod agents;
 mod checks;

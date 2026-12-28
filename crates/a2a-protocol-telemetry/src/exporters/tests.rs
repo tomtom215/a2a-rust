@@ -136,3 +136,24 @@ async fn an_ipv6_endpoint_is_built_as_written() {
         );
     }
 }
+
+#[tokio::test]
+async fn uppercase_https_otlp_grpc_endpoint_enables_tls() {
+    assert!(is_https_endpoint("HTTPS://collector.example:4317"));
+    assert!(is_https_endpoint("HtTpS://collector.example:4317"));
+    assert!(!is_https_endpoint("HTTP://collector.example:4317"));
+
+    assert_eq!(
+        split_grpc_scheme("HTTPS://collector.example:4317"),
+        (true, "http://collector.example:4317".to_owned())
+    );
+    assert_eq!(
+        split_grpc_scheme("HTTP://collector.example:4317"),
+        (false, "http://collector.example:4317".to_owned())
+    );
+    let target = target_with(&[]);
+    assert!(
+        target.grpc_channel("HTTPS://[::1]:4417").is_ok(),
+        "uppercase HTTPS OTLP/gRPC endpoint must build a TLS channel"
+    );
+}

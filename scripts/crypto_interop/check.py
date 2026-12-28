@@ -56,7 +56,7 @@ verifies only under the stated key, nonce and associated data. Not that
 nonces are unique across seals, not that keys are well kept, and nothing
 about the primitives' strength. `--generate` writes `python_sealed.json`
 with this script's own random nonces, subject handles and person keys;
-`tests/crypto_interop.rs` opens it through the SDK's read paths.
+`tests/auth_and_security/crypto_interop.rs` opens it through the SDK's read paths.
 
 Usage:
     python3 scripts/crypto_interop/check.py            # check both fixtures

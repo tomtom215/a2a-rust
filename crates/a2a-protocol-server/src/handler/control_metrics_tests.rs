@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The control plane's metric hooks are called where the control plane acts
-//! (audit H11): a refusal with its cause, a halt and a resume with their
-//! scope and the tasks stopped, and the tenant a call was resolved to.
+//! The control plane's metric hooks are called where the control plane acts:
+//! a refusal with its cause, a halt and a resume with their scope and the
+//! tasks stopped, and the tenant a call was resolved to.
 
 use std::sync::{Arc, Mutex};
 
@@ -68,7 +68,7 @@ async fn a_tenant_at_its_cap_is_refused_with_its_cause() {
     let seen = Seen::default();
     let h = RequestHandlerBuilder::new(Forever)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_tenant_config(
             PerTenantConfig::builder()
                 .with_override(
@@ -139,7 +139,7 @@ async fn the_call_is_recorded_with_the_tenant_it_was_resolved_to() {
     let seen = Seen::default();
     let h = RequestHandlerBuilder::new(Forever)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .with_metrics(seen.clone())
         .build()
         .unwrap();

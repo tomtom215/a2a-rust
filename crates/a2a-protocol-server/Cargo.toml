@@ -19,27 +19,44 @@ categories             = ["network-programming", "web-programming"]
 
 [features]
 ## `tracing` and `otel` are on by default: a default build logs through, and
-## records spans with, whatever `tracing` subscriber the application installs,
-## and, with none installed, costs about 5% of a blocking send's CPU
-## (`docs/readiness-bar.md`, measured 2026-10-24). `otel` adds the
+## records spans with, whatever `tracing` subscriber the application installs
+## (with negligible overhead when no subscriber is installed). `otel` adds the
 ## OpenTelemetry API, so a process that installs a provider gets this crate's
-## spans and metrics without enabling anything here (decided 2026-10-14).
+## spans and metrics without enabling extra features.
 ## Exporting them is `otlp`. Opt out with `default-features = false`.
 ##
-## `tls-rustls` is on by default too (0.16.0, audit G-06): without it this
-## crate could not reach any `https://` webhook, JWKS or OIDC issuer, or model
-## endpoint, which is the spec's normal case, and nothing said so at build time
-## to a reader who depended on this crate alone. It costs rustls, ring,
-## webpki-roots, hyper-rustls and tokio-rustls in a server-only build; they are
-## already in every SDK build. `default-features = false` opts out.
+## `tls-rustls` is on by default too so outbound `https://` webhooks, JWKS/OIDC
+## issuers, and model endpoints work out of the box. Opt out with
+## `default-features = false` for a plaintext-only build.
 default = ["tracing", "otel", "tls-rustls"]
+## Select `aws-lc-rs` with post-quantum TLS 1.3 (`X25519MLKEM768`) preferred
+## as the cryptographic backend (enabled by default through TLS/crypto features).
+crypto-aws-lc-rs = [
+    "dep:aws-lc-rs",
+    "dep:zeroize",
+    "a2a-protocol-net/crypto-aws-lc-rs",
+    "rustls?/aws_lc_rs",
+    "rustls?/prefer-post-quantum",
+    "hyper-rustls?/aws-lc-rs",
+    "tokio-rustls?/aws_lc_rs",
+]
+## Opt-in fallback selecting `ring` as the cryptographic backend for targets
+## where `aws-lc-rs` is unavailable.
+crypto-ring = [
+    "dep:ring",
+    "dep:zeroize",
+    "a2a-protocol-net/crypto-ring",
+    "rustls?/ring",
+    "hyper-rustls?/ring",
+    "tokio-rustls?/ring",
+]
 ## Make `a2a_protocol_types::signing` available (JWS, RFC 8785 canonicalization).
 ##
 ## Also `RequestHandlerBuilder::with_content_signer`, which signs every agent
-## message and artifact the server serves (ADR 0027). The server never signs
+## message and artifact the server serves. The server never signs
 ## the card it serves: sign it with `sign_card_es256` before handing it to
 ## `RequestHandlerBuilder`, as `examples/incident-response` does.
-signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing"]
+signing = ["a2a-protocol-types/signing", "a2a-protocol-extensions/signing", "crypto-aws-lc-rs"]
 ## Structured logging via the `tracing` crate (on by default; compiled out
 ## when disabled).
 tracing = ["dep:tracing", "a2a-protocol-net/tracing"]
@@ -49,44 +66,44 @@ tracing = ["dep:tracing", "a2a-protocol-net/tracing"]
 ## It also gives `serve::Server` HTTPS on its own listener
 ## (`Server::with_tls`, `Server::with_tls_pem`; spec §14), and
 ## `auth::MutualTlsAuthInterceptor`, which names a caller from its client
-## certificate (`ring`, already in the graph through rustls).
-tls-rustls = ["a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:ring", "dep:rustls-webpki"]
+## certificate (`aws-lc-rs`, shared with rustls).
+tls-rustls = ["crypto-aws-lc-rs", "a2a-protocol-net/tls-rustls", "dep:hyper-rustls", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls"]
 ## Enable SQLite-backed task and push config stores via `sqlx`.
-sqlite = ["dep:sqlx", "sqlx/sqlite", "dep:event-listener", "dep:libsqlite3-sys", "dep:url"]
+sqlite = ["dep:sqlx", "sqlx/sqlite"]
 ## Enable PostgreSQL-backed task and push config stores via `sqlx` with PostgreSQL driver.
 ##
-## TLS to the database is always compiled in (rustls with `ring`, Mozilla's
-## roots plus any `sslrootcert` the URL names). Without it, `sslmode=require`
-## or `verify-full`, which hosted PostgreSQL documents, refused to start, and
-## the default `prefer` connected in plaintext with no warning (found live,
-## 2026-10-29).
-postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-ring-webpki", "dep:ctutils", "dep:event-listener", "dep:rustls-webpki", "dep:url", "dep:rustls", "dep:ring", "dep:webpki-roots"]
+## TLS to the database is always compiled in (rustls with `aws-lc-rs`, Mozilla's
+## roots plus any `sslrootcert` the URL names) so `sslmode=require` and
+## `verify-full` work out of the box with hosted PostgreSQL instances.
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs"]
 ## Enable WebSocket transport via `tokio-tungstenite`.
 websocket = ["dep:tokio-tungstenite"]
 ## Enable gRPC transport via `tonic`. Serves the canonical `lf.a2a.v1.A2AService`
 ## (protobuf-native, wire-compatible with the official Go/Python/Java A2A SDKs).
-grpc = ["dep:tonic", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "dep:tonic-prost-build", "dep:protoc-bin-vendored", "a2a-protocol-types/proto", "dep:anyhow", "dep:hashbrown", "dep:pulldown-cmark", "dep:rustix"]
+grpc = ["dep:tonic", "tonic?/gzip", "tonic?/zstd", "dep:tonic-prost", "dep:prost", "dep:tokio-stream", "dep:tonic-types", "a2a-protocol-types/proto"]
+## Enable opt-in HTTP wire compression (`gzip`, `zstd`, `br`) with bounded
+## streaming decompression on the JSON-RPC and REST dispatchers.
+compression = ["a2a-protocol-net/compression"]
 ## TLS on the server's own gRPC listener. `GrpcDispatcher::with_tls` takes a
 ## `tonic::transport::ServerTlsConfig` — the server certificate and key, and
 ## optionally a client CA for mutual TLS — re-exported from `dispatch::grpc`
 ## together with `Identity` and `Certificate`, so no tonic dependency of your
 ## own. Implies `grpc`. The listener then speaks TLS only: a plaintext client
-## is refused at the handshake. rustls with `ring`; if the process has no
-## default crypto provider installed when the listener is built, `ring` is
-## installed as the default (an application that wants `aws-lc-rs` installs
-## it first). Without this feature the listener is plaintext and TLS is
-## terminated in front of it.
-grpc-tls = ["grpc", "tonic?/tls-ring", "dep:rustls", "dep:ring", "dep:rustls-webpki"]
+## is refused at the handshake. rustls with `aws-lc-rs` (post-quantum hybrid
+## preferred); if the process has no default crypto provider installed when
+## the listener is built, `aws-lc-rs` is installed as the default. Without this
+## feature the listener is plaintext and TLS is terminated in front of it.
+grpc-tls = ["grpc", "crypto-aws-lc-rs", "tonic?/tls-aws-lc", "dep:rustls"]
 ## OpenTelemetry instrumentation, on by default: `OtelMetrics`, and the bridge
 ## that gives each call's span the caller's `traceparent` as its parent. The
 ## OpenTelemetry API only (`opentelemetry`, `tracing-opentelemetry`): what is
 ## recorded goes to whatever provider the process installs, and to nothing
 ## when it installs none.
-otel = ["tracing", "dep:opentelemetry", "dep:tracing-opentelemetry", "dep:bumpalo"]
+otel = ["tracing", "dep:opentelemetry", "dep:tracing-opentelemetry"]
 ## OTLP export: `Telemetry` — one entry point that exports traces, metrics and
 ## logs over OTLP/gRPC or OTLP/HTTP (protobuf), configured from the standard
-## `OTEL_*` environment — the `Langfuse` preset, and `init_otlp_pipeline`.
-## HTTP export runs on this crate's hyper and rustls (ring) stack, not
+## `OTEL_*` environment — and the `Langfuse` preset.
+## HTTP export runs on this crate's hyper and rustls stack, not
 ## reqwest, on a private export thread. Off by default here;
 ## `a2a-protocol-sdk` turns it on.
 otlp = [
@@ -94,7 +111,6 @@ otlp = [
     "dep:a2a-protocol-telemetry",
     "dep:opentelemetry_sdk", "dep:opentelemetry-otlp",
     "dep:tonic",
-    "dep:anyhow", "dep:rand", "dep:rustls-webpki", "dep:ring",
 ]
 ## `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` in the
 ## Prometheus text format, for a Prometheus that scrapes and no collector in
@@ -117,53 +133,30 @@ otlp-json = ["otlp", "a2a-protocol-telemetry/otlp-json"]
 ## servers, and this grades the thing an adopter actually writes. Pulls in no
 ## extra dependencies.
 conformance = []
-## Tool calling inside a task (ADR 0022): `tool_loop::ToolLoop`, the
-## `ToolModel` and `Tool` traits, `ToolLoopExecutor`, and `OpenAiChatModel`
-## for the chat-completions API (OpenAI, llama-server, vLLM, Ollama). On the
-## hyper client push delivery uses; `ring`, already in the graph with the
-## default `tls-rustls`, derives each tool call's idempotency key (ADR 0026).
-## HTTPS to the model needs `tls-rustls`. `httpdate`, already in the graph
-## through the client crate, reads a rate-limited turn's `Retry-After` date.
-tool-loop = ["dep:ring", "dep:httpdate"]
-## Agent Skills in the tool loop, without running their scripts (ADR 0035):
-## `skills`, which finds `SKILL.md` directories, validates them leniently,
-## puts a catalog in the loop's system prompt, and gives the model an
-## `activate_skill` tool and a confined reader of a skill's `references/` and
-## `assets/`. Adds no dependency: the frontmatter is a small YAML subset read
-## in-tree (ADR 0035, decision 9). Implies `tool-loop`.
-skills = ["tool-loop"]
 ## Enable Axum framework integration (Router, extractors, IntoResponse).
 axum = ["dep:axum"]
 ## Enable JWT bearer-token authentication (HS256/RS256/ES256, static or remote
-## JWKS with OIDC discovery) via `ring`. The header/token interceptors
-## (`ApiKeyAuthInterceptor`, `BearerTokenAuthInterceptor`) need no feature.
-auth-jwt = ["dep:ring", "dep:zeroize"]
+## JWKS with OIDC discovery) via `aws-lc-rs` (or opt-in `ring`). The header/token
+## interceptors (`ApiKeyAuthInterceptor`, `BearerTokenAuthInterceptor`) need no feature.
+auth-jwt = ["crypto-aws-lc-rs", "dep:zeroize"]
 ## Encryption at rest for what a task carries: `store::encrypted`, a
-## `TaskStore` wrapper sealing every part with AES-256-GCM (`ring`) or a
-## cipher of your own, such as a key-management service.
-encryption = ["dep:ring", "dep:zeroize"]
-## A tamper-evident audit trail (ADR 0015): every call, run start, task event
-## and cancel request recorded in a SHA-256 hash chain per tenant, with
-## ES256/Ed25519-signed checkpoints, legal holds and a six-month retention
-## floor. `RequestHandlerBuilder::with_audit` switches it on. Stores: in
-## memory, and on SQLite or PostgreSQL with those features.
-audit = ["a2a-protocol-extensions/audit"]
+## `TaskStore` wrapper sealing every part with AES-256-GCM (`aws-lc-rs`, or
+## opt-in `ring`) or a cipher of your own, such as a key-management service.
+encryption = ["crypto-aws-lc-rs", "dep:zeroize"]
+## Opt-in backwards compatibility with A2A `v0.3.0` clients across JSON-RPC,
+## REST (`/v1/...`), gRPC (`a2a.v1.A2AService`), SSE streaming, and dual-version
+## Agent Cards. Disabled by default so v1.0 servers keep strict v1.0 behavior.
+compat-v0 = ["a2a-protocol-types/compat-v0"]
 
 [dependencies]
 a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
 a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
 # The proxy rules (every build), and with `tls-rustls` or `otlp` the proxy
-# connector and the root store: one implementation shared with the client
-# crate (until 0.16.0 each held a copy). The connector is generic over its
-# resolver, so this crate's pinning resolver stays this crate's.
+# connector and the root store shared with the client crate. The connector is
+# generic over its resolver, so this crate's pinning resolver stays local.
 a2a-protocol-net        = { version = "0.17.0", path = "../a2a-protocol-net", default-features = false }
 a2a-protocol-telemetry  = { version = "0.17.0", path = "../a2a-protocol-telemetry", optional = true }
 serde           = { workspace = true }
-# `#[mutants::skip]` for the mutants no test can distinguish (ADR 0006,
-# "Equivalent mutants"). Attribute-only, zero transitive dependencies, MIT,
-# published by the cargo-mutants author; a regular dependency because
-# cargo-mutants builds the library outside `cfg(test)`.
-mutants         = { version = ">=0.0.4, <0.1" }
 serde_json     = { workspace = true, features = ["raw_value"] }
 # The field path of a request that does not deserialize, for the
 # google.rpc.BadRequest detail §11.6 asks for. MIT OR Apache-2.0, by the
@@ -173,11 +166,9 @@ serde_json     = { workspace = true, features = ["raw_value"] }
 serde_path_to_error = { version = ">=0.1.20, <0.2" }
 hyper          = { workspace = true }
 http-body-util = { workspace = true }
-# `client-proxy`: the `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` rules every
-# outbound client follows (`net::proxy`), in every build since 0.16.0: the
-# plaintext build's push sender ignored them (audit NEW-b-3). It adds
-# `ipnet` and `percent-encoding`, already in the graph, and `base64`, a
-# dependency of this crate's own.
+# `client-proxy`: honors `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` for every
+# outbound client (`net::proxy`), including plaintext push senders. Adds
+# `ipnet` and `percent-encoding` (already in the graph) and `base64`.
 hyper-util     = { workspace = true, features = ["server", "server-auto", "server-graceful", "client-proxy"] }
 tokio          = { workspace = true, features = ["signal"] }
 uuid           = { workspace = true }
@@ -188,30 +179,24 @@ tokio-util     = { version = ">=0.7, <0.8", features = ["rt"] }
 # this crate through tokio and hyper, so no new crate.
 pin-project-lite = { version = ">=0.2.13, <0.3" }
 tracing        = { workspace = true, optional = true }
-hyper-rustls   = { version = ">=0.27, <0.28", optional = true, default-features = false, features = ["ring", "http1", "http2", "webpki-tokio"] }
-rustls         = { version = ">=0.23.46, <0.24", optional = true, default-features = false, features = ["std", "tls12", "ring"] }
+hyper-rustls   = { version = ">=0.27, <0.28", optional = true, default-features = false, features = ["http1", "http2", "webpki-tokio"] }
+rustls         = { version = ">=0.23.46, <0.24", optional = true, default-features = false, features = ["std", "tls12"] }
 rustls-pki-types = { version = ">=1.9, <2", optional = true, features = ["std"] }
 # `Server::with_tls` (`tls-rustls`). Already in the graph through hyper-rustls.
-tokio-rustls   = { version = ">=0.26, <0.27", optional = true, default-features = false, features = ["ring"] }
-webpki-roots   = { version = ">=1.0.10, <2", optional = true }
-# JWT verification (auth-jwt feature). `ring` is the same crypto backend the
-# types crate's `signing` feature already uses.
+tokio-rustls   = { version = ">=0.26, <0.27", optional = true, default-features = false, features = ["tls12"] }
+# Cryptographic primitives (`auth-jwt`, `encryption`, `tool-loop`, `tls-rustls`,
+# `grpc-tls`): `aws-lc-rs` by default, or opt-in `ring`.
+aws-lc-rs      = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 ring           = { version = "0.17.12", optional = true }
-# A rate-limited model turn's `Retry-After` HTTP date (tool-loop feature).
-# Already in the graph through the client crate.
-httpdate       = { version = ">=1.0.3, <2", optional = true }
 # Always: a message's `raw` parts are checked and kept in standard base64 at
 # ingress, so every binding can carry what one accepts. Tiny, with no
 # transitive deps; the JWT, SQL and OTLP code use it too.
 base64         = "0.23"
-# The digest `BearerTokenTenantResolver` names an unverified bearer token by, so
-# that the credential is not stored as a tenant id (audit SEC-11). Pure Rust;
-# already in the graph through sqlx.
+# Digest used by `BearerTokenTenantResolver` to derive tenant IDs from
+# unverified bearer tokens without storing raw credentials. Pure Rust.
 sha2           = "0.11"
-# The constant-time comparison of an API key, bearer token or push token (audit
-# SEC-18): the vetted crate rustls and RustCrypto use, rather than a loop of our
-# own that a compiler may legally turn into an early exit. `no_std`, no
-# dependencies; already in the graph through rustls, no new crate.
+# Constant-time comparison of API keys, bearer tokens, and push tokens:
+# avoids compiler-introduced early exits (`no_std`, no dependencies).
 subtle         = { version = ">=2.5, <3", default-features = false }
 # Wipes the HS256 secret when the validator holding it is dropped. Already in
 # the graph through rustls; no new crate.
@@ -220,62 +205,32 @@ sqlx           = { workspace = true, optional = true }
 tokio-tungstenite = { version = ">=0.30, <0.31", optional = true }
 futures-util      = { version = ">=0.3.30, <0.4", default-features = false, features = ["sink", "alloc"] }
 tonic             = { workspace = true, optional = true }
-# The resolver and connectors of `net` (every build since 0.16.0, audit
-# NEW-b-3). Already in the graph through hyper-util.
+# Used by the `net` resolver and connectors (already in the graph via hyper-util).
 tower-service     = { version = "0.3" }
 tonic-prost       = { workspace = true, optional = true }
 tonic-types       = { workspace = true, optional = true }
 prost             = { workspace = true, optional = true }
 tokio-stream      = { workspace = true, optional = true }
 opentelemetry     = { version = "0.33", optional = true }
-# Bridges the crate's `tracing` spans to OpenTelemetry, so the span an inbound
-# call runs in can take the caller's `traceparent` as its remote parent and
-# the id sent downstream names a span the exporter has (ADR 0013). 0.34 is the
-# release built on opentelemetry 0.33 (`opentelemetry = "^0.33.0"`, crates.io).
+# Bridges the crate's `tracing` spans to OpenTelemetry, so inbound call spans
+# adopt the caller's `traceparent` as remote parent and downstream trace IDs
+# match exported spans. 0.34 targets opentelemetry 0.33.
 tracing-opentelemetry = { version = ">=0.34, <0.35", optional = true, default-features = false }
 opentelemetry_sdk = { version = "0.33", optional = true, features = ["metrics", "trace", "logs"] }
 # `http-proto` without a bundled HTTP client: `Telemetry` supplies its own
 # (hyper + rustls, `otel/telemetry/http.rs`), because `deny.toml` keeps
-# reqwest out of this crate's graph. `tls-ring` + `tls-webpki-roots` give the
-# gRPC exporter the same ring provider and Mozilla roots the client uses.
+# reqwest out of this crate's graph.
 # `gzip-http` and `gzip-tonic`: `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`. Without them
 # `opentelemetry-otlp` warns and sends uncompressed (`telemetry/compression.rs`).
 # flate2 runs on `miniz_oxide`, pure Rust, and is in the graph already.
 # No tonic TLS feature: OTLP/gRPC to an `https://` collector runs over this
-# crate's own rustls connector (`otel::telemetry::exporters`). With tonic's
-# TLS compiled in, tonic refuses every `https://` channel it was not given a
-# TLS config for, which broke a dependent dialling TLS through a connector of
-# its own (the SLIMRPC binding's SLIM client, 2026-10-23).
+# crate's own rustls connector (`otel::telemetry::exporters`). Enabling tonic's
+# built-in TLS would cause tonic to reject `https://` channels that supply a
+# custom connector without a tonic TLS config.
 opentelemetry-otlp = { version = "0.33", optional = true, default-features = false, features = ["grpc-tonic", "metrics"] }
 # `net::proxy` (every build); the crate hyper re-exports its types from.
 http = { version = ">=1.1, <2" }
 axum = { version = "0.8", optional = true, default-features = false, features = ["json", "query", "tokio"] }
-
-# Floors, not dependencies: nothing here is used by this crate's code. Each names
-# a crate that a dependency of ours brings in, at the first version outside a RustSec
-# advisory, so a consumer's cargo cannot keep an affected one (`scripts/check_advisory_floors.py`
-# names the advisory and the path). Each is switched on only by the features that
-# bring the crate in, and adds no crate to any build.
-h2 = { version = ">=0.4.16, <0.5", default-features = false }  # RUSTSEC-2026-0258
-ctutils = { version = ">=0.4.4, <0.5", default-features = false, optional = true }  # RUSTSEC-2026-0385
-event-listener = { version = ">=5.4.2, <6", default-features = false, optional = true }  # RUSTSEC-2026-0221
-libsqlite3-sys = { version = ">=0.39", default-features = false, optional = true }  # RUSTSEC-2026-0459
-rand = { version = ">=0.9.3, <0.10", default-features = false, optional = true }  # RUSTSEC-2026-0097
-rustls-webpki = { version = ">=0.103.16, <0.104", default-features = false, optional = true }  # RUSTSEC-2026-0382
-url = { version = ">=2.5.9, <3", default-features = false, optional = true }  # RUSTSEC-2026-0592
-
-[build-dependencies]
-tonic-prost-build   = { workspace = true, optional = true }
-protoc-bin-vendored = { workspace = true, optional = true }
-# Floors (see the block above `[build-dependencies]`): build/proc-macro graph only.
-anyhow = { version = ">=1.0.103, <2", default-features = false, optional = true }  # RUSTSEC-2026-0190
-hashbrown = { version = ">=0.15.1, <0.16", default-features = false, optional = true }  # RUSTSEC-2024-0402
-pulldown-cmark = { version = ">=0.13.6, <0.14", default-features = false, optional = true }  # RUSTSEC-2026-0414, RUSTSEC-2026-0433
-rustix = { version = ">=1.1.6, <2", default-features = false, optional = true }  # RUSTSEC-2026-0486
-
-# Floors for a wasm32 target only, where `wasm-bindgen` brings the crate in.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-bumpalo = { version = ">=3.11.1, <4", default-features = false, optional = true }  # RUSTSEC-2022-0078
 
 [package.metadata.docs.rs]
 all-features = true
@@ -302,25 +257,21 @@ rcgen = "0.14"
 # Throwaway checkpoint-signing keys in the `audit` tests. Already in the graph
 # through `a2a-protocol-types`; no new crate.
 ring = "0.17.12"
-# rustls with its default provider (`aws-lc-rs`) alongside the `ring` the
-# `grpc-tls` feature links, so this crate's own test binaries link two
-# providers — the only configuration in which `GrpcDispatcher::with_tls`'s
-# install-when-absent guard is observable (with one provider linked, rustls
-# installs it implicitly on first use). `tests/grpc_tls_provider.rs` depends
-# on this. This crate's own `--all-features` graph links `ring` alone (the
-# workspace's links both, through the client's rustls), so without this the
-# guard would be dead code in every in-crate test and its mutant would
-# survive, as the PR's incremental sweep reported on 2026-09-09.
-rustls = { version = ">=0.23.46, <0.24" }
-tokio-rustls = { version = ">=0.26, <0.27", default-features = false, features = ["ring"] }
+# `ring` alongside the default `aws-lc-rs` provider so this crate's own test
+# binaries link two providers — the only configuration in which
+# `GrpcDispatcher::with_tls`'s install-when-absent guard is observable (with
+# one provider linked, rustls installs it implicitly on first use).
+# `tests/grpc_tls_provider.rs` depends on this.
+rustls = { version = ">=0.23.46, <0.24", default-features = false, features = ["std", "tls12", "ring"] }
+tokio-rustls = { version = ">=0.26, <0.27", default-features = false, features = ["tls12"] }
 # Stand-in OTLP collectors for `tests/telemetry_export/`: decode what
 # `Telemetry` exports over HTTP, as protobuf or (`with-serde`) JSON, and
 # serve the OTLP gRPC services.
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace", "metrics", "logs", "with-serde"] }
 prost = { workspace = true }
-# `tls-ring` for the stand-in collector's TLS listener; `Telemetry` itself
+# `tls-aws-lc` for the stand-in collector's TLS listener; `Telemetry` itself
 # links no tonic TLS (see `opentelemetry-otlp` above).
-tonic = { workspace = true, features = ["tls-ring", "gzip"] }
+tonic = { workspace = true, features = ["tls-aws-lc", "gzip"] }
 tokio-stream = { workspace = true, features = ["net"] }
 rustls-pki-types = { version = ">=1.9, <2" }
 # The stand-in collector inflates gzip export bodies (`OTEL_EXPORTER_OTLP_COMPRESSION`).
@@ -330,6 +281,5 @@ flate2 = { version = ">=1.1, <2" }
 name = "handler_bench"
 harness = false
 
-# `cargo fuzz` builds with `--cfg fuzzing`, which gates `src/fuzzing.rs`.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Turning steering on (ADR 0036).
+//! Turning steering on.
 
 use super::RequestHandlerBuilder;
 use crate::error::{ServerError, ServerResult};
@@ -38,6 +38,18 @@ impl RequestHandlerBuilder {
     #[must_use]
     pub const fn with_steering(mut self, config: SteeringConfig) -> Self {
         self.steering = Some(config);
+        self
+    }
+
+    /// Seals cross-replica steering messages stored in the turn-claim store
+    /// with `cipher` before persistence and opens them upon delivery.
+    #[cfg(feature = "encryption")]
+    #[must_use]
+    pub fn with_steering_cipher(
+        mut self,
+        cipher: std::sync::Arc<dyn crate::store::encrypted::AeadCipher>,
+    ) -> Self {
+        self.steering_cipher = Some(cipher);
         self
     }
 

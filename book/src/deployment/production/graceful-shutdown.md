@@ -40,7 +40,7 @@ subscriptions are still served.
 A task stopped by shutdown is not `canceled`: nobody cancelled it, and a
 client does not repeat a cancelled task. A `canceled` that the `cancel` hook
 writes during shutdown is written as the transient failure instead. A halt
-([operator oversight](../oversight.md)) still ends tasks `canceled`.
+([operator oversight](../../compliance/oversight.md)) still ends tasks `canceled`.
 
 ### Handing a long turn back to its caller
 
@@ -81,9 +81,15 @@ hands nothing back: the reaper ends the task as before. This SDK's
 default (`HandOffPolicy`, [delegation](../../client/delegation.md)).
 
 <figure class="diagram">
-<a href="../../images/diagrams/dep-shutdown-order.light.svg"><img class="diagram-light" src="../../images/diagrams/dep-shutdown-order.light.svg" alt="The shutdown sequence of Server::serve_with_shutdown: stop accepting, let tasks finish for up to 5 s, cancel the rest and wait up to 10 s, drain connections for up to 15 s, then handler.shutdown and the telemetry flush, all before Kubernetes sends SIGKILL."></a>
-<a href="../../images/diagrams/dep-shutdown-order.dark.svg"><img class="diagram-dark" src="../../images/diagrams/dep-shutdown-order.dark.svg" alt=""></a>
-<figcaption>The order <code>Server::serve_with_shutdown</code> follows, with its default bounds, then what <code>main</code> does after it returns.</figcaption>
+<a href="../../images/diagrams/dep-shutdown-drain.light.svg"><img class="diagram-light" src="../../images/diagrams/dep-shutdown-drain.light.svg" alt="In-server drain phases on SIGTERM or Ctrl-C: stop accepting connections, let in-flight tasks finish for up to completion_grace (5 s), cancel remaining tasks for up to task_grace (10 s), and drain HTTP or gRPC connections for up to drain_timeout (15 s)."></a>
+<a href="../../images/diagrams/dep-shutdown-drain.dark.svg"><img class="diagram-dark" src="../../images/diagrams/dep-shutdown-drain.dark.svg" alt=""></a>
+<figcaption>Phase 1: <code>Server::serve_with_shutdown</code> drains tasks and connections with its default bounds.</figcaption>
+</figure>
+
+<figure class="diagram">
+<a href="../../images/diagrams/dep-shutdown-exit.light.svg"><img class="diagram-light" src="../../images/diagrams/dep-shutdown-exit.light.svg" alt="Post-server teardown after serve_with_shutdown returns: handler.shutdown releases claims and runs on_shutdown hooks (up to 10 s), telemetry flushes OTLP buffers as main returns, and the process exits before Kubernetes terminationGracePeriodSeconds SIGKILL."></a>
+<a href="../../images/diagrams/dep-shutdown-exit.dark.svg"><img class="diagram-dark" src="../../images/diagrams/dep-shutdown-exit.dark.svg" alt=""></a>
+<figcaption>Phase 2: what <code>main</code> runs after <code>serve_with_shutdown</code> returns, before Kubernetes sends <code>SIGKILL</code>.</figcaption>
 </figure>
 
 ```rust,no_run

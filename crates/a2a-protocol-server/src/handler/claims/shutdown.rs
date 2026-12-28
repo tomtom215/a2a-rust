@@ -14,16 +14,14 @@ impl RequestHandler {
     /// time to live: for shutdown, within `budget`. An executor still
     /// running then has its next write refused, as after a takeover.
     ///
-    /// A turn that stored its task's ending before the release may not have
-    /// logged or announced it yet, and once its claim is gone its fenced
-    /// writes are refused, and the row that said the ending is owed with it.
-    /// So the claim is released unless its task is stored ended, in one
-    /// atomic step ([`TurnClaimStore::release_unless_ended`](crate::store::TurnClaimStore::release_unless_ended)):
-    /// a claim behind an ended task is kept, the turn can still append its
-    /// ending under it, and the reaper completes what is left once it is
-    /// stale. A process killed at any point leaves the claim or no claim
-    /// behind a task that had not ended; there is no step between them
-    /// (ENG07-D7, the review of 2026-11-29).
+    /// A turn that stored its task's ending before the release may not have logged or announced
+    /// it yet, and once its claim is gone its fenced writes are refused, and the row that said
+    /// the ending is owed with it. So the claim is released unless its task is stored ended, in
+    /// one atomic step
+    /// ([`TurnClaimStore::release_unless_ended`](crate::store::TurnClaimStore::release_unless_ended)):
+    /// a claim behind an ended task is kept, the turn can still append its ending under it, and
+    /// the reaper completes what is left once it is stale. A process killed at any point leaves
+    /// the claim or no claim behind a task that had not ended; there is no step between them.
     ///
     /// A store that cannot decide (no task table: the in-memory claims)
     /// releases, reads the task again, and leaves an owed-ending claim

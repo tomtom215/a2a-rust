@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Rust source for a message with a `oneof` (ADR 0016).
+//! Rust source for a message with a `oneof`.
 //!
 //! A message that is only its `oneof` becomes an enum with one variant per
 //! member. A message with other fields becomes a struct whose field, named
@@ -89,12 +89,17 @@ pub fn emit(m: &Message, mc: &MessageConfig, config: &Config) -> Result<String, 
                     None,
                     1,
                 )?);
-                let flatten = if serde {
-                    vec!["flatten".to_owned()]
+                let ty = if oc.optional {
+                    format!("Option<crate::{path}>")
                 } else {
-                    Vec::new()
+                    format!("crate::{path}")
                 };
-                field(&mut out, oneof, &format!("crate::{path}"), flatten, &[]);
+                if serde {
+                    // Serde forbids combining `flatten` with `skip_serializing_if`,
+                    // and flattening `Option<T>` already omits `None` on serialize.
+                    let _ = writeln!(out, "    #[serde(flatten)]");
+                }
+                let _ = writeln!(out, "    pub {oneof}: {ty},");
             }
             continue;
         }
@@ -223,8 +228,15 @@ fn enum_body<'a>(
             let since = vc.deprecated_since.as_deref().unwrap_or_default();
             let _ = writeln!(out, "    #[deprecated(since = {since:?}, note = {note:?})]");
         }
+        let mut serde_attrs = Vec::new();
         if serde && serde_camel(&variant) != f.json_name {
-            let _ = writeln!(out, "    #[serde(rename = {:?})]", f.json_name);
+            serde_attrs.push(format!("rename = {:?}", f.json_name));
+        }
+        if serde {
+            serde_attrs.extend(vc.serde.iter().cloned());
+        }
+        if !serde_attrs.is_empty() {
+            let _ = writeln!(out, "    #[serde({})]", serde_attrs.join(", "));
         }
         let _ = writeln!(out, "    {variant}({ty}),");
         let proto = if f.name == f.json_name {

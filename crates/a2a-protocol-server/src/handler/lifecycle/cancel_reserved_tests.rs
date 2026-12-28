@@ -2,14 +2,15 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A cancel's ending is reserved in the push outbox before its status is
-//! written (ENG-07 step 4), so a process that stops after the write leaves
-//! rows any replica settles from the stored state.
+//! written, so a process that stops after the write leaves rows any replica
+//! settles from the stored state.
 //!
 //! Until 2026-12-04 `CancelTask` of a task no turn runs recorded the
 //! ending's deliveries only after the write. Without turn claims nothing kept
 //! a record that they were owed, so a stop in between left a canceled task
 //! whose webhooks were never told.
 
+use crate::store::TaskRepository as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -26,7 +27,7 @@ use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::push::PushSender;
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
-use crate::store::{InMemoryTaskStore, RecordedEvent, TaskStore};
+use crate::store::{InMemoryTaskStore, TaskStore};
 
 struct Cancelable;
 agent_executor!(Cancelable,
@@ -74,7 +75,7 @@ struct StopsAfterWrite {
     write: Write,
 }
 
-impl TaskStore for StopsAfterWrite {
+impl crate::store::TaskRepository for StopsAfterWrite {
     fn save<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
         self.inner.save(t)
     }
@@ -126,22 +127,11 @@ impl TaskStore for StopsAfterWrite {
     fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        self.inner.supports_event_log()
-    }
-    fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
-        self.inner.append_event(id, seq, e)
-    }
-    fn last_event_seq<'a>(&'a self, id: &'a TaskId) -> F<'a, u64> {
-        self.inner.last_event_seq(id)
-    }
-    fn read_events<'a>(
-        &'a self,
-        id: &'a TaskId,
-        after: u64,
-        limit: usize,
-    ) -> F<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(id, after, limit)
+}
+
+impl TaskStore for StopsAfterWrite {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        self.inner.event_log()
     }
 }
 

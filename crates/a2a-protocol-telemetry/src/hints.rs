@@ -81,7 +81,10 @@ impl Route {
         let uri = destination.parse::<http::Uri>().ok();
         Self {
             protocol,
-            https: uri.as_ref().and_then(http::Uri::scheme_str) == Some("https"),
+            https: uri
+                .as_ref()
+                .and_then(http::Uri::scheme_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("https")),
             port: uri.as_ref().and_then(http::Uri::port_u16),
             proxied: false,
         }

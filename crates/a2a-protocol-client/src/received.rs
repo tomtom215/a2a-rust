@@ -6,15 +6,13 @@
 //! with missing required fields").
 //!
 //! One rule set, [`a2a_protocol_types::required`], which the server applies
-//! to what its executors write; here it is applied where each received
-//! object enters the client, after the transport has decoded it, so every
-//! binding is held to the same rules: the tasks, pages and replies
-//! `get_task`, `list_tasks`, `cancel_task` and `send_message` return, each
-//! streamed event, the push configs the push-config calls return, and the
-//! agent card discovery and `GetExtendedAgentCard` fetch. Over gRPC a field
-//! absent on the wire is refused earlier, by the conversion, with the same
-//! error. Until 2026-10-23 none of it was checked: a task with no id or
-//! state, or a card with no skills, was returned as if valid.
+//! to what its executors write; here it is applied where each received object
+//! enters the client, after the transport has decoded it, so every binding is
+//! held to the same rules: the tasks, pages and replies `get_task`,
+//! `list_tasks`, `cancel_task` and `send_message` return, each streamed
+//! event, the push configs the push-config calls return, and the agent card
+//! discovery and `GetExtendedAgentCard` fetch. Over gRPC a field absent on
+//! the wire is refused earlier, by the conversion, with the same error.
 
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::StreamResponse;
@@ -55,8 +53,7 @@ pub fn push_config(method: &str, config: &TaskPushNotificationConfig) -> ClientR
 }
 
 /// Refuses an agent card, fetched from `source`, that a server would refuse
-/// to publish ([`AgentCard::validate`] and
-/// [`AgentCard::validate_security_schemes`]).
+/// to publish ([`AgentCard::validate`]).
 pub fn card(source: &str, card: &AgentCard) -> ClientResult<()> {
     required::check_card(card).map_err(|e| {
         ClientError::InvalidAgentResponse(format!(

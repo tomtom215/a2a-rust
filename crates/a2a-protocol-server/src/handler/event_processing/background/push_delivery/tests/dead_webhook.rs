@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A webhook's own answers decide what becomes of its config (audit D-05),
-//! with the real sender against real sockets and the delivery path that reads
-//! the config list afresh for each event.
+//! A webhook's own answers decide what becomes of its config, with the real
+//! sender against real sockets and the delivery path that reads the config
+//! list afresh for each event.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -206,5 +206,5 @@ async fn a_batch_that_listed_the_config_once_reaches_a_gone_webhook_again() {
     }
     assert_eq!(requests.load(Ordering::SeqCst), 2);
     assert_eq!(metrics.outcomes(), ["gone", "gone"]);
-    assert!(store.list("t1").await.unwrap().is_empty());
+    assert_eq!(store.list("t1").await.unwrap(), []);
 }

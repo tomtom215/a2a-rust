@@ -16,7 +16,7 @@ use a2a_protocol_types::task::TaskState;
 
 use super::contract::{self, delivery};
 use super::*;
-use crate::push::PushConfigCipher;
+use crate::push::AeadCipher;
 
 #[tokio::test]
 async fn the_sqlite_outbox_keeps_the_contract() {
@@ -78,7 +78,7 @@ async fn rows_outlive_the_outbox_that_recorded_them() {
 /// under any other: enough to see the body is sealed and bound to its row.
 struct Bound;
 
-impl PushConfigCipher for Bound {
+impl AeadCipher for Bound {
     fn seal<'a>(
         &'a self,
         plaintext: Vec<u8>,
@@ -212,7 +212,7 @@ async fn the_sqlite_outbox_shows_whether_it_seals() {
 
 /// A reservation outlives the process that made it: the file, reopened, lists
 /// it as held and arming it from there makes its row claimable. This is the
-/// state a crash between "reserve" and "arm" leaves behind (audit H14).
+/// state a crash between "reserve" and "arm" leaves behind.
 #[tokio::test]
 async fn a_reservation_outlives_the_outbox_that_made_it() {
     let db = TempDb::new("reserved");
@@ -352,7 +352,7 @@ async fn a_record_waits_for_another_writer_instead_of_failing_on_a_stale_snapsho
 }
 
 /// A corrupt / undecryptable poison-pill row is dead-lettered once and never
-/// head-of-line blocks subsequent valid deliveries for the SAME webhook (F-008).
+/// head-of-line blocks subsequent valid deliveries for the SAME webhook.
 #[tokio::test]
 async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveries() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -431,7 +431,7 @@ async fn a_poison_pill_row_is_dead_lettered_without_blocking_subsequent_deliveri
 #[tokio::test]
 async fn a_transient_cipher_error_does_not_dead_letter_the_row() {
     struct FlakyKms;
-    impl PushConfigCipher for FlakyKms {
+    impl AeadCipher for FlakyKms {
         fn seal<'a>(
             &'a self,
             plain: Vec<u8>,
@@ -465,4 +465,210 @@ async fn a_transient_cipher_error_does_not_dead_letter_the_row() {
     );
     assert_eq!(outbox.dead_lettered().await.unwrap(), 0);
     assert_eq!(outbox.pending().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn transient_and_config_mismatch_decode_errors_release_lease_immediately() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ToggleKms {
+        fail_open: AtomicBool,
+    }
+    impl AeadCipher for ToggleKms {
+        fn seal<'a>(
+            &'a self,
+            plain: Vec<u8>,
+            _context: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>> {
+            Box::pin(async move { Ok(plain) })
+        }
+        fn open<'a>(
+            &'a self,
+            sealed: Vec<u8>,
+            _context: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<u8>>> + Send + 'a>> {
+            let fail = self.fail_open.load(Ordering::SeqCst);
+            Box::pin(async move {
+                if fail {
+                    Err(A2aError::unavailable("kms temporarily unavailable"))
+                } else {
+                    Ok(sealed)
+                }
+            })
+        }
+    }
+
+    // 1. Transient KMS error inside claim() must immediately release the lease (not hold for 60s).
+    let kms = Arc::new(ToggleKms {
+        fail_open: AtomicBool::new(true),
+    });
+    let outbox = SqlitePushOutbox::new("sqlite::memory:")
+        .await
+        .unwrap()
+        .with_cipher(Arc::clone(&kms) as Arc<dyn AeadCipher>);
+    let d1 = delivery("t1", "wh-kms", TaskState::Working);
+    let id1 = d1.delivery_id.clone();
+    outbox.record(vec![d1], 10).await.unwrap();
+
+    assert!(
+        outbox
+            .claim("w1", 10, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .is_empty(),
+        "transient decode failure must not return row"
+    );
+    kms.fail_open.store(false, Ordering::SeqCst);
+    let reclaimed = outbox
+        .claim("w2", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(
+        reclaimed.len(),
+        1,
+        "row failing Transient decode must be released immediately, not held as a 60s zombie lease"
+    );
+    assert_eq!(reclaimed[0].delivery.delivery_id, id1);
+    outbox.complete(reclaimed[0].seq).await.unwrap();
+
+    // 2. ConfigMismatch (unsealed replica claiming sealed row) must immediately release the lease.
+    let d2 = delivery("t1", "wh-mismatch", TaskState::Completed);
+    let id2 = d2.delivery_id.clone();
+    outbox.record(vec![d2], 10).await.unwrap();
+    let misconfigured = SqlitePushOutbox::from_pool(outbox.pool.clone())
+        .await
+        .unwrap();
+    assert!(
+        misconfigured
+            .claim("bad-replica", 10, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let healthy = outbox
+        .claim("good-replica", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(
+        healthy.len(),
+        1,
+        "row failing ConfigMismatch must be released immediately so a healthy replica can claim it"
+    );
+    assert_eq!(healthy[0].delivery.delivery_id, id2);
+}
+
+#[tokio::test]
+async fn per_tenant_claim_fairness_prevents_noisy_tenant_starvation() {
+    let outbox = SqlitePushOutbox::new("sqlite::memory:").await.unwrap();
+    let mut rows = Vec::new();
+    for i in 0..40 {
+        rows.push(delivery(
+            "noisy-tenant",
+            &format!("c{i}"),
+            TaskState::Working,
+        ));
+    }
+    for i in 0..5 {
+        rows.push(delivery(
+            "quiet-tenant",
+            &format!("q{i}"),
+            TaskState::Working,
+        ));
+    }
+    outbox.record(rows, 10).await.unwrap();
+
+    let claimed = outbox
+        .claim("worker-1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 10);
+    let quiet_count = claimed
+        .iter()
+        .filter(|c| c.delivery.tenant == "quiet-tenant")
+        .count();
+    let noisy_count = claimed
+        .iter()
+        .filter(|c| c.delivery.tenant == "noisy-tenant")
+        .count();
+    assert_eq!(
+        quiet_count, 5,
+        "quiet tenant must not be starved by noisy tenant backlog (got quiet={quiet_count}, noisy={noisy_count})"
+    );
+    assert_eq!(noisy_count, 5);
+}
+
+#[tokio::test]
+async fn renew_seqs_renews_only_specified_active_rows() {
+    let outbox = SqlitePushOutbox::new("sqlite::memory:").await.unwrap();
+    outbox
+        .record(
+            vec![
+                delivery("t", "a", TaskState::Working),
+                delivery("t", "b", TaskState::Working),
+            ],
+            10,
+        )
+        .await
+        .unwrap();
+    let claimed = outbox
+        .claim("w1", 10, Duration::from_millis(200))
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 2);
+    let (active_seq, dropped_seq) = (claimed[0].seq, claimed[1].seq);
+
+    assert_eq!(
+        outbox
+            .renew_seqs("w1", &[], Duration::from_secs(60))
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        outbox
+            .renew_seqs("w1", &[active_seq, active_seq], Duration::from_secs(60))
+            .await
+            .unwrap(),
+        1
+    );
+    // Wait for dropped_seq's 200ms lease to expire while active_seq stays leased for 60s.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let reclaimed = outbox
+        .claim("w2", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(reclaimed.len(), 1);
+    assert_eq!(reclaimed[0].seq, dropped_seq);
+}
+
+#[tokio::test]
+async fn single_slot_refill_prefers_tenant_with_fewer_active_leases() {
+    let outbox = SqlitePushOutbox::new("sqlite::memory:").await.unwrap();
+    let noisy: Vec<_> = (0..20)
+        .map(|i| delivery("noisy-tenant", &format!("n{i}"), TaskState::Working))
+        .collect();
+    outbox.record(noisy, 10).await.unwrap();
+
+    let initial = outbox
+        .claim("worker-1", 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(initial.len(), 10);
+
+    let quiet: Vec<_> = (0..3)
+        .map(|i| delivery("quiet-tenant", &format!("q{i}"), TaskState::Working))
+        .collect();
+    outbox.record(quiet, 10).await.unwrap();
+
+    for step in 0..3 {
+        let refill = outbox
+            .claim("worker-1", 1, Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(refill.len(), 1);
+        assert_eq!(
+            refill[0].delivery.tenant, "quiet-tenant",
+            "SQLite refill {step} must prefer tenant with fewer active leases"
+        );
+    }
 }

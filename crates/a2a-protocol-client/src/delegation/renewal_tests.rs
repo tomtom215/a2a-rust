@@ -278,9 +278,9 @@ impl Transport for Recording {
     }
 }
 
-/// A delegation's renewal asks for the lease alone (ADR 0044): it activates
-/// the lease extension and the renewal-only one, so a server that knows the
-/// second answers with the status and signs no artifact.
+/// A delegation's renewal asks for the lease alone: it activates the lease
+/// extension and the renewal-only one, so a server that knows the second
+/// answers with the status and signs no artifact.
 #[tokio::test(start_paused = true)]
 async fn a_renewal_asks_for_the_lease_alone() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));

@@ -7,12 +7,10 @@ over (Article 13(5)). This page says what the project publishes that helps you
 do that, which of the Act's security properties the SDK carries, and where it
 does not.
 
-> **Not legal advice, and not a claim of compliance.** The page follows the
-> [control map](https://github.com/tomtom215/a2a-rust/blob/main/docs/compliance/control-map.md)'s
-> 25 Cyber Resilience Act rows (article text read in the Official Journal
-> edition on 2026-10-21): 4 *supported*, 3 *documented*, 13 *partial*, and 5
-> that are *yours by nature*. Each row cites what proves the SDK's part and
-> says what is left.
+> **Not legal advice, and not a claim of compliance.** This page summarizes the
+> supply-chain artifacts and security properties the SDK provides toward
+> Regulation (EU) 2024/2847 (Cyber Resilience Act), and what remains the
+> manufacturer's responsibility.
 
 When the Act applies (Article 71(2), as the map records it): Article 14, the
 reporting obligations, from 11 September 2026, also for products placed on the
@@ -36,14 +34,14 @@ anyway.
 | **SBOMs** | A CycloneDX 1.5 SBOM per published crate, listing every dependency (optional ones included) at the version the repository's lockfile resolved, with the dependency graph. Attached to every GitHub release since `v0.7.0` and attested against that crate's `.crate`. Releases `v0.2.0` to `v0.6.0` carry none |
 | **Build provenance** | SLSA build-provenance attestations on every release, with `SHA256SUMS`. Each `.crate` is checked to have been built from the tagged commit |
 | **Conformance attestation** | The A2A conformance suite's summary, attested onto each `.crate` |
-| **Signed tags** | Since 2026-10-08 the release workflow refuses a tag not signed by a key in `.github/release-signers/`. `v0.15.0` is the first tag to pass. Check one with `scripts/verify_tag_signature.sh <tag>` |
+| **Signed tags** | The release workflow refuses any tag not signed by a key in `.github/release-signers/` (`v0.15.0` onward). Verify a tag locally with `scripts/verify_tag_signature.sh <tag>` |
 | **Publishing** | crates.io over HTTPS with a short-lived token from Trusted Publishing; cargo verifies each download's checksum |
-| **Dependency scanning** | `cargo-deny` on every pull request, push to `main` and release, with no advisory waived in `deny.toml` since 2026-11-26 (its history names the two it waived until then, RUSTSEC-2026-0459 and RUSTSEC-2026-0543, and why each went); OSV-Scanner over all nine tracked Cargo lockfiles on every pull request and push and daily, blocking |
-| **Testing** | 18 fuzz targets on every pull request and nightly; opt-in incremental mutation testing of pull-request diffs via the `mutation-test` label (with authorized shard dispatch), alongside a weekly full-crate mutation sweep; CodeQL on every pull request and weekly; the test suite on Linux, macOS and Windows with every feature |
+| **Dependency scanning** | `cargo-deny` on every pull request, push to `main` and release (`ci.yml`), with no advisory waived in `deny.toml`; OSV-Scanner over all 11 tracked Cargo lockfiles in `security.yml` on push to `main` and weekly |
+| **Testing** | 27 libFuzzer targets (`nightly.yml`), CodeQL (`security.yml`), and the full test suite on Linux (+ PostgreSQL 18), macOS, and Windows with all features (`ci.yml`) |
 | **Policy** | `SECURITY.md`: two private channels, acknowledgement within three business days, triage within 14 days, a 90-day coordinated-disclosure ceiling, credit to reporters, and a section for manufacturers |
 
-Verify the attestations with `gh attestation verify`, as step 3 of
-[`RELEASING.md`](https://github.com/tomtom215/a2a-rust/blob/main/RELEASING.md)
+Verify the attestations with `gh attestation verify`, as step 4 of
+[`docs/releasing.md`](https://github.com/tomtom215/a2a-rust/blob/main/docs/releasing.md)
 shows.
 
 ## Obligations of yours that reach the crates
@@ -80,7 +78,7 @@ lists them.
 
 | Property | Map status | What the SDK carries, and what is left |
 |---|---|---|
-| (a) No known exploitable vulnerabilities | Partial | `cargo-deny` and OSV-Scanner, so no published manifest admits a dependency version with a RustSec vulnerability advisory. Two active vulnerability advisories remain waived in the SLIMRPC binding alone — `RUSTSEC-2026-0459` (`libsqlite3-sys` 0.35) and `RUSTSEC-2026-0620` (`curve25519-dalek` 4.1.3, mitigated at build time by `build.rs` refusing the affected nightly x86\_64 AVX-512 backend) — and that binding remains unpublished, gated by `scripts/package_binding.py --for-publish` until each is fixed upstream or accepted on recorded evidence (the server's `sqlite` feature floors `libsqlite3-sys` at `>=0.39`; `osv-scanner.toml` also records non-vulnerability `unmaintained` notices for `chrono` / `chrono-tz` in examples and the SLIM stack). The one advisory in the crates themselves is not in RustSec or OSV (below) |
+| (a) No known exploitable vulnerabilities | Partial | `cargo-deny` and OSV-Scanner gate CI and releases so no published crate admits a dependency with an open RustSec vulnerability advisory (the server's `sqlite` feature floors `libsqlite3-sys` at `>=0.39`). The project's one historical advisory in the crates themselves (`GHSA-hr9h-6jvf-wvg6`, fixed in 0.14.1) is noted below |
 | (b) Secure by default | Partial | TLS through rustls is on by default in both client and server (for outbound calls); the server refuses a card whose security requirements no interceptor checks, refuses private file URLs by default (`refuse_private_file_urls`), caps bodies at 4 MiB and streams at 1,024, and refuses a tenant its stores cannot isolate; clients refuse non-loopback plaintext credentials by default, `ProxyConnector` fails closed on unsupported proxy schemes, and `HttpPushSender::with_tls_config` defaults `https_only = true`. An agent whose card declares no security requirement serves every caller, `HttpPushSender::new()` accepts `http://` unless `.https_only()` is set, and the server's inbound TLS is off until configured |
 | (c) Security updates | Yours | A fix ships as a patch release of the current minor line. A library has no update channel of its own |
 | (d) Access control | Partial | API key (constant-time), bearer, JWT (fixed algorithm list; `alg: none` and algorithm confusion refused; HS256 secrets of at least 32 bytes) or client certificate; a per-task authorizer. None applies until you install it |
@@ -89,7 +87,7 @@ lists them.
 | (g) Data minimisation | Supported | Audit records hold content only as digests; spans carry no content unless you opt in; the in-memory store evicts terminal tasks after an hour |
 | (h), (i) Availability, limiting impact | Partial | Body, stream, tenant and rate limits, bounded per-key locks (`ShardedKeyLocks` / `max_context_locks`, returning 503 when saturated), an executor timeout and graceful shutdown. Rate limits are off until their interceptor is installed and count per process by default; shared fleet-wide counting (`RateLimitInterceptor::with_shared_counter` / `PostgresRateLimitCounter`), configurable fail-closed behavior (`RateLimitFailureMode::FailClosed`), and lease-backed distributed quotas (`QuotaBackend` / `QuotaGuard`) are opt-in |
 | (j) Small attack surface | Partial | Every transport, store and integration is behind a Cargo feature; the server's default features are `tracing`, `otel` and `tls-rustls` (opt out with `default-features = false`), while OTLP exporters (`otlp`), SQL stores, gRPC, WebSocket, Axum, audit, encryption and tool-loop are all opt-in |
-| (k) Reducing the impact of an incident | Partial | The published crates forbid `unsafe`, a CI ratchet fails if their panic surface grows, and the parsers of untrusted input are fuzzed. The dependencies contain `unsafe` code |
+| (k) Reducing the impact of an incident | Partial | All workspace library crates enforce `#![forbid(unsafe_code)]`, fallible paths return typed `Result` errors, and parsers of untrusted input are fuzzed. Underlying dependencies still contain `unsafe` code |
 | (l) Logging and monitoring | Partial | With `with_audit`, every call and task event in a per-tenant hash chain, with optional per-replica sharded streams and signed Merkle checkpoints (`with_replica_id` / `merkle_checkpoint`) and bounded disk WAL fallback spooling (`with_wal_spool`); spans, bounded-cardinality metrics (`_OTHER` fallback for unlisted tenants) and typed failures. The audit trail is opt-in, and watching it is yours |
 | (m) Secure removal of data | Partial | Erasure and purge calls. See [GDPR](./gdpr.md#what-erasure-does-not-reach) for what they do not reach |
 
@@ -112,19 +110,15 @@ lists them.
 
 ### The advisory your scanner may not show
 
-GHSA-hr9h-6jvf-wvg6 exists only on GitHub. Checked on 2026-10-21, the RustSec
-database has no entry for it and OSV has no record, so `cargo audit`,
-`cargo deny` and OSV-Scanner on your lockfile do not flag
-`a2a-protocol-server` or `a2a-protocol-sdk` below 0.14.1. Filing it with
-RustSec would close that; a draft entry is in
-[`docs/upstream/`](https://github.com/tomtom215/a2a-rust/blob/main/docs/upstream/rustsec-ghsa-hr9h-6jvf-wvg6.md),
-and filing it is the maintainer's action. Until it is filed, read the GitHub
-advisory and the changelog, and keep the crates at 0.14.1 or later.
+`GHSA-hr9h-6jvf-wvg6` (tenant-isolation bypass, fixed in 0.14.1) is published as
+a GitHub Security Advisory; if your lockfile scanner queries RustSec only, it
+may not flag `a2a-protocol-server` or `a2a-protocol-sdk` releases older than
+0.14.1. Keep deployments on the current release line (0.14.1 or later).
 
 ## Where to go next
 
 - [Compliance Overview](./overview.md)
 - [Security](../deployment/security.md): what holds by construction, what is
   left to you, and the known gaps.
-- The [Cyber Resilience Act section of the control map](https://github.com/tomtom215/a2a-rust/blob/main/docs/compliance/control-map.md)
-  has all 25 rows, with the tests and CI steps that prove them.
+- [`SECURITY.md`](https://github.com/tomtom215/a2a-rust/blob/main/SECURITY.md):
+  vulnerability reporting channels, timelines, and manufacturer guidance.

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Leases granted before leases were kept under the task's partition
-//! (2026-11-26) are keyed by the tenant alone. On a handler that isolates
-//! callers no request asks for them by that key and nothing in them says
-//! which caller's partition their task is in, so they are not migrated by
-//! guesswork: readiness refuses traffic while the store holds any, until an
-//! operator drains them (ADR 0020's amendment of 2026-11-27).
+//! Leases granted before leases were kept under the task's partition are
+//! keyed by the tenant alone. On a handler that isolates callers no request
+//! asks for them by that key and nothing in them says which caller's
+//! partition their task is in, so they are not migrated by guesswork:
+//! readiness refuses traffic while the store holds any, until an operator
+//! drains them (ADR 0020's amendment of 2026-11-27).
 
 use std::future::Future;
 use std::pin::Pin;
@@ -132,9 +132,9 @@ async fn a_sharing_handler_keys_them_as_it_always_did() {
 }
 
 /// A handler built outside a runtime cannot start its reaper at `build`
-/// (which starts it when a runtime is running, audit NEW-h-s0-5); before
-/// this it waited for the first request. The readiness probe, the first
-/// thing a load balancer sends a new replica, now starts it.
+/// (which starts it when a runtime is running); before this it waited for the
+/// first request. The readiness probe, the first thing a load balancer sends
+/// a new replica, now starts it.
 #[test]
 fn the_readiness_probe_starts_a_reaper_build_could_not() {
     let h = handler(Answer::Count(0), true);
@@ -152,7 +152,7 @@ fn the_readiness_probe_starts_a_reaper_build_could_not() {
 
 /// Every probe reads the store again: a replica that was ready turns unready
 /// when a 0.16.0 replica grants a pre-partition lease, and ready again once
-/// it is drained (R5, ADR 0020 amendment of 2026-11-28).
+/// it is drained (ADR 0020 amendment of 2026-11-28).
 #[tokio::test]
 async fn a_ready_replica_turns_unready_when_a_pre_partition_lease_appears() {
     let rows = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));

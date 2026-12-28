@@ -16,8 +16,7 @@
 //! explicit `TASK_STATE_UNSPECIFIED` or `ROLE_UNSPECIFIED`.
 //!
 //! - The server runs [`check_event`] on every event an executor writes,
-//!   before it is stored or sent (until 2026-10-23 this lived in the server
-//!   crate's event queue).
+//!   before it is stored or sent.
 //! - The client runs [`check_task`], [`check_received_event`],
 //!   [`check_response`], [`check_push_config`] and [`check_card`] on what it
 //!   receives, whichever binding carried it.
@@ -57,6 +56,14 @@ pub fn check_event(event: &StreamResponse) -> A2aResult<()> {
         // appended chunk is an `Artifact` too.
         StreamResponse::ArtifactUpdate(update) => check_artifact(&update.artifact),
         StreamResponse::Task(task) => check_task_content(task),
+        StreamResponse::MessageUpdate(update) => check_message(&update.message, "messageUpdate"),
+        StreamResponse::Error(err) => {
+            if err.code.is_empty() {
+                Err(A2aError::invalid_params("streamError: code is required"))
+            } else {
+                Ok(())
+            }
+        }
     }
 }
 
@@ -75,8 +82,11 @@ pub fn check_received_event(event: &StreamResponse) -> A2aResult<()> {
         StreamResponse::ArtifactUpdate(update) => {
             check_event_ids(&update.task_id, &update.context_id, "artifactUpdate")?;
         }
+        StreamResponse::MessageUpdate(update) => {
+            check_event_ids(&update.task_id, &update.context_id, "messageUpdate")?;
+        }
         StreamResponse::Task(task) => check_task_id(task)?,
-        StreamResponse::Message(_) => {}
+        StreamResponse::Message(_) | StreamResponse::Error(_) => {}
     }
     check_event(event)
 }
@@ -129,17 +139,14 @@ pub fn check_push_config(config: &TaskPushNotificationConfig) -> A2aResult<()> {
     Ok(())
 }
 
-/// Refuses an agent card [`AgentCard::validate`] or
-/// [`AgentCard::validate_security_schemes`] refuses: the rules a server
+/// Refuses an agent card [`AgentCard::validate`] refuses: the rules a server
 /// applies before it publishes one.
 ///
 /// # Errors
 ///
 /// `InvalidParams` with the rule the card breaks.
 pub fn check_card(card: &AgentCard) -> A2aResult<()> {
-    card.validate()
-        .and_then(|()| card.validate_security_schemes())
-        .map_err(A2aError::invalid_params)
+    card.validate().map_err(Into::into)
 }
 
 /// Refuses a status in `TASK_STATE_UNSPECIFIED`, or whose message lacks a
@@ -204,6 +211,18 @@ fn check_task_content(task: &Task) -> A2aResult<()> {
     }
     for message in task.history.iter().flatten() {
         check_message(message, "history message")?;
+    }
+    for entry in task.timeline.iter().flatten() {
+        match &entry.entry {
+            Some(crate::task::TimelineEntryContent::Message(message)) => {
+                check_message(message, "timeline message")?;
+            }
+            Some(crate::task::TimelineEntryContent::Status(status)) => {
+                check_status(status)?;
+            }
+            // Fail open on unrecognized future timeline entry kinds (ADR-002).
+            None => {}
+        }
     }
     Ok(())
 }

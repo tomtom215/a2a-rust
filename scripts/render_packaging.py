@@ -5,7 +5,7 @@
 
 Reads the draft templates under `packaging/homebrew/` and `packaging/winget/`,
 substitutes `@VERSION@` and every `@SHA256_<TARGET>@` placeholder from the
-`a2a-v<VERSION>-<target>.{tar.gz,zip}.sha256` files produced by `release.yml`'s
+`a2a-rust-cli-v<VERSION>-<target>.{tar.gz,zip}.sha256` files produced by `release.yml`'s
 `cli-binaries` job, and writes ready-to-publish packaging files to `--out`.
 
 Fails closed (non-zero exit) when:
@@ -56,7 +56,7 @@ def load_checksums(version: str, checksum_dir: Path) -> dict[str, str]:
     """Load and validate all four target checksums for `version`."""
     digests: dict[str, str] = {}
     for target, archive, key in TARGETS:
-        filename = f"a2a-v{version}-{target}.{archive}.sha256"
+        filename = f"a2a-rust-cli-v{version}-{target}.{archive}.sha256"
         digests[key] = parse_sha256_file(checksum_dir / filename)
     return digests
 
@@ -90,10 +90,10 @@ def render_all(version: str, checksum_dir: Path, out_dir: Path, templates_dir: P
     replacements.update(load_checksums(version, checksum_dir))
 
     written: list[Path] = []
-    hb_out = out_dir / "homebrew" / "a2a.rb"
+    hb_out = out_dir / "homebrew" / "a2a-rust-cli.rb"
     hb_out.parent.mkdir(parents=True, exist_ok=True)
     hb_out.write_text(
-        render_template(base / "homebrew" / "a2a.rb", replacements, uppercase_hashes=False),
+        render_template(base / "homebrew" / "a2a-rust-cli.rb", replacements, uppercase_hashes=False),
         encoding="utf-8",
     )
     written.append(hb_out)
@@ -127,15 +127,17 @@ def self_test() -> int:
         }
         for target, archive, _ in TARGETS:
             h = sample_hashes[target]
-            (ck / f"a2a-v{ver}-{target}.{archive}.sha256").write_text(
-                f"{h}  a2a-v{ver}-{target}.{archive}\n",
+            (ck / f"a2a-rust-cli-v{ver}-{target}.{archive}.sha256").write_text(
+                f"{h}  a2a-rust-cli-v{ver}-{target}.{archive}\n",
                 encoding="utf-8",
             )
 
         written = render_all(ver, ck, out)
         assert len(written) == 4, f"expected 4 rendered files, got {len(written)}"
-        hb = (out / "homebrew" / "a2a.rb").read_text(encoding="utf-8")
+        hb = (out / "homebrew" / "a2a-rust-cli.rb").read_text(encoding="utf-8")
         assert f'version "{ver}"' in hb
+        assert 'class A2aRustCli < Formula' in hb
+        assert 'bin.install "a2a-rust-cli"' in hb
         assert f'sha256 "{"a" * 64}"' in hb
         assert f'sha256 "{"b" * 64}"' in hb
         assert f'sha256 "{"c" * 64}"' in hb
@@ -143,6 +145,8 @@ def self_test() -> int:
 
         wg = (out / "winget" / "TomF.A2ACli.installer.yaml").read_text(encoding="utf-8")
         assert f'PackageVersion: "{ver}"' in wg
+        assert f'a2a-rust-cli-v{ver}-x86_64-pc-windows-msvc\\a2a-rust-cli.exe' in wg
+        assert 'PortableCommandAlias: a2a-rust-cli' in wg
         assert f'InstallerSha256: "{"D" * 64}"' in wg
         assert not UNSUBSTITUTED.search(wg)
 
@@ -151,7 +155,7 @@ def self_test() -> int:
         bad_ck.mkdir()
         for target, archive, _ in TARGETS:
             h = "not-a-sha256" if target == "aarch64-apple-darwin" else sample_hashes[target]
-            (bad_ck / f"a2a-v{ver}-{target}.{archive}.sha256").write_text(f"{h}  file\n", encoding="utf-8")
+            (bad_ck / f"a2a-rust-cli-v{ver}-{target}.{archive}.sha256").write_text(f"{h}  file\n", encoding="utf-8")
         try:
             render_all(ver, bad_ck, root / "out_bad")
             raise AssertionError("expected ValueError on malformed digest")
@@ -182,7 +186,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true", help="Run built-in self-tests and exit.")
     parser.add_argument("--version", help="Release version without leading 'v' (e.g. 0.18.0).")
-    parser.add_argument("--checksums", type=Path, help="Directory holding a2a-v<VERSION>-<target>.<ext>.sha256 files.")
+    parser.add_argument("--checksums", type=Path, help="Directory holding a2a-rust-cli-v<VERSION>-<target>.<ext>.sha256 files.")
     parser.add_argument("--out", type=Path, help="Output directory for rendered manifests.")
     args = parser.parse_args()
 

@@ -188,8 +188,6 @@ equivalents (for example `.concurrency_limit_per_connection(256)`).
 `task_grace`, `drain_timeout`, `drain_delay` and `production` (a card that
 does not declare `GRPC`, or plaintext beyond loopback without TLS, refuses to
 start). It does not apply `idle_timeout` or `header_read_timeout`: HTTP/2
-keepalive is this listener's liveness bound. The dispatcher's own
-`with_max_connections`, `with_completion_grace`, `with_task_grace` and
-`with_drain_timeout`, and its `serve`, `serve_with_addr` and
-`serve_with_listener`, are deprecated since 0.16.0 and removed no earlier
-than 0.17.0 ([ADR 0052](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0052-one-serve-shape-per-listener.md)).
+keepalive is this listener's liveness bound. Configure listener bounds via
+`with_serve_config` and serve with `serve_with_shutdown`
+([ADR 0052](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0052-one-serve-shape-per-listener.md)).

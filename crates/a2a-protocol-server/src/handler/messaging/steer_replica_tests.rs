@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering across replicas (ADR 0036): two handlers over one store and one
-//! set of turn claims, as two replicas have, with the claims in memory. The
-//! same cases run against SQLite and PostgreSQL in `tests/turn_claims`.
+//! Steering across replicas: two handlers over one store and one set of turn
+//! claims, as two replicas have, with the claims in memory. The same cases
+//! run against SQLite and PostgreSQL in `tests/turn_claims`.
 
+#![allow(deprecated)]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -228,8 +229,11 @@ async fn with_the_claim_lapsed_the_message_is_refused_not_lost() {
         .unwrap();
 
     let mut params = steering_to("orphan", "is anyone there");
-    a2a_protocol_extensions::idempotency::set_key(&mut params.message, "0123456789abcdef0123")
-        .unwrap();
+    a2a_protocol_extensions::idempotency::set_key(
+        params.message.as_mut().unwrap(),
+        "0123456789abcdef0123",
+    )
+    .unwrap();
     let refused = send(&b.handler, params.clone()).await;
     match &refused {
         Err(error @ ServerError::Overloaded(text)) => {
@@ -404,4 +408,123 @@ async fn the_replica_that_holds_the_claim_delivers_to_its_own_inbox_directly() {
     reaches(&store, &id, TaskState::Completed).await;
     assert_eq!(*a.probe.read.lock().unwrap(), ["direct"]);
     assert_eq!(a.metrics.outcomes(), ["delivered"]);
+}
+
+#[cfg(feature = "encryption")]
+#[tokio::test]
+async fn steering_cipher_seals_cross_replica_payloads_at_rest() {
+    use crate::store::encrypted::{AES_256_KEY_LEN, Aes256GcmCipher};
+    use std::sync::Mutex;
+
+    struct SniffingClaims {
+        inner: Arc<InMemoryTurnClaims>,
+        handed_payloads: Arc<Mutex<Vec<String>>>,
+    }
+    impl TurnClaimStore for SniffingClaims {
+        fn claim<'a>(
+            &'a self,
+            scope: &'a str,
+            task_id: &'a str,
+            owner: &'a str,
+            token: &'a str,
+            ttl: Duration,
+        ) -> Fut<'a, bool> {
+            self.inner.claim(scope, task_id, owner, token, ttl)
+        }
+        fn release<'a>(&'a self, token: &'a str) -> Fut<'a, ()> {
+            self.inner.release(token)
+        }
+        fn renew<'a>(
+            &'a self,
+            owner: &'a str,
+            tokens: &'a [String],
+            ttl: Duration,
+        ) -> Fut<'a, Vec<HeldClaim>> {
+            self.inner.renew(owner, tokens, ttl)
+        }
+        fn request_cancel<'a>(&'a self, scope: &'a str, task_id: &'a str) -> Fut<'a, bool> {
+            self.inner.request_cancel(scope, task_id)
+        }
+        fn sweep(&self, older_than: Duration) -> Fut<'_, u64> {
+            self.inner.sweep(older_than)
+        }
+        fn hand_steering<'a>(
+            &'a self,
+            scope: &'a str,
+            task_id: &'a str,
+            message: &'a str,
+            capacity: usize,
+        ) -> Fut<'a, Handed> {
+            self.handed_payloads
+                .lock()
+                .unwrap()
+                .push(message.to_owned());
+            self.inner.hand_steering(scope, task_id, message, capacity)
+        }
+        fn peek_steering<'a>(
+            &'a self,
+            owner: &'a str,
+            tokens: &'a [String],
+            limit: usize,
+        ) -> Fut<'a, Vec<PendingSteering>> {
+            self.inner.peek_steering(owner, tokens, limit)
+        }
+        fn ack_steering<'a>(&'a self, seqs: &'a [i64]) -> Fut<'a, ()> {
+            self.inner.ack_steering(seqs)
+        }
+    }
+
+    let store = shared_store();
+    let claims = Arc::new(InMemoryTurnClaims::new());
+    let sniffed = Arc::new(Mutex::new(Vec::new()));
+    let cipher = Arc::new(Aes256GcmCipher::new("st-k1", [7; AES_256_KEY_LEN]).unwrap());
+
+    let build_sealed = |mode: Mode| {
+        let probe = Arc::new(Probe::default());
+        let metrics = Arc::new(Recorder::default());
+        let handler = RequestHandlerBuilder::new(Agent {
+            mode,
+            probe: Arc::clone(&probe),
+        })
+        .without_agent_card()
+        .with_task_store_arc(Arc::clone(&store))
+        .with_turn_claims(SniffingClaims {
+            inner: Arc::clone(&claims),
+            handed_payloads: Arc::clone(&sniffed),
+        })
+        .with_turn_claim_timing(Duration::from_secs(3), Duration::from_millis(50))
+        .with_steering(SteeringConfig::new())
+        .with_steering_cipher(Arc::clone(&cipher) as Arc<_>)
+        .with_metrics(Arc::clone(&metrics))
+        .build()
+        .expect("handler");
+        Replica {
+            handler,
+            probe,
+            metrics,
+        }
+    };
+
+    let a = build_sealed(Mode::Read(1));
+    let b = build_sealed(Mode::Block);
+    let id = start(&a).await;
+
+    send(&b.handler, steering_to(&id.0, "CONFIDENTIAL-STEER"))
+        .await
+        .expect("B accepts sealed steering");
+    reaches(&store, &id, TaskState::Completed).await;
+
+    let raw_payloads = sniffed.lock().unwrap().clone();
+    assert_eq!(raw_payloads.len(), 1);
+    assert!(
+        raw_payloads[0].starts_with("a2a-sealed:v1:"),
+        "expected sealed payload, got: {}",
+        raw_payloads[0]
+    );
+    assert!(
+        !raw_payloads[0].contains("CONFIDENTIAL-STEER"),
+        "steering plaintext leaked to turn-claim store: {}",
+        raw_payloads[0]
+    );
+    assert_eq!(*a.probe.read.lock().unwrap(), ["CONFIDENTIAL-STEER"]);
 }

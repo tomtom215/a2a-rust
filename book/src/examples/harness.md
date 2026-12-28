@@ -19,10 +19,8 @@ and [`scripts/go_sdk_interop.sh`](https://github.com/tomtom215/a2a-rust/blob/mai
 
 - **A coverage claim that is computed, not written.** Each call an example
   makes records itself in a `Matrix`; the matrix prints the grid and returns
-  the cells that never ran, so the example can exit non-zero. The crate's
-  own docs say why: measured on 2026-08-11, `echo-agent` drove 4 of the 11
-  methods over 2 of the 4 transports, and `incident-response` drove 4 over 1,
-  while the README described both as complete.
+  the cells that never ran, so the example exits non-zero whenever a method or
+  binding is skipped rather than silently under-covering the surface.
 - **Refusals as well as successes.** A server that said yes to everything
   would pass a sweep. The counter-tests check that calls the specification
   says must fail do fail, for the documented reason.
@@ -68,9 +66,8 @@ cargo run -p a2a-example-harness --bin go_sdk_interop -- http://127.0.0.1:19312
 
 ## What you'll see
 
-The matrix is the last thing an example using the harness prints. From
-`echo-agent`'s README, recorded on 2026-10-15 (abridged to the grid and the
-summary):
+The matrix is the last thing an example using the harness prints (abridged to
+the grid and summary):
 
 ```text
 === Coverage: every A2A method over every binding ===
@@ -113,10 +110,8 @@ The crate's public surface is small enough to list:
 
 The rows are not this crate's choice. They are
 `a2a_protocol_types::method::Method::ALL`, which the types crate asserts equal
-to `service A2AService` in the ratified `proto/a2a_v1/a2a.proto`, and which
-`scripts/check_method_denominator.py` cross-checks against the official
-`a2aproject/a2a-tck` suite. The columns are: three spec-named bindings plus
-WebSocket.
+to `service A2AService` in the ratified `proto/a2a_v1/a2a.proto`. The columns
+are: three spec-named bindings plus WebSocket.
 
 The five counter-tests, each naming the refusal it expects:
 
@@ -145,8 +140,7 @@ answer, and runs three legs:
 | 1b | a2a-go | `echo-agent` with `A2A_INTEROP_CARD=1` | A card carrying `securityRequirements`, on the two bindings it lists |
 | 2 | `go_sdk_interop` | a2a-go agent (`itk/agents/go-sdk`, `INTEROP_CARD=1`) | This SDK's client against a real a2a-go server |
 
-`go_sdk_interop` adds four checks to the sweep, one per defect class the
-2026-09-22 audit found:
+`go_sdk_interop` adds four regression checks to the sweep:
 
 | Check | Passes when |
 |---|---|
@@ -164,7 +158,7 @@ protocol version other than 1.x.
 - **WebSocket interop.** a2a-go has no WebSocket binding, so that column is
   excused in `go_sdk_interop` and only this SDK talks to itself over it.
 - **Other SDKs.** The Python, JavaScript and Java SDKs are exercised by
-  `tck.yml`'s cross-language jobs, not by this script; the
+  `nightly.yml`'s cross-language interop jobs, not by this script; the
   [Multi-Language Team](./multi-lang-team.md) shows the delegation shape
   without proving it.
 - **Behaviour beyond the methods.** The sweep proves each method answers and

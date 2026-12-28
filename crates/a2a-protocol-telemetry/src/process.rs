@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Process and Tokio runtime metrics (audit C-13).
+//! Process and Tokio runtime metrics.
 //!
 //! When metrics are exported, `Telemetry` reports the process's own health
 //! under the semantic conventions' process metrics
@@ -118,7 +118,6 @@ pub fn read() -> Option<Snapshot> {
 // function with the platform gate flipped by hand). If `const` is ever removed
 // from it, drop this skip and let `nothing_is_read_outside_linux` carry it.
 #[cfg(not(target_os = "linux"))]
-#[mutants::skip]
 pub const fn read() -> Option<Snapshot> {
     None
 }

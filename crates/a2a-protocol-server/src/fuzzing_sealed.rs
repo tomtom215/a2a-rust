@@ -16,7 +16,7 @@ use std::task::{Context, Poll, Waker};
 
 use a2a_protocol_types::message::Part;
 
-use crate::store::encrypted::{Aes256GcmCipher, ContentCipher, Sealer};
+use crate::store::encrypted::{AeadCipher, Aes256GcmCipher, Sealer};
 
 /// The key the fuzz ring seals with, under the id `"k"`.
 pub const FUZZ_KEY: [u8; 32] = [0x5a; 32];
@@ -48,13 +48,13 @@ fn ring() -> Option<&'static Arc<Aes256GcmCipher>> {
 /// `Aes256GcmCipher::seal` under the fuzz ring.
 #[must_use]
 pub fn ring_seal(plaintext: &[u8], context: &[u8]) -> Option<Vec<u8>> {
-    block_on(ContentCipher::seal(&**ring()?, plaintext.to_vec(), context)).ok()
+    block_on(AeadCipher::seal(&**ring()?, plaintext.to_vec(), context)).ok()
 }
 
 /// `Aes256GcmCipher::open` under the fuzz ring.
 #[must_use]
 pub fn ring_open(sealed: &[u8], context: &[u8]) -> Option<Vec<u8>> {
-    block_on(ContentCipher::open(&**ring()?, sealed.to_vec(), context)).ok()
+    block_on(AeadCipher::open(&**ring()?, sealed.to_vec(), context)).ok()
 }
 
 fn sealer(accept_unsealed: bool) -> Option<Sealer<'static>> {
@@ -79,7 +79,7 @@ pub fn part_open(part: Part, context: &[u8], accept_unsealed: bool) -> Option<Pa
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 fn sealing(accept_unsealed: bool) -> Option<crate::push::cipher::Sealing> {
-    let cipher: Arc<dyn crate::push::PushConfigCipher> = ring()?.clone();
+    let cipher: Arc<dyn crate::push::AeadCipher> = ring()?.clone();
     let sealing = crate::push::cipher::Sealing::default().with_cipher(cipher);
     Some(if accept_unsealed {
         sealing.accepting_unsealed()
@@ -107,97 +107,6 @@ pub fn push_decode(
     accept_unsealed: bool,
 ) -> Option<a2a_protocol_types::push::TaskPushNotificationConfig> {
     block_on(sealing(accept_unsealed)?.decode_text(stored, context)).ok()
-}
-
-#[cfg(feature = "audit")]
-pub use audit::{AuditFixture, audit_digest_matches, audit_fixture, audit_reveal};
-
-#[cfg(feature = "audit")]
-mod audit {
-    use std::sync::{Arc, OnceLock};
-
-    use a2a_protocol_extensions::audit::{Actor, AuditRecord, digest_value};
-
-    use super::{block_on, ring};
-    use crate::audit::{AuditLog, AuditPrivacy, AuditStore, InMemoryAuditStore, SubjectKey};
-
-    const HMAC_KEY: [u8; 32] = [0x3c; 32];
-
-    /// A protected audit record, the subject keys it was sealed under, and
-    /// the content its digest `"message"` is of.
-    #[derive(Debug)]
-    pub struct AuditFixture {
-        /// The record as the store holds it.
-        pub record: AuditRecord,
-        /// The store's subject keys for the record's chain.
-        pub keys: Vec<SubjectKey>,
-        /// The content of the digest `"message"`.
-        pub content: serde_json::Value,
-    }
-
-    fn log(store: Arc<InMemoryAuditStore>) -> Option<AuditLog> {
-        let kek = ring()?.clone();
-        let privacy = AuditPrivacy::new(kek, "h1", HMAC_KEY).ok()?;
-        AuditLog::new(store).with_privacy(privacy).ok()
-    }
-
-    /// One record, protected once per process: actor, `requestedBy`,
-    /// `reason`, two `actors` and a digest.
-    #[must_use]
-    pub fn audit_fixture() -> Option<&'static AuditFixture> {
-        static FIXTURE: OnceLock<Option<AuditFixture>> = OnceLock::new();
-        FIXTURE
-            .get_or_init(|| {
-                let store = Arc::new(InMemoryAuditStore::new());
-                let log = log(Arc::clone(&store))?;
-                let content = serde_json::json!({"text": "fuzz"});
-                let mut record = AuditRecord::new("fuzz", "call");
-                record.actor = Some(Actor::new("alice", None));
-                record.detail.insert("requestedBy".into(), "bob".into());
-                record.detail.insert("reason".into(), "why".into());
-                record
-                    .detail
-                    .insert("actors".into(), serde_json::json!(["agent", "alice"]));
-                record
-                    .digests
-                    .insert("message".into(), digest_value(&content).ok()?);
-                let record = block_on(log.append(record)).ok()?;
-                let keys = block_on(store.subject_keys("fuzz")).ok()?;
-                Some(AuditFixture {
-                    record,
-                    keys,
-                    content,
-                })
-            })
-            .as_ref()
-    }
-
-    /// `AuditLog::reveal` of `record` over a store holding `keys`: the
-    /// revealed actor, `requestedBy`, `reason` and `actors`, and the fields
-    /// whose key is gone, or `None` when it refuses.
-    #[must_use]
-    pub fn audit_reveal(
-        keys: &[SubjectKey],
-        record: &AuditRecord,
-    ) -> Option<(AuditRecord, Vec<String>)> {
-        let store = Arc::new(InMemoryAuditStore::new());
-        for key in keys {
-            block_on(store.put_subject_key(&record.chain, key)).ok()?;
-        }
-        let revealed = block_on(log(store)?.reveal(record)).ok()?;
-        Some((revealed.record, revealed.erased))
-    }
-
-    /// `AuditLog::digest_matches`, or `None` when it refuses.
-    #[must_use]
-    pub fn audit_digest_matches(
-        record: &AuditRecord,
-        name: &str,
-        content: &serde_json::Value,
-    ) -> Option<bool> {
-        let store = Arc::new(InMemoryAuditStore::new());
-        log(store)?.digest_matches(record, name, content).ok()
-    }
 }
 
 #[cfg(test)]
@@ -241,31 +150,5 @@ mod tests {
         assert!(push_decode(&stored, b"d", false).is_none());
         assert!(push_decode(&plain, b"c", false).is_none());
         assert!(push_decode(&plain, b"c", true).is_some());
-    }
-
-    #[cfg(feature = "audit")]
-    #[test]
-    fn forwards_the_audit_log() {
-        let fx = audit_fixture().expect("fixture");
-        let (record, erased) = audit_reveal(&fx.keys, &fx.record).expect("reveals");
-        assert_eq!(erased, Vec::<String>::new());
-        assert_eq!(record.actor.expect("actor").subject, "alice");
-        assert_eq!(
-            record.detail["actors"],
-            serde_json::json!(["agent", "alice"])
-        );
-        let (_, erased) = audit_reveal(&[], &fx.record).expect("reveals");
-        assert_eq!(erased.len(), 5, "{erased:?}");
-        let mut altered = fx.record.clone();
-        altered.seq += 1;
-        assert!(audit_reveal(&fx.keys, &altered).is_none());
-        assert_eq!(
-            audit_digest_matches(&fx.record, "message", &fx.content),
-            Some(true)
-        );
-        assert_eq!(
-            audit_digest_matches(&fx.record, "message", &serde_json::json!(1)),
-            Some(false)
-        );
     }
 }

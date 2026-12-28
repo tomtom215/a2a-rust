@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What watching leases costs the lease store, per interval, for N leased
-//! turns on one replica (audit H5; the numbers are in ADR 0044).
+//! turns on one replica (the numbers are in ADR 0044).
 //!
 //! The clock is paused, so every turn's watcher starts at the same instant
 //! and the window holds an exact number of check intervals.
@@ -98,7 +98,7 @@ impl LeaseStore for Counting {
 
 /// N leased turns cost the lease store one read per check interval, not N.
 /// Before 2026-11-04 each turn had a watcher of its own, and 50 turns over
-/// three intervals made 150 reads (ADR 0044).
+/// three intervals made 150 reads.
 #[tokio::test(start_paused = true)]
 async fn n_leased_turns_cost_one_lease_read_per_interval() {
     const N: usize = 50;

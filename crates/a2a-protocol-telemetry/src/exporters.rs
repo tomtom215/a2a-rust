@@ -50,11 +50,13 @@ pub struct Target {
 }
 
 /// `url` without a `user:password@` in its authority.
-fn without_userinfo(url: &str) -> String {
+pub fn without_userinfo(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_owned();
     };
-    let (authority, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    let (authority, path) = rest
+        .find(['/', '?', '#'])
+        .map_or((rest, ""), |i| rest.split_at(i));
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
@@ -135,9 +137,9 @@ impl Target {
     /// The rustls configuration for OTLP/HTTP and for OTLP/gRPC over TLS:
     /// the roots every other outbound client trusts (Mozilla's, plus those
     /// `SSL_CERT_FILE` and `SSL_CERT_DIR` name), plus the extra CAs, and the
-    /// client certificate when there is one, with `ring` chosen explicitly so a
-    /// process that links a second provider does not make rustls panic
-    /// choosing one.
+    /// client certificate when there is one, applying
+    /// [`a2a_protocol_net::pq_tls::PostQuantumTlsPolicy::HybridPreferred`]
+    /// over the active crypto provider (preferring `X25519MLKEM768` by default).
     ///
     /// Until 0.16.0 this trusted Mozilla's roots and the extra CAs alone, so a
     /// collector behind the private CA a container's `SSL_CERT_FILE` names was
@@ -149,11 +151,18 @@ impl Target {
                 .add(cert)
                 .map_err(|e| TelemetryError::Tls(format!("extra CA certificate refused: {e}")))?;
         }
-        let builder =
-            rustls::ClientConfig::builder_with_provider(a2a_protocol_net::roots::ring_provider())
-                .with_safe_default_protocol_versions()
-                .map_err(|e| TelemetryError::Tls(e.to_string()))?
-                .with_root_certificates(roots);
+        let policy = a2a_protocol_net::pq_tls::PostQuantumTlsPolicy::HybridPreferred;
+        let provider = a2a_protocol_net::pq_tls::provider_for_policy(
+            a2a_protocol_net::roots::crypto_provider(),
+            policy,
+        )
+        .map_err(|e| TelemetryError::Tls(e.to_string()))?;
+        let builder = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(a2a_protocol_net::pq_tls::protocol_versions_for_policy(
+                policy,
+            ))
+            .map_err(|e| TelemetryError::Tls(e.to_string()))?
+            .with_root_certificates(roots);
         match &self.client_identity {
             None => Ok(builder.with_no_client_auth()),
             Some(identity) => {
@@ -234,13 +243,7 @@ impl Target {
             .ok()
             .and_then(|uri| proxy::intercept(&self.proxy, &uri))
             .map(|via| proxy::tunnel(&via, tcp.clone()));
-        let https = endpoint.starts_with("https://");
-        let plain = format!(
-            "http://{}",
-            endpoint
-                .trim_start_matches("https://")
-                .trim_start_matches("http://")
-        );
+        let (https, plain) = split_grpc_scheme(endpoint);
         let channel = tonic::transport::Endpoint::from_shared(plain)
             .map_err(|e| TelemetryError::config("OTLP endpoint", endpoint, e.to_string()))?
             .timeout(self.timeout);
@@ -323,7 +326,7 @@ macro_rules! build_exporter {
                 let mut builder = <$exporter>::builder()
                     .with_tonic()
                     .with_timeout(target.timeout);
-                builder = if endpoint.starts_with("https://") || target.proxied(&endpoint) {
+                builder = if is_https_endpoint(&endpoint) || target.proxied(&endpoint) {
                     builder.with_channel(target.grpc_channel(&endpoint)?)
                 } else {
                     builder.with_endpoint(endpoint)
@@ -397,6 +400,24 @@ pub fn logs(
     runtime: &ExportRuntime,
 ) -> Result<opentelemetry_otlp::LogExporter, TelemetryError> {
     build_exporter!(opentelemetry_otlp::LogExporter, target, runtime)
+}
+
+fn is_https_endpoint(endpoint: &str) -> bool {
+    endpoint
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https"))
+}
+
+fn split_grpc_scheme(endpoint: &str) -> (bool, String) {
+    if let Some((scheme, rest)) = endpoint.split_once("://") {
+        if scheme.eq_ignore_ascii_case("https") {
+            return (true, format!("http://{rest}"));
+        }
+        if scheme.eq_ignore_ascii_case("http") {
+            return (false, format!("http://{rest}"));
+        }
+    }
+    (false, format!("http://{endpoint}"))
 }
 
 #[cfg(test)]

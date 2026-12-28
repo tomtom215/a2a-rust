@@ -64,13 +64,9 @@ followed by the check's name, its time in seconds and a detail; then one JSON
 line per check; then a count of passed, failed and not exercised. The process
 exits non-zero if any check failed.
 
-The README records the runs rather than a transcript, and this page leaves them
-there: model files with checksums, llama.cpp commits, host, per-check timings
-and the telemetry feed. In short, every recorded run (2026-10-23 and
-2026-10-24, Qwen3-1.7B and Qwen3.5-2B on four shared vCPUs) exited 0 with
-10 of 10 checks passing and none not exercised, and no check took more than
-17 s. On 2026-10-30, with the drafts check added, two Qwen3.5-2B runs passed
-11 of 11.
+The example README records representative runs against local `Qwen3-1.7B` and
+`Qwen3.5-2B` models served by `llama.cpp`, passing all 11 checks with zero
+unexercised checks.
 
 ## The eleven checks
 
@@ -149,14 +145,12 @@ gave the same verdicts in both sets of runs.
 
 ## Where next
 
-- [Dogfooding Against a Real Model](../deployment/dogfooding-real-model.md)
-  tells the story of these runs.
-- [Human Oversight](../deployment/oversight.md) covers halts, the
+- [Human Oversight](../compliance/oversight.md) covers halts, the
   authenticated `/admin/v1/halts` & `/admin/v1/leases` control plane, and
   approval quorums.
 - [The a2a Command-Line Client](../reference/cli.md) documents `a2a halt`,
   `a2a resume`, and `a2a leases`.
-- [Provenance and Signatures](../deployment/provenance.md) covers the signed
+- [Provenance and Signatures](../compliance/provenance.md) covers the signed
   parts and the key check.
 - [Delegating to Another Agent](../client/delegation.md) covers budgeted
   delegation.

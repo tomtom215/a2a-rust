@@ -12,6 +12,10 @@ members = [
     "crates/a2a-protocol-telemetry",
     "crates/a2a-protocol-client",
     "crates/a2a-protocol-server",
+    "crates/a2a-audit",
+    "crates/a2a-swarm",
+    "crates/a2a-tool-loop",
+    "crates/a2a-skills",
     "crates/a2a-protocol-sdk",
     "crates/a2a-protocol-discovery",
     "examples/harness",
@@ -19,27 +23,27 @@ members = [
     "examples/echo-agent",
     "examples/agent-team",
     "examples/multi-lang-team",
-    "examples/rig-agent",
-    "examples/mcp-agent",
     "examples/tool-loop-agent",
     "examples/live-model",
-    "examples/mcp-bridge",
     "examples/resilient-agent",
     "examples/swarm",
     "examples/langfuse-agent",
     "benches",
     "book-tests",
-    "tck",
     "tck/sut",
     "tools/a2a-cli",
 ]
 # Standalone examples kept outside the root workspace so their extra deps
-# (`genai` -> `serde_json/preserve_order`, `tikv-jemalloc-sys` -> `make`) do
-# not unify into workspace builds or benchmarks.
+# (`genai` -> `serde_json/preserve_order`, `tikv-jemalloc-sys` -> `make`,
+# `rig-core`/`rmcp`/`schemars` -> `chrono` & `reqwest`) do not unify into
+# workspace builds or benchmarks.
 exclude = [
     "examples/deploy-agent",
     "examples/genai-agent",
     "examples/incident-response",
+    "examples/mcp-agent",
+    "examples/mcp-bridge",
+    "examples/rig-agent",
 ]
 
 [workspace.package]
@@ -71,27 +75,25 @@ tracing = { version = ">=0.1.40, <0.2" }
 # Test-only: capture emitted tracing events so log-only branches are assertable.
 tracing-subscriber = { version = ">=0.3.18, <0.4", default-features = false, features = ["fmt", "std"] }
 
+# Wire compression (optional — behind `compression` feature flag)
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+zstd   = { version = "0.14" }
+brotli = { version = "9.1" }
+
 # gRPC (optional — behind `grpc` feature flag)
-tonic              = { version = "0.14" }
-prost              = { version = "0.14" }
-prost-types        = { version = "0.14" }
-prost-build        = { version = "0.14" }
-tonic-prost        = { version = "0.14" }
-tonic-prost-build  = { version = "0.14" }
-tonic-types        = { version = "0.14" }
-tokio-stream       = { version = "0.1" }
-# Ships prebuilt `protoc` binaries for linux/{x86,aarch64}, macos/{x86,aarch64},
-# and windows x86_64. Used by the grpc-feature build scripts so that contributors
-# and CI runners do not need to install protobuf-compiler manually — a clean
-# `cargo build --features grpc` works out of the box.
-protoc-bin-vendored = { version = "3" }
+tonic        = { version = "0.14" }
+prost        = { version = "0.14" }
+prost-types  = { version = "0.14" }
+tonic-prost  = { version = "0.14" }
+tonic-types  = { version = "0.14" }
+tokio-stream = { version = "0.1" }
 # RFC 3339 timestamp parsing/formatting for the protobuf conversion layer
 # (google.protobuf.Timestamp ⇄ ISO 8601 strings). Optional, `proto` feature only.
 time = { version = "0.3.47", default-features = false, features = ["parsing", "formatting"] }
 
 # The SQL stores (optional). The driver is chosen by the crate that uses it:
 # `a2a-protocol-server`'s `sqlite` and `postgres` features each add their own,
-# so a PostgreSQL-only build does not compile SQLite (release audit F25).
+# so a PostgreSQL-only build does not compile SQLite.
 [workspace.dependencies.sqlx]
 version = "0.9"
 default-features = false
@@ -100,6 +102,19 @@ features = ["runtime-tokio"]
 [workspace.dependencies.criterion]
 version = "0.8"
 features = ["html_reports"]
+
+[workspace.lints.rust]
+# `cargo kani` builds with `--cfg kani` (`a2a-protocol-types`); `cargo fuzz`
+# builds with `--cfg fuzzing` (`a2a-protocol-client`, `a2a-protocol-server`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)", "cfg(fuzzing)"] }
+
+[workspace.lints.clippy]
+unwrap_used   = "deny"
+expect_used   = "deny"
+panic         = "deny"
+unreachable   = "deny"
+todo          = "deny"
+unimplemented = "deny"
 
 # Keep local dev/test builds lean: line-tables-only preserves file:line panic
 # backtraces for workspace crates at a fraction of full DWARF size, while
@@ -112,21 +127,27 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = 0
 
+# Fast, un-stripped profile for CI TCK / SUT / example builds: avoids
+# `[profile.release]`'s fat LTO + `codegen-units = 1` on every PR while
+# staying fast enough for live conformance and example harnesses.
+[profile.ci]
+inherits      = "dev"
+opt-level     = 1
+debug         = 0
+lto           = false
+codegen-units = 256
+
 # Unwinding, not `panic = "abort"`: the handler catches an executor's panic
-# and marks its task Failed, and that only works if the panic unwinds. With
-# abort, one panic in one task killed the process with every stream it served,
-# in every binary built here, the deploy-agent image included (audit A4,
-# 2026-10-29). An application's own crate uses its own profile.
+# and marks its task Failed, which requires unwinding rather than aborting
+# the process along with every active stream. Downstream applications choose
+# their own profile.
 [profile.release]
 lto           = true
 opt-level     = 3
 codegen-units = 1
 strip         = true
 
-# Build profile for cargo-mutants (selected by `--profile=mutants` on the
-# command line in .github/workflows/mutants.yml). Mutant runs rebuild and
-# relink the mutated crate hundreds of times; debuginfo dominates that cost and
-# is useless there.
-[profile.mutants]
-inherits = "dev"
-debug = "none"
+[profile.ci-release]
+inherits      = "release"
+lto           = "thin"
+codegen-units = 16

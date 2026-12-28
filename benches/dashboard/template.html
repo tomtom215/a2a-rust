@@ -5,6 +5,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>a2a-rust Benchmark Dashboard</title>
+<link rel="icon" href="../brand/favicon.svg" type="image/svg+xml">
 <!-- Served from the site itself (book/static/), not a CDN: see book/static/vendor/README.md. -->
 <style>
 @font-face{font-family:'Space Grotesk';src:url('../fonts/SpaceGrotesk.woff2') format('woff2');font-weight:300 700;font-style:normal;font-display:swap}
@@ -14,14 +15,17 @@
 <script src="../vendor/chart.umd.min.js"></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-:root{--bg:#0c0c0e;--surface:#141417;--border:#232329;--cyan:#00e5cc;--amber:#f5a623;
---green:#00d68f;--rose:#ff6b8a;--violet:#b18cfe;--blue:#5b9cf6;--text:#eaeaed;
---text-sec:#9898a4;--text-muted:#56565f;--radius:8px}
+:root{--bg:#0f1419;--surface:#161b22;--border:#2b333d;--accent:#f0a93b;--accent-dim:#d97706;--cyan:#00e5cc;--amber:#f0a93b;
+--green:#00d68f;--rose:#ff6b8a;--violet:#b18cfe;--blue:#5b9cf6;--text:#e6e1cf;
+--text-sec:#9ea7b3;--text-muted:#6c7682;--radius:8px}
 body{font-family:'Space Grotesk',system-ui,sans-serif;background:var(--bg);color:var(--text);line-height:1.5;min-height:100vh}
 .mono{font-family:'JetBrains Mono',monospace}
-a{color:var(--cyan)}
+a{color:var(--accent);text-decoration:none}
+a:hover{color:#fbbf5a;text-decoration:underline}
 .wrap{max-width:1280px;margin:0 auto;padding:0 1rem}
-header{padding:1.25rem 0;border-bottom:1px solid var(--border)}
+header{padding:1.25rem 0;border-bottom:2px solid var(--accent-dim)}
+.header-top{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.back-link{font-size:.82rem;font-weight:600;color:var(--accent);white-space:nowrap}
 header h1{font-size:1.35rem;font-weight:700;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .badge{font-size:.7rem;padding:2px 8px;border-radius:99px;background:var(--surface);border:1px solid var(--border);color:var(--text-sec)}
 .subtitle{color:var(--text-sec);font-size:.8rem;margin-top:.2rem}
@@ -30,8 +34,8 @@ header h1{font-size:1.35rem;font-weight:700;display:flex;align-items:center;gap:
 .tabs button{background:none;border:none;color:var(--text-sec);padding:.5rem .75rem;font:inherit;font-size:.78rem;cursor:pointer;
   white-space:nowrap;border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
 .tabs button:hover,.tabs button:focus-visible{color:var(--text)}
-.tabs button[aria-selected="true"]{color:var(--cyan);border-bottom-color:var(--cyan)}
-.tabs button:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px;border-radius:4px 4px 0 0}
+.tabs button[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
+.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px 4px 0 0}
 .tab-panel{display:none;padding:.75rem 0}
 .tab-panel.active{display:block}
 .grid{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
@@ -50,8 +54,8 @@ header h1{font-size:1.35rem;font-weight:700;display:flex;align-items:center;gap:
 table.bench-table{width:100%;border-collapse:collapse;font-size:.82rem}
 table.bench-table th{text-align:left;color:var(--text-sec);font-weight:600;padding:.5rem .75rem;border-bottom:2px solid var(--border);font-size:.78rem;position:sticky;top:0;background:var(--surface);z-index:1}
 table.bench-table td{padding:.4rem .75rem;border-bottom:1px solid var(--border);font-family:'JetBrains Mono',monospace;font-size:.78rem}
-table.bench-table tr:hover{background:rgba(0,229,204,.06)}
-table.bench-table .group-header td{background:var(--bg);color:var(--cyan);font-family:'Space Grotesk',system-ui,sans-serif;font-weight:600;font-size:.78rem;padding:.6rem .75rem;border-bottom:1px solid var(--border);letter-spacing:.02em}
+table.bench-table tr:hover{background:rgba(240,169,59,.08)}
+table.bench-table .group-header td{background:var(--bg);color:var(--accent);font-family:'Space Grotesk',system-ui,sans-serif;font-weight:600;font-size:.78rem;padding:.6rem .75rem;border-bottom:1px solid var(--border);letter-spacing:.02em}
 .table-scroll{max-height:600px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .search-box{width:100%;padding:.5rem .75rem;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
   color:var(--text);font:inherit;font-size:.85rem;margin-bottom:.75rem}
@@ -79,19 +83,22 @@ footer{border-top:1px solid var(--border);padding:1rem 0;margin-top:1.5rem;color
 <body>
 <div class="wrap">
   <header>
-    <h1>a2a-rust Benchmarks <span class="badge" id="hdr-version"></span> <span class="badge" id="hdr-count"></span></h1>
+    <div class="header-top">
+      <h1>a2a-rust Benchmarks <span class="badge" id="hdr-version"></span> <span class="badge" id="hdr-count"></span></h1>
+      <a class="back-link" href="../index.html">&larr; Back to a2a-rust Book</a>
+    </div>
     <p class="subtitle" id="hdr-meta"></p>
   </header>
   <nav class="tabs" role="tablist" aria-label="Benchmark categories" id="tablist"></nav>
   <main id="panels"></main>
-  <footer>Benchmarks collected with Criterion.rs on isolated CI runners. Lower is better unless noted. Each measurement is the median of 100+ iterations after warm-up.</footer>
+  <footer>Benchmarks collected with Criterion.rs on isolated CI runners. Lower is better unless noted. Each measurement is the median of Criterion samples (100 by default; 10&ndash;20 for slow end-to-end groups) after warm-up.</footer>
 </div>
 <script>
 "use strict";
 const D = "__BENCHMARK_DATA__";
 const DASH = "\u2014";
-const C = {cyan:"#00e5cc",amber:"#f5a623",green:"#00d68f",rose:"#ff6b8a",violet:"#b18cfe",blue:"#5b9cf6",slate:"#64748b",teal:"#2dd4bf"};
-const CL = [C.cyan,C.amber,C.green,C.rose,C.violet,C.blue,C.slate,C.teal];
+const C = {amber:"#f0a93b",cyan:"#00e5cc",green:"#00d68f",rose:"#ff6b8a",violet:"#b18cfe",blue:"#5b9cf6",slate:"#64748b",teal:"#2dd4bf"};
+const CL = [C.amber,C.cyan,C.green,C.rose,C.violet,C.blue,C.slate,C.teal];
 
 function safe(fn,fb){try{const v=fn();return v!=null&&v!==0?v:fb}catch{return fb}}
 function $(s,p){return(p||document).querySelector(s)}
@@ -102,7 +109,7 @@ function fmt(v,unit){if(v==null||v===DASH)return DASH;const n=Number(v);if(isNaN
 
 function metricBox(label,value,unit,color){
   const d=el("div","metric");
-  d.innerHTML='<div class="value mono" style="color:'+(color||C.cyan)+'">'+fmt(value,unit||"")+'</div><div class="label">'+label+'</div>';
+  d.innerHTML='<div class="value mono" style="color:'+(color||C.amber)+'">'+fmt(value,unit||"")+'</div><div class="label">'+label+'</div>';
   return d;}
 function card(title){const c=el("div","card");if(title){c.appendChild(el("h3","",title))}return c}
 function chartCard(title,sizeClass){const c=card(title);const w=el("div","chart-wrap"+(sizeClass?" "+sizeClass:""));

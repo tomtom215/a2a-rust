@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The one constructor of every `failed` status the handler writes for an
-//! executor that did not end its task itself (ENG-07 step 3; duplicate
-//! decision 1 of the lifecycle trace, `docs/program/evidence/12-lifecycle-trace.md`).
+//! Central constructor for every `failed` status the handler writes when an
+//! executor does not terminate its own task.
 //!
-//! Until 2026-12-03 five sites built it, each with its own message and
-//! class. What differs per reason is kept, and decided here: each
-//! [`FailReason`] says what its status carries.
+//! Each [`FailReason`] determines the exact status message and failure
+//! classification.
 
 use a2a_protocol_extensions::failure::{FailureClass, set_class};
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState, TaskStatus};
 
-/// The message of a task whose executor panicked. What it panicked with is
-/// its own business (SEC-07 withholds an executor's internal error text for
-/// the same reason).
+/// The status message recorded when an executor panics; panic payloads are
+/// withheld from callers just like internal error text.
 pub const PANICKED: &str = "The agent stopped unexpectedly before it finished this task.";
 
 /// Why the handler, not the executor, ends a task `failed`.
@@ -29,7 +26,7 @@ pub enum FailReason<'a> {
         /// Its failure class.
         class: FailureClass,
     },
-    /// The executor panicked: a fixed message, no class (audit D-03).
+    /// The executor panicked: a fixed message, no class.
     Panicked,
     /// The claim reaper found no replica running the task: its message,
     /// class `transient`.
@@ -38,12 +35,12 @@ pub enum FailReason<'a> {
     /// state machine refuses: no message, no class.
     Unexplained,
     /// The store did not take one of the task's updates, so its run was
-    /// stopped rather than continued against a task the store does not hold
-    /// (register X-10): [`NOT_STORED`], class `transient`.
+    /// stopped rather than continued against a task the store does not hold:
+    /// [`NOT_STORED`], class `transient`.
     NotStored,
     /// Under `DurableProduction`, the push outbox refused one of the task's
-    /// events for good, as larger than its quota allows when it holds nothing
-    /// (X4-4), so the event could not be promised to the task's webhooks and
+    /// events for good, as larger than its quota allows when it holds
+    /// nothing, so the event could not be promised to the task's webhooks and
     /// was not stored: [`PUSH_OVERSIZED`], class `budget_exhausted`.
     PushOversized,
 }

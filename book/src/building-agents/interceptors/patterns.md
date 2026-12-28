@@ -9,7 +9,7 @@ built-in `RateLimitInterceptor` in full.
 
 ## Logging
 
-Log the method, the outcome, and how long the call took from [`on_complete`](./server.md#seeing-every-outcome-on_complete)
+Log the method, the outcome, and how long the call took from [`on_complete`](../interceptors.md#seeing-every-outcome-on_complete)
 (`CallContext::received_at()` is when the call arrived):
 
 ```rust
@@ -68,7 +68,7 @@ impl ServerInterceptor for LoggingInterceptor {
 Count requests. A counter in `before` counts every call that reaches this
 interceptor, whatever its outcome; to count successes and failures separately,
 or to time calls, use
-[`on_complete`](./server.md#seeing-every-outcome-on_complete):
+[`on_complete`](../interceptors.md#seeing-every-outcome-on_complete):
 
 ```rust
 # use std::future::Future;

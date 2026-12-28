@@ -26,3 +26,6 @@ tokio               = { workspace = true, features = ["time"] }
 # a protocol refusal. A dev-dependency, so the example's own dependency
 # surface is unchanged.
 serde_json = { workspace = true }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

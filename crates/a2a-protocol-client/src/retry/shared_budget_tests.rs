@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A retry paid from a pool's per-origin budget as well as the client's own
-//! (ADR 0050 decision 6), and an open circuit as a safe retry.
+//! A retry paid from a pool's per-origin budget as well as the client's own,
+//! and an open circuit as a safe retry.
 
 use std::collections::HashMap;
 use std::future::Future;

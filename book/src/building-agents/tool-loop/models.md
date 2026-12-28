@@ -8,7 +8,7 @@ turn, provider-neutral. This page covers `OpenAiChatModel`, the bundled client
 for the chat-completions API, and writing a `ToolModel` for any other
 provider.
 
-> **Cargo feature.** Every block on this page needs the `tool-loop` feature: `a2a-protocol-sdk = { version = "0.17", features = ["tool-loop"] }`, or `a2a-protocol-server = { version = "0.17", features = ["tool-loop"] }` on its own.
+> **Cargo feature.** Every block on this page needs the `tool-loop` feature: `a2a-protocol-sdk = { version = "0.17", features = ["tool-loop"] }`, or `a2a-tool-loop = "0.17"` on its own.
 
 ## `OpenAiChatModel`
 
@@ -18,7 +18,7 @@ that OpenAI, llama.cpp's `llama-server`, vLLM and Ollama all serve:
 ```rust,no_run
 use std::time::Duration;
 
-use a2a_protocol_sdk::server::tool_loop::OpenAiChatModel;
+use a2a_protocol_sdk::tool_loop::OpenAiChatModel;
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 // llama.cpp's llama-server, with Qwen3's thinking turned off.
@@ -103,7 +103,7 @@ A scripted model, as a test might use:
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_sdk::server::tool_loop::{
+use a2a_protocol_sdk::tool_loop::{
     ChatRequest, ModelError, ModelTurn, TokenUsage, ToolModel,
 };
 
@@ -142,7 +142,7 @@ example, a local `llama-server -np 2` or a rate-limited cloud tier), share an
 `InferenceLimit` across one or more `LimitedModel` wrappers:
 
 ```rust,no_run
-use a2a_protocol_sdk::server::tool_loop::{InferenceLimit, LimitedModel, OpenAiChatModel};
+use a2a_protocol_sdk::tool_loop::{InferenceLimit, LimitedModel, OpenAiChatModel};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let limit = InferenceLimit::new(2);

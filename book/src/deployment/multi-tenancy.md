@@ -24,11 +24,11 @@ Three resolvers ship:
 | `HeaderTenantResolver` | a request header | a proxy you control sets it and strips any inbound copy |
 | `PathSegmentTenantResolver` | a URL path segment | the same, and never on its own |
 
-`BearerTokenTenantResolver::default()` (and the deprecated `new()`) names the
-unverified token by a digest, `tenant_id_for_token(token)`, so the caller still
-chooses its own tenant, but the token itself is no longer stored, exported or
-audited as the tenant id; it is for tests. Until 0.16 the tenant was the raw
-token ([upgrading](../reference/upgrading/0.15-to-0.16.md)).
+`BearerTokenTenantResolver::default()` names the unverified token by a SHA-256
+digest (`sha256:<32 hex chars>`), so the caller still chooses its own tenant,
+but the token itself is no longer stored, exported or audited as the tenant
+id; it is for tests. Until 0.16 the tenant was the raw token
+([upgrading](../reference/upgrading/0.15-to-0.16.md)).
 
 A resolver does nothing until you install it with
 `RequestHandlerBuilder::with_tenant_resolver`. Without one the handler uses the
@@ -280,9 +280,9 @@ counts as finished for this too.)
 tenant stores have no total; size their tables with the database.
 
 ```rust
-use a2a_protocol_server::{TenantAwareInMemoryTaskStore, TenantStoreConfig};
+use a2a_protocol_server::{InMemoryTaskStore, TenantStoreConfig};
 
-let store = TenantAwareInMemoryTaskStore::with_config(
+let store = InMemoryTaskStore::with_tenant_config(
     TenantStoreConfig::default().with_max_total_tasks(100_000),
 );
 assert_eq!(store.total_tasks(), Some(0));
@@ -326,7 +326,7 @@ subscribe to Alice's, and register a webhook on them):
 * `isolate_tasks_by_caller()` says it explicitly and requires every caller to
   be identified: a request with no identity is refused, and `build()` refuses
   a chain with no authenticating interceptor.
-* An [approval gate](./oversight.md) that wants an approver other than the
+* An [approval gate](../compliance/oversight.md) that wants an approver other than the
   requester cannot work while tasks are isolated, since the approver could
   never reach the requester's task; `build()` refuses the pair and names the
   two ways out (share tasks, or allow self-approval).
@@ -353,11 +353,11 @@ store (`with_task_store_arc`, `with_push_config_store_arc`) to call it.
 ```rust
 # async fn run() {
 use std::sync::Arc;
-use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::push::InMemoryPushConfigStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 
-let tasks = Arc::new(TenantAwareInMemoryTaskStore::new());
-let webhooks = Arc::new(TenantAwareInMemoryPushConfigStore::new());
+let tasks = Arc::new(InMemoryTaskStore::new());
+let webhooks = Arc::new(InMemoryPushConfigStore::new());
 // ... builder.with_task_store_arc(tasks.clone()).with_push_config_store_arc(webhooks.clone())
 
 let caller = a2a_protocol_server::auth::caller_id::bearer("alice");
@@ -429,7 +429,7 @@ What it leaves to you: whether the resolver is in fact authorized, retention
 and erasure of what the stores hold, a tool-using agent's own strictness
 (`ToolLoop::strict`, `ArgumentCheck`, `AuditedPolicy`), and, for an approver
 who is not the requester, `ApprovalGate::with_review_grants()`
-([Human oversight](./oversight.md)).
+([Human oversight](../compliance/oversight.md)).
 
 ## What is not isolated
 

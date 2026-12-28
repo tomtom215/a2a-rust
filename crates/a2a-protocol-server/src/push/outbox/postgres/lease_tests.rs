@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Deterministic unit tests for [`LeaseState`] in-flight reservation tracking,
-//! refill freeze snapshots, and cancellation-safe RAII guards (`F-005`).
+//! refill freeze snapshots, and cancellation-safe RAII guards.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

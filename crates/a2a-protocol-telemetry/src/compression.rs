@@ -3,17 +3,12 @@
 
 //! Compression of OTLP export bodies.
 //!
-//! `OTEL_EXPORTER_OTLP_COMPRESSION` (and the per-signal forms) is read here,
-//! not left to `opentelemetry-otlp`, for the reason `config.rs` gives for the
-//! protocol: `opentelemetry-otlp` *warns and ignores* a value it was not built
-//! to honour, and `Telemetry` has no subscriber yet when it builds the
-//! exporters, so the warning went nowhere and the export went out
-//! uncompressed. Measured 2026-10-26 against `hello-agent`: with
-//! `OTEL_EXPORTER_OTLP_COMPRESSION=gzip` the collector received no
-//! `Content-Encoding` and the same 6.6 KB body. A value this crate cannot act
-//! on is noted, by name, in [`Telemetry::notices`](super::Telemetry::notices),
-//! and the export is uncompressed: the specification has an SDK warn and ignore
-//! it, and it was an error until 2026-11-01 (audit C-08).
+//! `OTEL_EXPORTER_OTLP_COMPRESSION` (and the per-signal forms) is read here
+//! rather than delegated to `opentelemetry-otlp`, because `opentelemetry-otlp`
+//! logs warnings through `tracing` before `Telemetry` installs a subscriber.
+//! Unsupported values are recorded in
+//! [`Telemetry::notices`](super::Telemetry::notices) and fall back to
+//! uncompressed export per the OpenTelemetry specification.
 
 use super::config::{Env, Notes, Signal};
 

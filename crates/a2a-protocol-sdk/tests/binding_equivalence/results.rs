@@ -21,7 +21,15 @@ use crate::harness::{Binding, COUNT, NUMBERED, serve};
 
 /// What the server mints per call, and so may differ between two calls
 /// that asked the same thing.
-const MINTED: [&str; 5] = ["id", "contextId", "taskId", "messageId", "timestamp"];
+const MINTED: [&str; 7] = [
+    "id",
+    "contextId",
+    "taskId",
+    "messageId",
+    "timestamp",
+    "createdAt",
+    "updatedAt",
+];
 
 fn without_minted(mut value: Value) -> Value {
     fn strip(v: &mut Value) {
@@ -52,7 +60,7 @@ fn as_instants(mut value: Value) -> Value {
         match v {
             Value::Object(map) => {
                 for (key, field) in map.iter_mut() {
-                    if key == "timestamp" {
+                    if matches!(key.as_str(), "timestamp" | "createdAt" | "updatedAt") {
                         let at = field.as_str().and_then(parse_iso8601_to_unix_millis);
                         *field = Value::from(at.expect("an RFC 3339 timestamp"));
                     } else {
@@ -216,4 +224,172 @@ async fn bind_equiv_002_one_push_config_reads_the_same_through_every_binding() {
     assert_eq!(got[0].1["url"], HOOK);
     all_equal(&got, "GetTaskPushNotificationConfig");
     all_equal(&listed, "ListTaskPushNotificationConfigs");
+}
+
+/// Signed artifact provenance MUST verify identically over live JSON-RPC,
+/// REST, and gRPC TCP connections for trailing-zero (`.530Z`, `.000Z`, `.5Z`)
+/// and sub-millisecond (`.530100Z`, `.530100020Z`) `updated_at` timestamps.
+#[cfg(all(feature = "signing", feature = "grpc"))]
+#[tokio::test]
+async fn artifact_provenance_survives_trailing_zero_and_sub_ms_timestamps_on_all_bindings() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+
+    use a2a_protocol_client::transport::grpc::GrpcTransportConfig;
+    use a2a_protocol_client::{ClientBuilder, GrpcTransport};
+    use a2a_protocol_extensions::provenance::{ContentSigner, verify_content};
+    use a2a_protocol_server::builder::RequestHandlerBuilder;
+    use a2a_protocol_server::dispatch::{DispatchConfig, JsonRpcDispatcher, RestDispatcher};
+    use a2a_protocol_server::streaming::EventQueueWriter;
+    use a2a_protocol_server::{
+        AgentExecutor, EventEmitter, GrpcConfig, GrpcDispatcher, RequestContext, Server,
+    };
+    use a2a_protocol_types::ProtocolVersion;
+    use a2a_protocol_types::artifact::Artifact;
+    use a2a_protocol_types::error::A2aResult;
+    use a2a_protocol_types::events::{StreamResponse, TaskArtifactUpdateEvent};
+    use a2a_protocol_types::message::{Message, Part};
+    use a2a_protocol_types::params::MessageSendParams;
+    use a2a_protocol_types::responses::SendMessageResponse;
+    use a2a_protocol_types::signing::{Jwks, SigningKey};
+    use a2a_protocol_types::task::TaskState;
+
+    struct StampedExecutor(&'static str);
+    impl AgentExecutor for StampedExecutor {
+        fn execute<'a>(
+            &'a self,
+            ctx: &'a RequestContext,
+            queue: &'a dyn EventQueueWriter,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            let ts = self.0;
+            Box::pin(async move {
+                let mut art = Artifact::new("art-prov", vec![Part::text("signed-body")]);
+                art.updated_at = Some(ts.to_owned());
+                queue
+                    .write(StreamResponse::ArtifactUpdate(
+                        TaskArtifactUpdateEvent::new(
+                            ctx.task_id.clone(),
+                            ctx.context_id.clone(),
+                            art,
+                        )
+                        .with_last_chunk(true),
+                    ))
+                    .await?;
+                EventEmitter::new(ctx, queue)
+                    .status(TaskState::Completed)
+                    .await
+            })
+        }
+    }
+
+    for (raw_ts, canonical_ts) in [
+        ("2035-06-15T12:34:56.530Z", "2035-06-15T12:34:56.530Z"),
+        ("2035-06-15T12:34:56.000Z", "2035-06-15T12:34:56Z"),
+        ("2035-06-15T12:34:56.5Z", "2035-06-15T12:34:56.500Z"),
+        ("2035-06-15T12:34:56.530100Z", "2035-06-15T12:34:56.530100Z"),
+        (
+            "2035-06-15T12:34:56.530100020Z",
+            "2035-06-15T12:34:56.530100020Z",
+        ),
+    ] {
+        let signing_key = SigningKey::generate_ed25519().expect("ed25519 key");
+        let signer = ContentSigner::from_signing_key("k-prov", signing_key);
+        let keys = Jwks::new(vec![signer.public_jwk()]);
+        let handler = Arc::new(
+            RequestHandlerBuilder::new(StampedExecutor(raw_ts))
+                .without_agent_card()
+                .with_content_signer(signer)
+                .build()
+                .expect("handler"),
+        );
+
+        let versions = [ProtocolVersion::V1_0, ProtocolVersion::V1_1];
+        let http = DispatchConfig::default().with_supported_versions(versions);
+        let rpc_srv = Server::bind("127.0.0.1:0").await.expect("rpc bind");
+        let rpc_addr = rpc_srv.local_addr().expect("rpc addr");
+        let rpc_h = tokio::spawn(rpc_srv.serve_with_shutdown(
+            JsonRpcDispatcher::with_config(Arc::clone(&handler), http.clone()),
+            std::future::pending(),
+        ));
+
+        let rest_srv = Server::bind("127.0.0.1:0").await.expect("rest bind");
+        let rest_addr = rest_srv.local_addr().expect("rest addr");
+        let rest_h = tokio::spawn(rest_srv.serve_with_shutdown(
+            RestDispatcher::with_config(Arc::clone(&handler), http),
+            std::future::pending(),
+        ));
+
+        let grpc_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("grpc bind");
+        let grpc_addr = grpc_listener.local_addr().expect("grpc addr");
+        let grpc_h = tokio::spawn(
+            GrpcDispatcher::new(
+                Arc::clone(&handler),
+                GrpcConfig::default().with_supported_versions(versions),
+            )
+            .serve_with_shutdown(grpc_listener, std::future::pending()),
+        );
+
+        let SendMessageResponse::Task(created) = ClientBuilder::new(format!("http://{rpc_addr}"))
+            .build()
+            .expect("create client")
+            .send_message(MessageSendParams::new(Message::user_text("u-1", "go")))
+            .await
+            .expect("send")
+        else {
+            panic!("expected task");
+        };
+        let tid = created.id.0.clone();
+
+        // Both readers must verify the same stored artifact. Only the
+        // 1.1 wire schema includes updatedAt in the signed content.
+        for version in versions {
+            let rpc_client = ClientBuilder::new(format!("http://{rpc_addr}"))
+                .with_protocol_version(version)
+                .build()
+                .expect("rpc client");
+            let rest_client = ClientBuilder::new(format!("http://{rest_addr}"))
+                .with_protocol_binding("HTTP+JSON")
+                .with_protocol_version(version)
+                .build()
+                .expect("rest client");
+            let grpc_transport = GrpcTransport::connect_with_config(
+                format!("http://{grpc_addr}"),
+                GrpcTransportConfig::default().with_protocol_version(version),
+            )
+            .await
+            .expect("grpc connect");
+            let grpc_client = ClientBuilder::new(format!("http://{grpc_addr}"))
+                .with_custom_transport(grpc_transport)
+                .with_protocol_version(version)
+                .build()
+                .expect("grpc client");
+
+            for (label, client) in [
+                ("jsonrpc", &rpc_client),
+                ("rest", &rest_client),
+                ("grpc", &grpc_client),
+            ] {
+                let task = client
+                    .get_task(TaskQueryParams::new(&tid))
+                    .await
+                    .unwrap_or_else(|e| panic!("{label} get_task failed for {raw_ts}: {e}"));
+                let art = &task.artifacts.expect("artifacts")[0];
+                assert_eq!(
+                    art.updated_at.as_deref(),
+                    (version == ProtocolVersion::V1_1).then_some(canonical_ts),
+                    "{label} {version} canonical timestamp for {raw_ts}"
+                );
+                verify_content(art, &keys).unwrap_or_else(|e| {
+                    panic!("{label} {version} provenance failed for {raw_ts}: {e}")
+                });
+            }
+        }
+
+        rpc_h.abort();
+        rest_h.abort();
+        grpc_h.abort();
+    }
 }

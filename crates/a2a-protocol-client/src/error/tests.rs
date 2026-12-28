@@ -389,8 +389,8 @@ fn a_zero_drop_count_is_reported_as_zero_not_as_absent() {
     assert_eq!(lagged.dropped_event_count(), Some(0));
 }
 
-/// COR-05: only the typed `HALTED` detail makes a halt; the prose, a bare
-/// 503 and any other error do not.
+/// Only the typed `HALTED` detail makes a halt; the prose, a bare 503 and any
+/// other error do not.
 #[test]
 fn only_the_typed_detail_is_a_halt() {
     let halted = ClientError::Protocol(A2aError::with_data(

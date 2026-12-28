@@ -123,14 +123,22 @@ pub fn escape_line(line: &str) -> String {
 }
 
 /// A word rustdoc readers take for code and clippy's `doc_markdown` wants in
-/// a code span: letters and digits with a capital after a lower-case letter
-/// (`AgentCard`, `ProtoJSON`).
+/// a code span: CamelCase identifiers (`AgentCard`, `ProtoJSON`) or
+/// `SCREAMING_SNAKE_CASE` proto enum constants (`INPUT_REQUIRED`).
 pub fn is_identifier(word: &str) -> bool {
-    word.chars().all(|c| c.is_ascii_alphanumeric())
+    let camel = word.chars().all(|c| c.is_ascii_alphanumeric())
         && word
             .as_bytes()
             .windows(2)
-            .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase())
+            .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+    let screaming_snake = word.contains('_')
+        && !word.starts_with('_')
+        && !word.ends_with('_')
+        && word
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && word.chars().any(|c| c.is_ascii_uppercase());
+    camel || screaming_snake
 }
 
 /// `TaskState` as `TASK_STATE`.

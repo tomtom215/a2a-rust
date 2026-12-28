@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Whether an error proves that the request was not accepted (decision D-1,
-//! revised 2026-11-28).
+//! Whether an error proves that the request was not accepted.
 //!
 //! Four questions about a failed call are kept apart, because each has its
 //! own evidence:
@@ -29,32 +28,30 @@
 //! that forwarded the request first, and over gRPC a status without the A2A
 //! `ErrorInfo` may come from any proxy.
 //!
-//! Nor is a retry hint (2026-11-28 review). A `429`, a `503` with
-//! `Retry-After` and a `RetryInfo` detail each say "try later", not "nothing
-//! was done": a gateway answers `503` when its upstream reset after it
-//! forwarded the request, and a peer's executor may raise a rate-limit error
-//! after the task was stored. What is left are refusals the client made
-//! itself before sending, and refusals that say on the wire that they were
-//! made before any work: this SDK's mark
+//! Nor is a retry hint. A `429`, a `503` with `Retry-After` and a `RetryInfo`
+//! detail each say "try later", not "nothing was done": a gateway answers `503`
+//! when its upstream reset after it forwarded the request, and a peer's executor
+//! may raise a rate-limit error after the task was stored. What is left are
+//! refusals the client made itself before sending, and refusals that say on the
+//! wire that they were made before any work: this SDK's mark
 //! ([`a2a_protocol_extensions::acceptance`], on its server's overload, rate-limit,
-//! throttle and shutdown refusals) and its typed refusals of idempotency
-//! keys and of a halted job or tenant.
+//! throttle and shutdown refusals) and its typed refusals of idempotency keys and
+//! of a halted job or tenant.
 //!
 //! Those wire refusals are a peer's assertion, trusted under the peer
-//! contract the maintainer approved on 2026-11-28: a peer of this SDK makes
-//! them before any work. The client cannot check that, so an application
-//! that must not duplicate work at any peer, or must not refund a budget on
-//! another party's word, takes [`RefusalTrust::LocalOnly`]
-//! (`ClientBuilder::with_refusal_trust`, R-012): only a refusal this client
-//! made before sending is then proof, for the retry layer's resend of a
-//! non-idempotent call, a delegation's refund and journal settlement, and a
-//! delegation's unkeyed resend after a refusal of its key.
+//! contract that an A2A server emits them strictly before starting work. The
+//! client cannot check that, so an application that must not duplicate work
+//! at any peer, or must not refund a budget on another party's word, takes
+//! [`RefusalTrust::LocalOnly`] (`ClientBuilder::with_refusal_trust`): only a
+//! refusal this client made before sending is then proof, for the retry
+//! layer's resend of a non-idempotent call, a delegation's refund and journal
+//! settlement, and a delegation's unkeyed resend after a refusal of its key.
 
 use a2a_protocol_extensions::{acceptance, halt, idempotency};
 
 use super::ClientError;
 
-/// Which refusals prove that a request was not accepted (R-012).
+/// Which refusals prove that a request was not accepted.
 ///
 /// `#[non_exhaustive]`: a level added later does not break a `match`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,17 +82,16 @@ impl ClientError {
     /// [`InsecureTransport`](Self::InsecureTransport),
     /// [`CircuitOpen`](Self::CircuitOpen),
     /// [`TooManyPendingRequests`](Self::TooManyPendingRequests)), and for a
-    /// refusal that says it was made before any work: one carrying this
-    /// SDK's `NOT_ACCEPTED` mark ([`a2a_protocol_extensions::acceptance`]), in an
+    /// refusal that says it was made before any work: one carrying this SDK's
+    /// `NOT_ACCEPTED` mark ([`a2a_protocol_extensions::acceptance`]), in an
     /// error's details or in the body of an HTTP status, and this SDK's typed
-    /// refusals of idempotency keys and of a halted job or tenant (an
-    /// `ErrorInfo` in this SDK's domain, which its server raises before it
-    /// stores anything). `false` for everything else, which may have followed
-    /// accepted work: every HTTP status without the mark, `429` and a `503`
-    /// naming a delay included, every A2A error code, a `RetryInfo` delay
-    /// alone, a timeout, a lost connection, and an error after an ambiguous
-    /// attempt. Decision D-1 (`docs/decisions.md`) says why. The wire
-    /// refusals are trusted as the peer's assertion;
+    /// refusals of idempotency keys and of a halted job or tenant (an `ErrorInfo`
+    /// in this SDK's domain, which its server raises before it stores anything).
+    /// `false` for everything else, which may have followed accepted work: every
+    /// HTTP status without the mark, `429` and a `503` naming a delay included,
+    /// every A2A error code, a `RetryInfo` delay alone, a timeout, a lost
+    /// connection, and an error after an ambiguous attempt. The wire refusals are
+    /// trusted as the peer's assertion;
     /// [`proves_not_accepted_under`](Self::proves_not_accepted_under) with
     /// [`RefusalTrust::LocalOnly`] does not trust them.
     #[must_use]
@@ -219,8 +215,8 @@ mod tests {
         }
     }
 
-    /// R-012: `LocalOnly` keeps the client's own refusals and drops every
-    /// peer's; `PeerMarked` is `proves_not_accepted`.
+    /// `LocalOnly` keeps the client's own refusals and drops every peer's;
+    /// `PeerMarked` is `proves_not_accepted`.
     #[test]
     fn local_only_trusts_only_the_clients_own_refusals() {
         use super::RefusalTrust::{LocalOnly, PeerMarked};

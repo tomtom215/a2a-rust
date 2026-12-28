@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What a keyed send asked for, kept beside its idempotency key (X4-13).
+//! What a keyed send asked for, kept beside its idempotency key.
 //!
 //! A key once bound only `(key, message id, task id)`: a send that reused a
 //! key and a message id with another body, another task or another
@@ -71,7 +71,7 @@ impl IdempotencyHolder {
     ///   for a request that is not the one the key was claimed for.
     /// * Otherwise [`Replay`](IdempotencyClaim::Replay). That includes a key
     ///   claimed with no fingerprint (by a store or a release that kept none,
-    ///   or through [`claim_idempotency_key`](super::TaskStore::claim_idempotency_key)),
+    ///   or through [`claim_idempotency_key`](crate::store::IdempotencyStore::claim_idempotency_key)),
     ///   or a claim that brings none: there is nothing to compare, and the
     ///   key's earlier contract (message identity) applies.
     #[must_use]

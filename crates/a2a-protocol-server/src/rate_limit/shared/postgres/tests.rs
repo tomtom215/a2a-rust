@@ -209,10 +209,10 @@ async fn rows_of(pool: &PgPool, caller: &str) -> Vec<(i64, i64)> {
     .expect("rows")
 }
 
-/// The window number is the database's, whatever the caller passes (E-F16).
-/// Three counts under three different caller windows, one of them out of the
-/// range of `i64`, land in the one row the database's clock names: a replica
-/// whose clock is a second ahead no longer counts in a row of its own.
+/// The window number is the database's, whatever the caller passes. Three
+/// counts under three different caller windows, one of them out of the range
+/// of `i64`, land in the one row the database's clock names: a replica whose
+/// clock is a second ahead no longer counts in a row of its own.
 #[tokio::test]
 #[ignore = "needs a live PostgreSQL (see the module docs)"]
 async fn the_window_is_the_databases_whatever_the_caller_passes() {

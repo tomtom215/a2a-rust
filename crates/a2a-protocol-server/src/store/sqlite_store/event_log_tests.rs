@@ -12,7 +12,7 @@
 //! error at startup.
 
 use super::SqliteTaskStore;
-use crate::store::TaskStore;
+use crate::store::{EventLog, TaskRepository, TaskStore};
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
@@ -350,8 +350,9 @@ async fn a_non_positive_position_is_refused_by_the_schema() {
     store.save(&task("t-1")).await.expect("save");
 
     for bad in [0_i64, -1] {
-        let err =
-            sqlx::query("INSERT INTO task_events (task_id, seq, payload) VALUES ('t-1', ?1, '{}')")
+        let err = sqlx::query(
+            "INSERT INTO tenant_task_events (tenant_id, task_id, seq, payload) VALUES ('', 't-1', ?1, '{}')",
+        )
                 .bind(bad)
                 .execute(&store.pool)
                 .await

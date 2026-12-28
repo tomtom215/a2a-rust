@@ -4,15 +4,14 @@
 //! Carrying a message the agent writes during a task in a status update.
 //!
 //! Spec §3.1.2 allows a stream of exactly one `Message`, or a stream that
-//! begins with the `Task` and continues with status and artifact updates.
-//! The message-only stream is the exchange with "no task tracking" (§3.1.2,
+//! begins with the `Task` and continues with status and artifact updates. The
+//! message-only stream is the exchange with "no task tracking" (§3.1.2,
 //! §3.1.1: "simple interactions that don't require task tracking"); once a
 //! task exists, §3.7 gives an agent's message one role, "Status Messages:
 //! Agents attach Messages to status update events". So a `Message` an
 //! executor writes once its task stream has begun, or in a turn that
-//! continues a task, fits neither pattern as it is, and until 2026-10-23 it
-//! was forwarded as it was. The writer sends it as a status update that
-//! keeps the task's state and carries the message.
+//! continues a task, fits neither pattern as it is. The writer sends it as a
+//! status update that keeps the task's state and carries the message.
 //!
 //! The fold happens here, once, before the event is given its position, so
 //! every reader of that position (the send stream, a `SubscribeToTask`

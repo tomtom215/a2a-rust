@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering across tenants (ADR 0036): a tenant steers its own tasks only.
+//! Steering across tenants: a tenant steers its own tasks only.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use super::steer_tests::{
 use crate::builder::RequestHandlerBuilder;
 use crate::error::ServerError;
 use crate::steering::SteeringConfig;
-use crate::store::TenantAwareInMemoryTaskStore;
+use crate::store::InMemoryTaskStore;
 
 // ── Tenants ─────────────────────────────────────────────────────────────────
 
@@ -26,7 +26,7 @@ fn tenant_rig(steering: bool) -> Rig {
         probe: Arc::clone(&probe),
     })
     .without_agent_card()
-    .with_task_store(TenantAwareInMemoryTaskStore::new())
+    .with_task_store(InMemoryTaskStore::new())
     .with_metrics(Arc::clone(&metrics));
     if steering {
         builder = builder.with_steering(SteeringConfig::new());
@@ -85,6 +85,38 @@ async fn a_tenant_cannot_steer_another_tenants_task() {
 /// to that), a turn is steered only by the tenant that started it.
 #[tokio::test]
 async fn a_shared_store_does_not_let_a_tenant_steer_another_tenants_turn() {
+    use crate::store::tenant::TenantContext;
+    use crate::store::{StoreFuture, TaskRepository, TaskStore};
+
+    struct SharedStore(InMemoryTaskStore);
+    impl TaskRepository for SharedStore {
+        fn save<'a>(&'a self, t: &'a a2a_protocol_types::task::Task) -> StoreFuture<'a, ()> {
+            Box::pin(TenantContext::scope("", self.0.save(t)))
+        }
+        fn get<'a>(
+            &'a self,
+            id: &'a a2a_protocol_types::task::TaskId,
+        ) -> StoreFuture<'a, Option<a2a_protocol_types::task::Task>> {
+            Box::pin(TenantContext::scope("", self.0.get(id)))
+        }
+        fn list<'a>(
+            &'a self,
+            p: &'a a2a_protocol_types::params::ListTasksParams,
+        ) -> StoreFuture<'a, a2a_protocol_types::responses::TaskListResponse> {
+            Box::pin(TenantContext::scope("", self.0.list(p)))
+        }
+        fn insert_if_absent<'a>(
+            &'a self,
+            t: &'a a2a_protocol_types::task::Task,
+        ) -> StoreFuture<'a, bool> {
+            Box::pin(TenantContext::scope("", self.0.insert_if_absent(t)))
+        }
+        fn delete<'a>(&'a self, id: &'a a2a_protocol_types::task::TaskId) -> StoreFuture<'a, ()> {
+            Box::pin(TenantContext::scope("", self.0.delete(id)))
+        }
+    }
+    impl TaskStore for SharedStore {}
+
     let probe = Arc::new(Probe::default());
     let metrics = Arc::new(Recorder::default());
     let handler = RequestHandlerBuilder::new(Agent {
@@ -92,6 +124,7 @@ async fn a_shared_store_does_not_let_a_tenant_steer_another_tenants_turn() {
         probe: Arc::clone(&probe),
     })
     .without_agent_card()
+    .with_task_store(SharedStore(InMemoryTaskStore::new()))
     .accept_unisolated_tenants()
     .with_steering(SteeringConfig::new())
     .with_metrics(Arc::clone(&metrics))

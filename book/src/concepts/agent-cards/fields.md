@@ -12,19 +12,19 @@ and the interface list a client picks its transport from.
 | Field | Description |
 |-------|-------------|
 | `name` | Human-readable agent name; not empty |
-| `description` | What the agent does; not empty (`AgentCard::new` leaves it empty, so call `with_description`) |
+| `description` | What the agent does; not empty (`AgentCard::new` defaults it to `name`; call `with_description` to customize) |
 | `version` | Version of this agent; not empty |
 | `supportedInterfaces` | At least one interface; each needs a non-empty `url`, `protocolBinding` and `protocolVersion` |
 | `defaultInputModes` | At least one MIME type accepted (`AgentCard::new` starts at `["text/plain"]`) |
 | `defaultOutputModes` | At least one MIME type produced (starts at `["text/plain"]`) |
-| `skills` | At least one skill; each needs a non-empty `id`, `name` and `description` and at least one tag |
+| `skills` | At least one skill; each needs a non-empty `id`, `name` and `description` and at least one tag (`AgentCard::new` seeds a default skill replaced by the first `with_skill`) |
 | `capabilities` | Capability flags (streaming, push, etc.) |
 
 A `provider`, when present, needs both `organization` and `url`; a card
 signature needs `protected` and `signature`. `AgentCard::validate` checks
-these, and `AgentCard::validate_security_schemes` checks the REQUIRED strings
-of the security schemes (an API key's `name`, an HTTP scheme's `scheme`,
-`openIdConnectUrl`, the flow URLs). `RequestHandlerBuilder::build` runs both on
+all of these, along with declared security schemes (an API key's `name`, an
+HTTP scheme's `scheme`, `openIdConnectUrl`, the flow URLs) and card-level /
+skill-level `securityRequirements`. `RequestHandlerBuilder::build` runs it on
 the public and the extended card and fails with `ServerError::Config`
 naming the rule; `StaticAgentCardHandler::new` refuses an invalid card,
 `DynamicAgentCardHandler` answers `500` for one, and
@@ -50,7 +50,6 @@ The two custom bindings in this project both follow that rule:
 | Binding | `protocolBinding` | Constant |
 |---|---|---|
 | WebSocket | `https://a2a-rust.com/bindings/websocket/v1` | `a2a_protocol_types::WEBSOCKET_BINDING_URI` |
-| SLIMRPC | `https://a2a-protocol.org/bindings/experimental-slimrpc/v1` | `a2a_protocol_slimrpc::SLIMRPC_PROTOCOL_BINDING` |
 
 The trailing `/v1` carries the binding's version, because §5.8 asks for a
 *new URI* on a breaking change rather than a redefinition of the old one.

@@ -235,7 +235,10 @@ pub async fn serve(secured: bool, extended: bool) -> Agent {
 struct Static(String);
 
 impl TokenProvider for Static {
-    fn access_token(&self) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + '_>> {
+    fn access_token<'a>(
+        &'a self,
+        _ctx: &'a a2a_protocol_client::AuthContext,
+    ) -> Pin<Box<dyn Future<Output = ClientResult<String>> + Send + 'a>> {
         Box::pin(async move { Ok(self.0.clone()) })
     }
 }

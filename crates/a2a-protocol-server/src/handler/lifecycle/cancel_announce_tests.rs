@@ -3,7 +3,7 @@
 
 //! A `CancelTask` of a task no turn runs tells its log (and so a subscriber on
 //! another replica, woken at the append) that it ended; one whose turn may run
-//! elsewhere leaves that to the turn (COR-02, register E-F25).
+//! elsewhere leaves that to the turn (register E-F25).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +17,7 @@ use crate::builder::RequestHandlerBuilder;
 use crate::handler::RequestHandler;
 use crate::store::claim::{HeldClaim, InMemoryTurnClaims, TurnClaimStore};
 use crate::store::tenant::TenantContext;
-use crate::store::{InMemoryTaskStore, TaskStore};
+use crate::store::{InMemoryTaskStore, TaskRepository};
 
 struct Cancelable;
 agent_executor!(Cancelable,
@@ -89,6 +89,8 @@ async fn handler(state: TaskState, claims: Option<&Arc<InMemoryTurnClaims>>) -> 
 /// The states the task's log holds, in order.
 async fn logged(h: &RequestHandler) -> Vec<TaskState> {
     h.task_store
+        .event_log()
+        .expect("event log")
         .read_events(&TaskId::new("t"), 0, 100)
         .await
         .expect("log")

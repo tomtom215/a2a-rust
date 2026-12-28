@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `durable`'s promise (R-005) over the real persistent stores together: a
-//! task store, a push-config store and a push outbox on one SQLite file, and
-//! on one PostgreSQL schema. The outbox is the real one behind `Flaky`, which
+//! `durable`'s promise over the real persistent stores together: a task
+//! store, a push-config store and a push outbox on one SQLite file, and on
+//! one PostgreSQL schema. The outbox is the real one behind `Flaky`, which
 //! refuses while it is down; the clock is real, since the stores do I/O.
 
 #![cfg(feature = "sqlite")]
@@ -236,12 +236,12 @@ async fn run_turns(
 }
 
 /// Two tenants' turns of one task id, on stores that partition by tenant,
-/// each past the bound of rows per webhook, while the
-/// webhook takes nothing (R-004): under `DurableProduction` every row is a
-/// delivery owed for an event already stored, so the bound displaces none of
-/// them, and each partition's webhook is told every event, in order, once
-/// it takes deliveries again. Until R-004 the bound dropped the oldest row
-/// that did not end a turn and the lanes counted the record durable.
+/// each past the bound of rows per webhook, while the webhook takes nothing:
+/// under `DurableProduction` every row is a delivery owed for an event
+/// already stored, so the bound displaces none of them, and each partition's
+/// webhook is told every event, in order, once it takes deliveries again.
+/// Until R-004 the bound dropped the oldest row that did not end a turn and
+/// the lanes counted the record durable.
 async fn the_bound_displaces_no_owed_row_on(
     tasks: Arc<dyn TaskStore>,
     configs: Arc<dyn PushConfigStore>,
@@ -306,16 +306,8 @@ async fn the_bound_displaces_no_owed_row_on(
 async fn sqlite_under_durable_production_the_bound_displaces_no_owed_row() {
     let path = std::env::temp_dir().join(format!("a2a-r004-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite:{}?mode=rwc", path.display());
-    let tasks = Arc::new(
-        crate::store::TenantAwareSqliteTaskStore::new(&url)
-            .await
-            .unwrap(),
-    );
-    let configs = Arc::new(
-        crate::push::TenantAwareSqlitePushConfigStore::new(&url)
-            .await
-            .unwrap(),
-    );
+    let tasks = Arc::new(crate::store::SqliteTaskStore::new(&url).await.unwrap());
+    let configs = Arc::new(crate::push::SqlitePushConfigStore::new(&url).await.unwrap());
     let outbox = Arc::new(crate::push::SqlitePushOutbox::new(&url).await.unwrap());
     the_bound_displaces_no_owed_row_on(tasks, configs, outbox).await;
     for suffix in ["", "-wal", "-shm"] {
@@ -336,13 +328,9 @@ async fn postgres_under_durable_production_the_bound_displaces_no_owed_row() {
         .unwrap();
     let sep = if url.contains('?') { '&' } else { '?' };
     let scoped = format!("{url}{sep}options=-c%20search_path%3D{schema}");
-    let tasks = Arc::new(
-        crate::store::TenantAwarePostgresTaskStore::new(&scoped)
-            .await
-            .unwrap(),
-    );
+    let tasks = Arc::new(crate::store::PostgresTaskStore::new(&scoped).await.unwrap());
     let configs = Arc::new(
-        crate::push::TenantAwarePostgresPushConfigStore::new(&scoped)
+        crate::push::PostgresPushConfigStore::new(&scoped)
             .await
             .unwrap(),
     );

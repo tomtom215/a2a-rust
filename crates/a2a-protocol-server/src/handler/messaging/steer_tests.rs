@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering a running task through its inbox (ADR 0036), on one handler: who
-//! is refused, what is delivered, and what a peer that does not ask for it
-//! keeps getting.
+//! Steering a running task through its inbox, on one handler: who is refused,
+//! what is delivered, and what a peer that does not ask for it keeps getting.
 
+#![allow(deprecated)]
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -417,7 +417,7 @@ async fn a_message_naming_another_context_is_refused_and_delivers_nothing() {
     let rig = rig(Mode::Block, Some(SteeringConfig::new()));
     let id = start(&rig).await;
     let mut params = steering_to(&id.0, "x");
-    params.message.context_id = Some("another-context".into());
+    params.message.as_mut().unwrap().context_id = Some("another-context".into());
     let refused = send(&rig.handler, params).await;
     assert!(
         matches!(refused, Err(ServerError::InvalidParams(_))),
@@ -432,8 +432,10 @@ pub(super) async fn inbox_of(rig: &Rig, id: &TaskId) -> Arc<Inbox> {
     let tokens = rig.handler.cancellation_tokens.read().await;
     Arc::clone(
         tokens
-            .get(id)
+            .iter()
+            .find(|(k, _)| k.task_id() == id)
             .expect("the turn is registered")
+            .1
             .turn
             .inbox()
             .expect("steering is on"),

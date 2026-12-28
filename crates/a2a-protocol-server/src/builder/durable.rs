@@ -3,8 +3,7 @@
 
 //! What [`Profile::LocalDevelopment`](crate::profile::Profile::LocalDevelopment)
 //! and [`Profile::DurableProduction`](crate::profile::Profile::DurableProduction)
-//! ask of the builder, and the [`ProfileReport`] every profile contributes to
-//! (adversarial review of 2026-11-13).
+//! ask of the builder, and the [`ProfileReport`] every profile contributes to.
 
 use super::{CallerIsolation, CardSetting, RequestHandlerBuilder, TenantIsolation};
 use crate::error::{ServerError, ServerResult};
@@ -26,19 +25,29 @@ const HATCHES: [(&str, Option<&str>); 4] = [
     ("share_tasks_across_callers()", None),
 ];
 
-#[cfg(feature = "audit")]
 const AUDITABLE: &[&str] = &[
     AUTHENTICATED,
     "the audit log is required: a call it cannot record is refused",
     "the audit log signs checkpoints",
     "an approval gate checks every approval",
 ];
-#[cfg(feature = "audit")]
 const AUDITABLE_UNSEEN: &[&str] = &[
     "the audit store is backed up and a copy is kept elsewhere",
     "two approvers are two people: the gate tells identities apart, not persons",
 ];
 const PRODUCTION: &[&str] = &[
+    AUTHENTICATED,
+    "a task store that is set says its health probe reaches its backend",
+    "a task store that honours idempotency keys binds request content fingerprints",
+    SHARED_STORES,
+];
+const PRODUCTION_UNSEEN: &[&str] = &[
+    "a store of your own that declares `Durability::Persistent` or `health_verified()` is what it \
+     declares",
+    "TLS is terminated as ServeConfig::production requires, or by a proxy in front",
+    "forwarded headers are trusted only from the proxies named",
+];
+const DELEGATED_FLEET: &[&str] = &[
     AUTHENTICATED,
     "a task store that is set says its health probe reaches its backend",
     "the lease store says it serves the claim reaper (an expiry commit point, every lapsed lease \
@@ -50,7 +59,7 @@ const PRODUCTION: &[&str] = &[
     "what this agent sends is signed",
     SHARED_STORES,
 ];
-const PRODUCTION_UNSEEN: &[&str] = &[
+const DELEGATED_FLEET_UNSEEN: &[&str] = &[
     "a store of your own that declares `Durability::Persistent`, `health_verified()`, \
      `serves_the_reaper()` or `lists_parked_tasks()` is what it declares",
     "TLS is terminated as ServeConfig::production requires, or by a proxy in front",
@@ -113,9 +122,9 @@ const fn guarantees(
     &'static [&'static str],
 ) {
     match kind {
-        #[cfg(feature = "audit")]
         ProfileKind::Auditable => ("Auditable", AUDITABLE, AUDITABLE_UNSEEN),
         ProfileKind::Production => ("Production", PRODUCTION, PRODUCTION_UNSEEN),
+        ProfileKind::DelegatedFleet => ("DelegatedFleet", DELEGATED_FLEET, DELEGATED_FLEET_UNSEEN),
         ProfileKind::MultiTenant => ("MultiTenant", MULTI_TENANT, MULTI_TENANT_UNSEEN),
         ProfileKind::LocalDevelopment => ("LocalDevelopment", &[], &[]),
         ProfileKind::DurableProduction => ("DurableProduction", DURABLE, DURABLE_UNSEEN),
@@ -145,7 +154,7 @@ fn unless_persistent(durability: Durability) -> Option<Durability> {
 }
 
 /// Refuses a task store whose `health` does not say it reaches its backend:
-/// readiness over it can answer ready while the backend is down (ENG-02).
+/// readiness over it can answer ready while the backend is down.
 pub(super) fn unverified_health(profile: &str, verified: bool) -> ServerResult<()> {
     if verified {
         return Ok(());
@@ -184,6 +193,7 @@ impl RequestHandlerBuilder {
         if self.has_profile(ProfileKind::LocalDevelopment) {
             for (kind, name) in [
                 (ProfileKind::Production, "Production"),
+                (ProfileKind::DelegatedFleet, "DelegatedFleet"),
                 (ProfileKind::DurableProduction, "DurableProduction"),
                 (ProfileKind::RegulatedData, "RegulatedData"),
             ] {
@@ -226,7 +236,7 @@ impl RequestHandlerBuilder {
                 store.durability(),
                 "a restart loses every task, and its event log",
                 "Use SqliteTaskStore over a file (feature `sqlite`) or PostgresTaskStore \
-                 (feature `postgres`), or their TenantAware forms",
+                 (feature `postgres`)",
             )),
             Some(store) => unverified_health("durable-production", store.health_verified()),
         }
@@ -251,8 +261,7 @@ impl RequestHandlerBuilder {
                     "the push-config store",
                     s.durability(),
                     &format!("{promised} every webhook registered is lost at a restart"),
-                    "Use SqlitePushConfigStore over a file or PostgresPushConfigStore, or \
-                     their TenantAware forms",
+                    "Use SqlitePushConfigStore over a file or PostgresPushConfigStore",
                 ));
             }
             Some(_) => {}
@@ -326,11 +335,10 @@ impl RequestHandlerBuilder {
                 "Use SqliteLeaseStore over a file or PostgresLeaseStore",
             ));
         }
-        #[cfg(feature = "audit")]
         if let Some(d) = self
             .audit
             .as_ref()
-            .and_then(|log| unless_persistent(log.store().durability()))
+            .and_then(|log| unless_persistent(log.profile_meta().durability))
         {
             return Err(not_durable(
                 "the audit store",
@@ -346,7 +354,9 @@ impl RequestHandlerBuilder {
     fn hatches_given(&self) -> Vec<(&'static str, &'static str)> {
         let given = [
             self.has_profile(ProfileKind::LocalDevelopment),
-            self.has_profile(ProfileKind::Production) && self.allow_process_local_stores,
+            (self.has_profile(ProfileKind::Production)
+                || self.has_profile(ProfileKind::DelegatedFleet))
+                && self.allow_process_local_stores,
             self.has_profile(ProfileKind::MultiTenant)
                 && matches!(self.tenant_isolation, TenantIsolation::SharedAccepted),
             !self.profiles.is_empty()
@@ -360,7 +370,6 @@ impl RequestHandlerBuilder {
             "the task and push-config stores need not partition by tenant",
             "callers in one tenant reach each other's tasks",
         ];
-        #[cfg_attr(not(feature = "audit"), allow(unused_mut))]
         let mut out: Vec<(&'static str, &'static str)> = HATCHES
             .iter()
             .zip(given)
@@ -368,7 +377,6 @@ impl RequestHandlerBuilder {
             .filter(|((_, given), _)| *given)
             .map(|(((call, _), _), lost)| (*call, lost))
             .collect();
-        #[cfg(feature = "audit")]
         if self.has_profile(ProfileKind::Auditable) {
             if self.allow_ephemeral_audit_store {
                 out.push((

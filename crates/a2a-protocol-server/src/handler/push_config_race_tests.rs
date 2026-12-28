@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The per-task push-config cap holds across replicas (audit E-F14).
+//! The per-task push-config cap holds across replicas.
 //!
 //! The handler serialises a create with a lock it keeps per task, which is a
 //! lock in one process. Two replicas sharing a store each read a count under

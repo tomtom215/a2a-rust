@@ -31,7 +31,7 @@ curl -X POST http://127.0.0.1:3000 \
 ```
 
 Or fetch its card with `curl http://127.0.0.1:3000/.well-known/agent-card.json`,
-or with the `a2a` CLI: `cargo run -p a2a-cli -- card http://127.0.0.1:3000`.
+or with the `a2a-rust-cli` CLI: `cargo run -p a2a-cli -- card http://127.0.0.1:3000`.
 
 ## What you'll see
 
@@ -115,17 +115,12 @@ async fn main() -> std::io::Result<()> {
 }
 ```
 
-The snippet above compiles with default features of `a2a-protocol-sdk` alone.
-The checked-in `examples/hello-agent/src/main.rs` also starts the SDK's
-`Telemetry` from the `OTEL_*` environment (a `Telemetry::builder()` chain and
-`install_subscriber()`, omitted above), which is why
-`examples/hello-agent/Cargo.toml` enables `a2a-protocol-sdk`'s opt-in `otlp`
-feature: with `OTEL_EXPORTER_OTLP_ENDPOINT` set, traces, metrics and logs go
-there; without it nothing is built, and a line on standard error says so
-(`OTEL_TRACES_EXPORTER=console` prints spans instead). That is also why the
-server stops on a signal rather than running forever: `serve(..)` never returns,
-so a signal would end the process before `Telemetry` flushed. The file's
-comments and its longer `expect` messages are left out above too.
+The snippet above matches `examples/hello-agent/src/main.rs` (apart from inline
+comments) and compiles on the default features of `a2a-protocol-sdk` alone — no
+extra feature flags, no `Telemetry` boilerplate. When you are ready to export
+traces, metrics, and logs over OTLP, enable `features = ["otlp"]` and follow
+[Observability](../deployment/observability.md) (or inspect
+[Deploy Agent](./deploy-agent.md)).
 
 ## How it fits together
 
@@ -136,18 +131,15 @@ comments and its longer `expect` messages are left out above too.
 | `ctx.message.text()` | The first text part, or `None`. Non-text parts are skipped, not treated as the end of the search — a message that leads with a file attachment still yields its text. |
 | `Server::bind` and `serve_with_shutdown` | Bind the listener, then accept until the shutdown future resolves: stop accepting, end the tasks in flight, drain connections. `shutdown_signal()` resolves on `SIGTERM` or Ctrl-C. |
 | `RequestHandlerBuilder` | Everything the agent does not configure gets a default: an in-memory task store, no auth, no push notifications. |
-| `AgentCard::new` | The card, from the three things the type cannot invent — name, version, one interface. The other twelve fields default, and `with_agent_card` makes the dispatcher serve it at the well-known path, so `cargo run -p a2a-cli -- card http://127.0.0.1:3000` (the `a2a` CLI), `ClientBuilder::from_card`, and the one-step `ClientBuilder::connect(url)` shortcut work against this agent. |
+| `AgentCard::new` | The card, from the three things the type cannot invent — name, version, one interface. The other twelve fields default, and `with_agent_card` makes the dispatcher serve it at the well-known path, so `cargo run -p a2a-cli -- card http://127.0.0.1:3000` (the `a2a-rust-cli` binary), `ClientBuilder::from_card`, and the one-step `ClientBuilder::connect(url)` shortcut work against this agent. |
 
 Two rules keep it small:
 
-1. **One SDK dependency** — `a2a-protocol-sdk` and nothing else (plus `tokio`
-   for a runtime). If saying hello ever needs a second crate or a
-   fully-qualified path, that is a gap in the prelude worth closing rather than
-   working around here. This is not decoration: it is why the example exists as
-   a workspace member. The minimal agent in `Key code` (and the README Quick
-   Start) needs only default features of `a2a-protocol-sdk`; the checked-in
-   `examples/hello-agent/Cargo.toml` adds `features = ["otlp"]` solely so
-   `main` can wire `Telemetry` from `OTEL_*`.
+1. **One SDK dependency, default features only** — `a2a-protocol-sdk` with no
+   optional feature flags (plus `tokio` for a runtime). If saying hello ever
+   needs a second crate, an optional feature, or a fully-qualified path, that
+   is a gap in the prelude worth closing rather than working around here. This
+   is not decoration: it is why the example exists as a workspace member.
 
 2. **No crate feature flags of its own** — `hello-agent` defines no `[features]`
    section, so what you read is what `cargo run -p hello-agent` runs. The

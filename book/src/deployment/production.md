@@ -74,7 +74,7 @@ the report when the service starts (the store here needs the `sqlite` feature):
 
 ```rust,no_run
 use a2a_protocol_server::profile::Profile;
-use a2a_protocol_server::store::TenantAwareSqliteTaskStore;
+use a2a_protocol_server::store::SqliteTaskStore;
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder, agent_executor};
 
 struct Agent;
@@ -85,7 +85,7 @@ async fn build() -> Result<(), Box<dyn std::error::Error>> {
         .without_agent_card()
         .with_profile(Profile::DurableProduction)
         .with_interceptor(BearerTokenAuthInterceptor::with_labelled_tokens([("token", "caller")]))
-        .with_task_store(TenantAwareSqliteTaskStore::new("sqlite:///var/lib/agent/tasks.db").await?)
+        .with_task_store(SqliteTaskStore::new("sqlite:///var/lib/agent/tasks.db").await?)
         .build()?; // refuses, naming what is missing
     println!("{}", handler.profile_report());
     Ok(())
@@ -165,7 +165,7 @@ async fn run(signing_key_pkcs8: &[u8]) -> Result<(), Box<dyn std::error::Error>>
         // stores provide turn claims across replicas.
         .with_turn_claims(InMemoryTurnClaims::new())
         .with_content_signer(ContentSigner::ed25519("agent-2026-10", signing_key_pkcs8)?)
-        .build()?; // refuses, naming what is missing
+        .build()?; // succeeds when all required production controls are present
     // TLS ends at the ingress in front of this pod.
     let config = ServeConfig::production().with_tls_terminated_in_front();
     Server::bind("0.0.0.0:3000")
@@ -298,5 +298,7 @@ Kubernetes, the metric catalogue, and the dashboards and alerts that ship.
 
 ## Next steps
 
-- **[GitHub Pages & CI/CD](./cicd.md)** — Continuous deployment
-- **[Configuration Reference](../reference/configuration.md)** — All configuration options
+- **[Security](./security.md)** — Guarantees by construction, opt-in protections, and known gaps
+- **[Observability](./observability.md)** — OpenTelemetry export, Prometheus alerts, and Grafana dashboards
+- **[Running More Than One Replica](./horizontal-scaling.md)** — Shared stores, turn claims, and horizontal scaling
+- **[Configuration Reference](../reference/configuration.md)** — All configuration options and defaults

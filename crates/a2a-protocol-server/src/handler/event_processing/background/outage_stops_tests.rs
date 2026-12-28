@@ -44,7 +44,11 @@ async fn a_lost_update_stops_the_run_and_fails_the_task() {
     let stored = store.inner.get(&id).await.expect("read").expect("stored");
     assert_eq!(stored.status.state, TaskState::Failed, "not `completed`");
     let note = stored.status.message.expect("a message on the failure");
-    assert!(format!("{note:?}").contains(NOT_STORED), "{note:?}");
+    assert!(
+        note.text().is_some_and(|t| t.contains(NOT_STORED)),
+        "{:?}",
+        note.text()
+    );
     assert!(
         stored.artifacts.is_none_or(|a| a.is_empty()),
         "nothing after the lost update was written"
@@ -165,9 +169,19 @@ async fn a_lost_update_fails_the_task_on(inner: std::sync::Arc<dyn TaskStore>) {
     let stored = store.inner.get(&id).await.expect("read").expect("stored");
     assert_eq!(stored.status.state, TaskState::Failed);
     let note = stored.status.message.expect("a message on the failure");
-    assert!(format!("{note:?}").contains(NOT_STORED), "{note:?}");
+    assert!(
+        note.text().is_some_and(|t| t.contains(NOT_STORED)),
+        "{:?}",
+        note.text()
+    );
     assert!(stored.artifacts.is_none_or(|a| a.is_empty()));
-    let logged = store.inner.read_events(&id, 0, 100).await.expect("log");
+    let logged = store
+        .inner
+        .event_log()
+        .expect("event log")
+        .read_events(&id, 0, 100)
+        .await
+        .expect("log");
     assert!(
         logged.iter().all(|e| e.seq > 2),
         "neither the lost update nor the ending after it is logged, and the \

@@ -86,7 +86,7 @@ impl Outcome {
 
 /// A delegation that has ended: the child's id, its outcome, and the full
 /// final [`Task`] and [`Artifact`]s observed on its stream (or fetched on
-/// reattach/cancel) so the caller needs no extra `GetTask` RPC (`F-016`).
+/// reattach/cancel) so the caller needs no extra `GetTask` RPC.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Delegated {
@@ -130,8 +130,8 @@ mod tests {
 
     use super::Outcome;
 
-    /// COR-04: a canceled child says who stopped it when its server wrote a
-    /// cause, and `None` when a peer wrote none.
+    /// A canceled child says who stopped it when its server wrote a cause,
+    /// and `None` when a peer wrote none.
     #[test]
     fn a_canceled_child_says_who_stopped_it_and_a_bare_one_says_nothing() {
         let bare = Outcome::of(TaskStatus::new(TaskState::Canceled)).unwrap();

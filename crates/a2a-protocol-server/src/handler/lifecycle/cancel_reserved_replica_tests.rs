@@ -90,7 +90,7 @@ async fn until(store: &dyn TaskStore, id: &TaskId, done: impl Fn(TaskState, usiz
     for _ in 0..1000 {
         let state = store.get(id).await.expect("read").map(|t| t.status.state);
         let endings = store
-            .read_events(id, 0, 1000)
+            .event_log().expect("event log").read_events(id, 0, 1000)
             .await
             .expect("log")
             .iter()

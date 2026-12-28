@@ -146,7 +146,7 @@ async fn list_tasks_with_tenant() {
     // Covers line 32: tenant scoping with non-default tenant.
     let handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
-        .with_task_store(crate::store::TenantAwareInMemoryTaskStore::new())
+        .with_task_store(crate::store::InMemoryTaskStore::new())
         .build()
         .unwrap();
     let params = ListTasksParams::new().with_tenant("test-tenant".to_string());
@@ -389,13 +389,14 @@ async fn list_tasks_cursor_before_status_timestamp_after_returns_empty_without_p
 
 #[tokio::test]
 async fn tenant_list_tasks_cursor_before_status_timestamp_after_returns_empty_without_panic() {
-    use crate::store::TaskStore as _;
-    use crate::store::tenant::{TenantAwareInMemoryTaskStore, TenantContext};
+    use crate::store::InMemoryTaskStore;
+    use crate::store::TaskRepository as _;
+    use crate::store::tenant::TenantContext;
 
     let mut recent = make_task_with_history("t-recent-2026", 1);
     recent.status.timestamp = Some("2026-06-01T00:00:00Z".to_owned());
 
-    let tenant_store = std::sync::Arc::new(TenantAwareInMemoryTaskStore::new());
+    let tenant_store = std::sync::Arc::new(InMemoryTaskStore::new());
     let tenant_handler = RequestHandlerBuilder::new(DummyExecutor)
         .without_agent_card()
         .with_task_store_arc(
@@ -435,5 +436,47 @@ async fn tenant_list_tasks_cursor_before_status_timestamp_after_returns_empty_wi
         assert_eq!(resp.tasks, []);
         assert_eq!(resp.next_page_token, "");
         assert_eq!(resp.total_size, 1);
+    }
+}
+
+#[tokio::test]
+async fn list_tasks_include_artifacts_true_emits_empty_array_when_none() {
+    let handler = RequestHandlerBuilder::new(DummyExecutor)
+        .without_agent_card()
+        .build()
+        .unwrap();
+    let task = make_completed_task("t-no-artifacts");
+    assert!(task.artifacts.is_none());
+    handler.task_store.save(&task).await.unwrap();
+
+    // When include_artifacts is Some(true), a task with no artifacts must emit
+    // `"artifacts": []` on the wire (Some(Vec::new())), not omit the field.
+    let params = ListTasksParams::new().with_include_artifacts(true);
+    let resp = handler.on_list_tasks(params, None).await.unwrap();
+    assert_eq!(resp.tasks.len(), 1);
+    assert_eq!(
+        resp.tasks[0].artifacts,
+        Some(Vec::new()),
+        "include_artifacts=true must materialize empty artifacts array when task has none"
+    );
+    let wire = serde_json::to_value(&resp).unwrap();
+    assert_eq!(
+        wire["tasks"][0].get("artifacts"),
+        Some(&serde_json::json!([])),
+        "wire JSON must contain \"artifacts\": [] when includeArtifacts=true"
+    );
+
+    // When include_artifacts is false or omitted, `"artifacts"` must stay omitted.
+    for params in [
+        ListTasksParams::new(),
+        ListTasksParams::new().with_include_artifacts(false),
+    ] {
+        let resp = handler.on_list_tasks(params, None).await.unwrap();
+        assert_eq!(resp.tasks[0].artifacts, None);
+        let wire = serde_json::to_value(&resp).unwrap();
+        assert!(
+            wire["tasks"][0].get("artifacts").is_none(),
+            "wire JSON must omit artifacts when includeArtifacts is false/absent"
+        );
     }
 }

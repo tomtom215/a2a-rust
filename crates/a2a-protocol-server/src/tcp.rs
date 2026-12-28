@@ -7,7 +7,7 @@
 //! in builds with `tls-rustls`, and the build without it dialled with the
 //! operating system's defaults: no bound on a connect to an address that
 //! drops packets (the SYN retry schedule, minutes) and no keepalive on a
-//! pooled connection (audit B-30). One function sets them for all.
+//! pooled connection. One function sets them for all.
 
 use std::time::Duration;
 
@@ -22,9 +22,9 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 
 /// How long an idle pooled connection is kept. Below the 60 s idle timeout of
-/// common load balancers (AWS ALB, nginx's keepalive) and this crate's
-/// server's 75 s: a connection the peer has already closed is not reused
-/// (audit B-07, B-30, N-B-3). hyper-util's default is 90 s.
+/// common load balancers (AWS ALB, nginx keepalive) and this crate's 75 s
+/// server idle timeout so peer-closed connections are not reused. `hyper-util`'s
+/// default is 90 s.
 pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(50);
 
 /// Sets `TCP_NODELAY`, the connect bound and the keepalive on `tcp`.

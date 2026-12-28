@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Who stopped a canceled task, as something a caller can `match` on (COR-04,
-//! E03 R3).
+//! Who stopped a canceled task, represented as a typed cause callers can
+//! `match` on.
 //!
 //! A task reaches [`TaskState::Canceled`](a2a_protocol_types::task::TaskState::Canceled)
 //! for three different reasons, and a parent decides differently on each:

@@ -8,21 +8,21 @@ a2a-rust ships first-party helpers for both sides of authentication:
 - **Client** — acquire and attach bearer tokens, including a full OAuth 2.0
   client-credentials flow with caching and refresh.
 
-All of it is built on the crate's existing `ring` + `hyper` stack — no
+All of it is built on the crate's existing `aws-lc-rs` (or opt-in `ring`) + `hyper` stack — no
 OAuth-ecosystem dependencies (see [ADR 0010](../reference/adrs.md)).
 
 ## Which page do I need
 
 | You want to | Page |
 |---|---|
-| Accept a fixed set of API keys or bearer tokens, name each caller, rotate them | [API keys and bearer tokens](./authentication/api-keys.md) |
-| Accept tokens from an identity provider (JWT, OIDC, JWKS) | [JWT and OIDC](./authentication/jwt.md) |
-| Name callers by their TLS client certificate | [Mutual TLS](./authentication/mtls.md) |
-| Slow down a client guessing credentials | [Throttling guessed credentials](./authentication/throttling.md) |
+| Accept a fixed set of API keys or bearer tokens, name each caller, rotate them | [API keys and bearer tokens](./authentication/server.md#api-keys-and-bearer-tokens) |
+| Accept tokens from an identity provider (JWT, OIDC, JWKS) | [JWT and OIDC](./authentication/server.md#jwt-and-oidc) |
+| Name callers by their TLS client certificate | [Mutual TLS](./authentication/server.md#mutual-tls) |
+| Slow down a client guessing credentials | [Throttling guessed credentials](./authentication/authorization.md#throttling-guessed-credentials) |
 | Require a scope, or decide per operation or per task | [Authorization](./authentication/authorization.md) |
-| Send a token you already hold from a client | [Attaching tokens to a client](./authentication/client-tokens.md) |
-| Fetch tokens with the OAuth 2.0 client-credentials grant | [OAuth 2.0 client credentials](./authentication/oauth-client-credentials.md) |
-| Call another agent on behalf of the user who called you | [Token exchange](./authentication/token-exchange.md) |
+| Send a token you already hold from a client | [Attaching tokens to a client](./authentication/client.md#attaching-tokens-to-a-client) |
+| Fetch tokens with the OAuth 2.0 client-credentials grant | [OAuth 2.0 client credentials](./authentication/client.md#oauth-20-client-credentials) |
+| Call another agent on behalf of the user who called you | [Token exchange](./authentication/client.md#token-exchange) |
 
 ## How a request is authenticated
 

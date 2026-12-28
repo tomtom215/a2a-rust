@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! One webhook delivery's request, minus the address it goes to, and how an
-//! attempt's outcome is judged. Moved out of `sender.rs`, which is over the
-//! 500-line limit, when the delivery id was added.
+//! Webhook delivery request construction and attempt outcome classification.
 
 use std::time::Duration;
 
@@ -17,20 +15,47 @@ use super::sender::{authorization_header, validate_header_value};
 use super::webhook::{
     DELIVERY_ID_HEADER, NOTIFICATION_TOKEN_HEADER, NOTIFICATION_TOKEN_HEADER_UNPREFIXED,
 };
+#[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+use super::webhook::{
+    WEBHOOK_ID_HEADER, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER, WebhookSigningConfig,
+};
 
 tokio::task_local! {
     /// The delivery id the request being prepared is to carry, set by
     /// [`with_delivery_id`] (the outbox's worker); absent, a new one.
     static DELIVERY_ID: String;
+
+    /// Optional current `Task` snapshot used when formatting bare v0.3 `Task`
+    /// webhook payloads (`compat-v0`).
+    #[cfg(feature = "compat-v0")]
+    static V03_TASK_SNAPSHOT: a2a_protocol_types::task::Task;
 }
 
 /// Runs `f` with `id` as the `A2A-Delivery-Id` of the deliveries it makes.
 ///
 /// It is the outbox's row id, the same from every replica and across a
-/// restart (ADR 0037). The bundled sender sends it; a custom sender reads it
-/// with [`current_delivery_id`].
+/// restart. The bundled sender sends it; a custom sender reads it with
+/// [`current_delivery_id`].
 pub async fn with_delivery_id<F: std::future::Future>(id: String, f: F) -> F::Output {
     DELIVERY_ID.scope(id, f).await
+}
+
+/// Runs `f` with `task` available as the v0.3 `Task` snapshot for webhook
+/// configs targeting protocol version `0.3`.
+#[cfg(feature = "compat-v0")]
+pub async fn with_v03_task_snapshot<F: std::future::Future>(
+    task: a2a_protocol_types::task::Task,
+    f: F,
+) -> F::Output {
+    V03_TASK_SNAPSHOT.scope(task, f).await
+}
+
+/// Returns the scoped v0.3 `Task` snapshot if one was set by
+/// [`with_v03_task_snapshot`].
+#[cfg(feature = "compat-v0")]
+#[must_use]
+pub fn current_v03_task_snapshot() -> Option<a2a_protocol_types::task::Task> {
+    V03_TASK_SNAPSHOT.try_with(Clone::clone).ok()
 }
 
 /// The delivery id [`with_delivery_id`] set for the delivery being made, if
@@ -48,6 +73,7 @@ pub(super) struct Prepared {
     authorization: Option<String>,
     token: Option<String>,
     body: Bytes,
+    content_type: &'static str,
     delivery_id: String,
 }
 
@@ -78,14 +104,13 @@ impl Prepared {
         // any `Authorization` header.
         let authorization = authorization_header(config)?;
 
-        let body = serde_json::to_vec(event)
-            .map(Bytes::from)
-            .map_err(|e| A2aError::internal(format!("push serialization: {e}")))?;
+        let (body, content_type) = serialize_payload(config, event)?;
 
         Ok(Self {
             authorization,
             token: config.token.clone(),
             body,
+            content_type,
             // One per delivery, the same on every attempt of it (audit D-05),
             // and on every attempt from every replica when the delivery is an
             // outbox row's (ADR 0037).
@@ -104,7 +129,64 @@ impl Prepared {
     /// The request for one attempt: to `uri` when the caller has rewritten
     /// the address (with `host` as the `Host` header that goes with it), and
     /// to `url` as it stands otherwise.
+    #[cfg_attr(
+        any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"),
+        allow(dead_code)
+    )]
     pub(super) fn request(
+        &self,
+        url: &str,
+        uri: Option<hyper::Uri>,
+        host: Option<&str>,
+    ) -> A2aResult<hyper::Request<Full<Bytes>>> {
+        #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+        {
+            self.request_with_signing(url, uri, host, None)
+        }
+        #[cfg(not(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring")))]
+        {
+            self.build_request(url, uri, host)
+        }
+    }
+
+    /// Builds a request for one attempt, optionally stamping fresh Standard
+    /// Webhooks `webhook-id`, `webhook-timestamp`, and `webhook-signature`
+    /// headers using `signing`.
+    #[cfg(any(feature = "crypto-aws-lc-rs", feature = "crypto-ring"))]
+    pub(super) fn request_with_signing(
+        &self,
+        url: &str,
+        uri: Option<hyper::Uri>,
+        host: Option<&str>,
+        signing: Option<&WebhookSigningConfig>,
+    ) -> A2aResult<hyper::Request<Full<Bytes>>> {
+        let mut req = self.build_request(url, uri, host)?;
+        if let Some(cfg) = signing {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0i64, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            let signature = cfg.sign_header(&self.delivery_id, now, &self.body);
+            let headers = req.headers_mut();
+            headers.insert(
+                WEBHOOK_ID_HEADER,
+                hyper::header::HeaderValue::from_str(&self.delivery_id)
+                    .map_err(|e| A2aError::internal(format!("webhook-id header: {e}")))?,
+            );
+            headers.insert(
+                WEBHOOK_TIMESTAMP_HEADER,
+                hyper::header::HeaderValue::from_str(&now.to_string())
+                    .map_err(|e| A2aError::internal(format!("webhook-timestamp header: {e}")))?,
+            );
+            headers.insert(
+                WEBHOOK_SIGNATURE_HEADER,
+                hyper::header::HeaderValue::from_str(&signature)
+                    .map_err(|e| A2aError::internal(format!("webhook-signature header: {e}")))?,
+            );
+        }
+        Ok(req)
+    }
+
+    fn build_request(
         &self,
         url: &str,
         uri: Option<hyper::Uri>,
@@ -123,7 +205,7 @@ impl Prepared {
         // on it.
         let mut builder = hyper::Request::builder()
             .method(hyper::Method::POST)
-            .header("content-type", a2a_protocol_types::A2A_CONTENT_TYPE)
+            .header("content-type", self.content_type)
             .header(DELIVERY_ID_HEADER, self.delivery_id.as_str());
 
         if let Some(uri) = uri {
@@ -166,6 +248,36 @@ impl Prepared {
             .body(Full::new(self.body.clone()))
             .map_err(|e| A2aError::internal(format!("push request build: {e}")))
     }
+}
+
+/// Formats an outbound webhook payload according to `config.protocol_version`.
+///
+/// - `0.3` (when `compat-v0` is enabled): bare v0.3 `Task` JSON with
+///   `Content-Type: application/json`.
+/// - `1.0` (or unset) and `1.1`: A2A `StreamResponse` JSON with
+///   `Content-Type: application/a2a+json`.
+fn serialize_payload(
+    config: &TaskPushNotificationConfig,
+    event: &StreamResponse,
+) -> A2aResult<(Bytes, &'static str)> {
+    let version = crate::projection::push_version(config);
+    #[cfg(feature = "compat-v0")]
+    if version.is_v0() {
+        let snapshot = current_v03_task_snapshot();
+        let value = a2a_protocol_types::compat::v03::stream_response_to_v03_task_json(
+            event,
+            snapshot.as_ref(),
+        );
+        let bytes = serde_json::to_vec(&value)
+            .map(Bytes::from)
+            .map_err(|e| A2aError::internal(format!("v0.3 push serialization: {e}")))?;
+        return Ok((bytes, "application/json"));
+    }
+    let payload = crate::projection::push_payload(event, version);
+    let body = serde_json::to_vec(payload.as_ref())
+        .map(Bytes::from)
+        .map_err(|e| A2aError::internal(format!("push serialization: {e}")))?;
+    Ok((body, a2a_protocol_types::A2A_CONTENT_TYPE))
 }
 
 /// What one attempt came to.

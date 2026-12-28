@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A delegation continues a child whose turn was handed back, within its
-//! policy (ADR 0054). The transport is scripted and the clock is paused.
+//! policy. The transport is scripted and the clock is paused.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -271,10 +271,10 @@ fn reporting(state: TaskState, handed_back: bool, spent: u64) -> StreamResponse 
     StreamResponse::StatusUpdate(update)
 }
 
-/// COR-03: a continuation carries what the child has left, not its grant
-/// again, and the parent is charged what every turn spent. Before the fix
-/// the continuation carried the whole granted time and 100 tokens, and the parent was
-/// charged the last turn's 20 only.
+/// A continuation carries what the child has left, not its grant again, and the
+/// parent is charged what every turn spent. Before the fix the continuation carried
+/// the whole granted time and 100 tokens, and the parent was charged the last turn's
+/// 20 only.
 #[tokio::test(start_paused = true)]
 async fn a_continuation_carries_what_is_left_and_every_turn_is_charged() {
     use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
@@ -323,11 +323,11 @@ async fn a_continuation_carries_what_is_left_and_every_turn_is_charged() {
     assert_eq!(parent.remaining("tokens"), Some(950), "charged 30 + 20");
 }
 
-/// R-007: a turn handed back with no report of its spend may have spent the
-/// whole grant, so the continuation carries none of that meter, not the
-/// grant again, and the parent keeps the whole reservation. Until 2026-12-02
-/// the continuation carried the full 100 tokens: a peer that spent them and
-/// lost its report was granted another 100.
+/// A turn handed back with no report of its spend may have spent the whole
+/// grant, so the continuation carries none of that meter, not the grant
+/// again, and the parent keeps the whole reservation. Until 2026-12-02 the
+/// continuation carried the full 100 tokens: a peer that spent them and lost
+/// its report was granted another 100.
 #[tokio::test(start_paused = true)]
 async fn an_unreported_turn_is_not_granted_its_meter_again() {
     use a2a_protocol_extensions::budget::{Budget, BudgetHandle};
@@ -427,10 +427,10 @@ async fn no_continuation_is_sent_after_the_grant_runs_out() {
     assert!(matches!(outcome, Outcome::Canceled(_)), "{outcome:?}");
 }
 
-/// N26-03: a halt is final (COR-05), so a continuation the server refuses as
-/// halted is not sent again. Before the fix every continuation the policy
-/// allowed was sent (4 sends where 2 are due), and the halt was logged and
-/// dropped. Nothing terminal is made up: with no resume the child is lost.
+/// N26-03: a halt is final, so a continuation the server refuses as halted is
+/// not sent again. Before the fix every continuation the policy allowed was
+/// sent (4 sends where 2 are due), and the halt was logged and dropped.
+/// Nothing terminal is made up: with no resume the child is lost.
 #[tokio::test(start_paused = true)]
 async fn a_halted_continuation_is_not_sent_again() {
     let (outcome, sends, took) = Box::pin(run_scripted(

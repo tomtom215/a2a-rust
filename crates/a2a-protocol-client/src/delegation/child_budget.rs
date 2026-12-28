@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A child's budget across the turns a hand-off splits it into (COR-03,
-//! E03 R1).
+//! A child's budget across the turns a hand-off splits it into.
 //!
 //! The server opens a budget account from each message it receives, so a
 //! continuation that carried the first message's budget again gave the child
@@ -13,10 +12,8 @@
 //! meter unknown: it may have spent the whole grant, so the continuation
 //! carries none of it (0, exhausted), and the settlement keeps the whole
 //! reservation of it, as [`ChildGrant::settle`] does for a meter the child
-//! never reported. Until 2026-12-02 (R-007) an unknown meter was carried as
-//! granted, so a child that spent its grant and lost the report was given the
-//! grant again. An unknown meter stays unknown: a later report is one turn's,
-//! and cannot say what the unreported turn spent.
+//! never reported. An unknown meter stays unknown: a later report is one
+//! turn's, and cannot say what the unreported turn spent.
 //!
 //! Each turn reports its own spend, so the settlement charges the parent the
 //! sum over the turns, not the last turn's alone, which would refund what the

@@ -155,9 +155,9 @@ fn a_port_in_use_fails_the_build_naming_what_to_set() {
 }
 
 /// A port that is not a number is noted and the default used, as the
-/// specification has an SDK do with a value it cannot read (audit C-08).
-/// The default is read directly: binding it would collide with another
-/// process on a machine that already serves a scrape there.
+/// specification has an SDK do with a value it cannot read. The default is
+/// read directly: binding it would collide with another process on a machine
+/// that already serves a scrape there.
 #[test]
 fn a_port_that_is_not_a_number_is_noted_and_the_default_used() {
     let notes = Notes::default();
@@ -206,9 +206,9 @@ fn prometheus_can_run_beside_otlp() {
     );
 }
 
-/// One request per connection: the response says `connection: close` and
-/// the server closes, so a client cannot hold a connection open between
-/// scrapes (audit C-16). Until 2026-11-04 the connection stayed open.
+/// One request per connection: the response says `connection: close` and the
+/// server closes, so a client cannot hold a connection open between scrapes.
+/// Until 2026-11-04 the connection stayed open.
 #[test]
 fn a_connection_carries_one_request_and_is_closed() {
     let telemetry = prometheus_only(&LISTEN);
@@ -322,9 +322,8 @@ fn without_prometheus_there_is_no_handle() {
     assert!(telemetry.prometheus().is_none());
 }
 
-/// Built inside a runtime, `Telemetry` reports the process metrics (on
-/// Linux) and that runtime's; `without_process_metrics` reports neither
-/// (audit C-13).
+/// Built inside a runtime, `Telemetry` reports the process metrics (on Linux)
+/// and that runtime's; `without_process_metrics` reports neither.
 #[test]
 fn process_and_runtime_metrics_are_reported_by_default_and_can_be_turned_off() {
     let build = |off: bool| {

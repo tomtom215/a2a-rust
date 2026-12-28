@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The subscriber bounds (`handler::subscribers`, audit H5): per task and on
-//! the whole handler, refused retryably, and given back when a stream ends.
+//! The subscriber bounds (`handler::subscribers`): per task and on the whole
+//! handler, refused retryably, and given back when a stream ends.
 
 use a2a_protocol_types::params::TaskIdParams;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};

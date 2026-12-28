@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The card helper for the common authentication scheme (plan DVX-10).
+//! Convenience Agent Card builder helper for bearer-token authentication.
 
 use super::super::AgentCard;
 use crate::security::SecurityRequirement;

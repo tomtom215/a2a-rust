@@ -9,7 +9,13 @@
 //!
 //! One test in this binary, because it writes the process environment.
 
-#![cfg(feature = "tls-rustls")]
+#![cfg(any(feature = "tls-rustls", feature = "tls-rustls-ring"))]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use a2a_protocol_net::roots::{env_roots, root_cert_store};
 use rustls_pki_types::CertificateDer;

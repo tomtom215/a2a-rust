@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`ByteBudget`]: one process-wide bound on the bytes of events held in
-//! event queues (audit H13, ADR 0047).
+//! event queues.
 //!
 //! Each event a writer accepts is charged its serialized size, and the
 //! [`Charge`] rides inside the event, which both the persistence channel and

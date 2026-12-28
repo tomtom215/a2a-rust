@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The upstream A2A v0.3.0 release `a2a_v03/a2a.proto` is copied from, byte for byte.
+#
+# Used by `tools/a2a-codegen` to generate the committed `a2a.v1` protobuf and
+# tonic gRPC modules behind the opt-in `compat-v0` feature.
+repository=https://github.com/a2aproject/A2A
+tag=v0.3.0
+commit=8d57eba286de756176892518a8fc39b0ac2ccefb
+path=specification/grpc/a2a.proto
+sha256=012d8072227377f7e0d2dbafc13f85359c566bcb3bb5c2621d72e667b1eb3f40

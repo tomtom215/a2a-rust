@@ -3,11 +3,11 @@
 
 # Qualification Matrix
 
-What 0.16 was run against before release: real replica processes on a real PostgreSQL, with faults injected into
-the replicas, the database and the model provider, and the invariants checked by SQL afterwards. Run on 2026-11-14 on
-one 4-vCPU Linux host, and not run again for 0.17. The commands, the environment and every recorded output are in
-[`docs/audits/2026-11-14-qualification/`](https://github.com/tomtom215/a2a-rust/blob/main/docs/audits/2026-11-14-qualification/README.md),
-so each row can be run again.
+What the multi-replica chaos and fault-injection suite verified against real
+replica processes on PostgreSQL, injecting faults into replicas, the database,
+and the model provider and checking database invariants afterwards. These runs
+were recorded on a 4-vCPU Linux host during 0.16 qualification and have not yet
+been re-run end to end for 0.17.
 
 The invariants checked after each replica and store fault: every task ends in one terminal state, with no terminal
 event twice and none after the terminal one; the stored state equals the terminal event; no claim is left on a
@@ -37,7 +37,7 @@ connections PostgreSQL's defaults allow, which is the sizing rule
 
 ## Store faults
 
-PostgreSQL 17 in Docker, the replica built in release mode (`scripts/live/`).
+PostgreSQL 17 in Docker, the replica built in release mode.
 
 | Fault | Outcome |
 |---|---|

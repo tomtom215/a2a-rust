@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
-use crate::store::{ClaimedAbandoned, Handed, PostgresTaskStore, TaskStore, TurnClaimStore};
+use crate::store::{ClaimedAbandoned, Handed, PostgresTaskStore, TaskRepository, TurnClaimStore};
 
 const HEARTBEAT_TASK_COUNT: usize = 200;
 const REAP_TASK_COUNT: i64 = 1_000;
@@ -150,10 +150,10 @@ async fn verify_demotion_and_expiry(
     }
 }
 
-/// Steady-state renewal updates 1 row in `a2a_replica_heartbeats` and 0 rows
-/// in `a2a_task_claims` (verified via exact PostgreSQL tuple `ctid` stability),
+/// Steady-state renewal updates 1 row in `a2a_replica_heartbeats` and 0 rows in
+/// `a2a_task_claims` (verified via exact PostgreSQL tuple `ctid` stability),
 /// while demoting dropped tokens (`keep_for_repair`) and blocking takeovers
-/// until the replica's heartbeat expires (`F-011`).
+/// until the replica's heartbeat expires.
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn steady_state_replica_heartbeat_renewal_creates_zero_claim_row_updates() {
@@ -204,8 +204,8 @@ async fn seed_killed_replica_tasks(pool: &PgPool, total: i64) {
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO tasks (id, context_id, state, data, updated_at)
-         SELECT 'dead-' || g, 'ctx-' || g, 'TASK_STATE_WORKING',
+        "INSERT INTO tenant_tasks (tenant_id, id, context_id, state, data, updated_at)
+         SELECT '', 'dead-' || g, 'ctx-' || g, 'TASK_STATE_WORKING',
                 jsonb_build_object('id', 'dead-' || g, 'contextId', 'ctx-' || g,
                                    'status', jsonb_build_object('state', 'TASK_STATE_WORKING')),
                 now() - interval '2 minutes' - g * interval '1 millisecond'
@@ -263,7 +263,7 @@ async fn drain_reaper_worker(
 
 /// Four concurrent surviving replicas drain 1,000 abandoned tasks from a
 /// killed replica using `FOR UPDATE OF t SKIP LOCKED` in parallel with zero
-/// double-claims and zero lost tasks (`F-011`).
+/// double-claims and zero lost tasks.
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn parallel_skip_locked_reaper_recovers_1000_killed_replica_tasks_with_zero_double_reaps() {
@@ -276,7 +276,7 @@ async fn parallel_skip_locked_reaper_recovers_1000_killed_replica_tasks_with_zer
 
     seed_killed_replica_tasks(&pool, REAP_TASK_COUNT).await;
     let handed_off: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE hand_off_until IS NOT NULL")
+        sqlx::query_scalar("SELECT COUNT(*) FROM tenant_tasks WHERE hand_off_until IS NOT NULL")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -457,10 +457,13 @@ async fn concurrent_heartbeat_promotion_blocks_epq_takeover_cancel_miss_and_lega
     });
     let pool_for_legacy = pool.clone();
     let legacy = tokio::spawn(async move {
-        sqlx::query("UPDATE tasks SET state = 'TASK_STATE_WORKING' WHERE id = 'epq-legacy'")
-            .execute(&pool_for_legacy)
-            .await
-            .expect_err("legacy unmarked write must be refused while live")
+        sqlx::query(
+            "UPDATE tenant_tasks SET state = 'TASK_STATE_WORKING' \
+             WHERE tenant_id = '' AND id = 'epq-legacy'",
+        )
+        .execute(&pool_for_legacy)
+        .await
+        .expect_err("legacy unmarked write must be refused while live")
     });
 
     tokio::time::sleep(Duration::from_millis(80)).await;

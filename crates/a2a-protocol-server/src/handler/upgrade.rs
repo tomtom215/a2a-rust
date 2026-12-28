@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Admission for a WebSocket upgrade on the HTTP port (audit B-25, ADR 0055).
+//! Admission for a WebSocket upgrade on the HTTP port.
 //!
 //! The upgrade request's headers are the connection's for every call on it,
 //! and the chain sees them again on each call; admitting them once before the
@@ -28,15 +28,17 @@ impl RequestHandler {
         &self,
         headers: &HashMap<String, String>,
     ) -> Result<(), ServerError> {
+        let call_ctx = build_call_context(UPGRADE_METHOD, Some(headers), self.inbound_trace_policy);
+        let mut call = self.interceptors.begin(&call_ctx);
+        if let Err(refused) = call.before_auth().await {
+            return call.finish(Err(refused.into())).await;
+        }
         let tenant = self
-            .resolve_tenant_unadmitted(UPGRADE_METHOD, Some(headers), None)
+            .resolve_tenant_for_context(&call_ctx, None)
             .await
             .unwrap_or_default();
         crate::store::tenant::TenantContext::scope_request(tenant, async {
-            let call_ctx =
-                build_call_context(UPGRADE_METHOD, Some(headers), self.inbound_trace_policy);
-            let mut call = self.interceptors.begin(&call_ctx);
-            let admitted = self.admit(&mut call, &call_ctx).await;
+            let admitted = self.admit_post_tenant(&mut call, &call_ctx).await;
             call.finish(admitted).await
         })
         .await

@@ -77,6 +77,7 @@ fn refused(result: Result<impl std::fmt::Debug, ConvertError>, field: &str) {
     assert_eq!(err.reason, "missing required field", "{field}");
 }
 
+#[allow(deprecated)]
 #[test]
 fn a_task_with_an_absent_required_field_is_refused_on_both_formats() {
     type Blank = fn(&mut pb::Task);
@@ -120,6 +121,7 @@ fn a_task_with_an_absent_required_field_is_refused_on_both_formats() {
     }
 }
 
+#[allow(deprecated)]
 #[test]
 fn an_update_without_its_task_or_context_id_is_refused() {
     use pb::stream_response::Payload;
@@ -132,6 +134,8 @@ fn an_update_without_its_task_or_context_id_is_refused() {
             timestamp: None,
         }),
         metadata: None,
+        generation: 0,
+        timestamp: None,
     };
     let artifact = || pb::TaskArtifactUpdateEvent {
         task_id: "t".into(),
@@ -140,6 +144,7 @@ fn an_update_without_its_task_or_context_id_is_refused() {
         append: false,
         last_chunk: false,
         metadata: None,
+        generation: 0,
     };
     let wrap = |payload| pb::StreamResponse {
         payload: Some(payload),

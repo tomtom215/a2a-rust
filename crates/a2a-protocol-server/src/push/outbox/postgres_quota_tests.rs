@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The PostgreSQL outbox's quota (X4-4) where replicas share it: recorders of
-//! one tenant at once, on two pools, admit exactly the quota, and recorders of
+//! The PostgreSQL outbox's quota where replicas share it: recorders of one
+//! tenant at once, on two pools, admit exactly the quota, and recorders of
 //! many tenants exactly the total; a second waits on the first's lock rather
 //! than reading the same room; a row an earlier build wrote counts its body;
 //! the bound holds across a restart. Run in order from `postgres_tests.rs`,
@@ -69,7 +69,7 @@ pub async fn recorders_of_many_tenants_admit_exactly_the_total(url: &str, a: Pos
 
 /// A recorder for tenant `"t"` waits on `"t"`'s per-tenant advisory lock while
 /// another transaction holds it, while a concurrent recorder for a different
-/// tenant `"other"` completes immediately without blocking (`F-005`).
+/// tenant `"other"` completes immediately without blocking.
 pub async fn a_recorder_waits_for_the_quotas_lock(url: &str, a: PostgresPushOutbox) {
     // Prime the replica's pre-allocated global quota lease so subsequent writes
     // run on the per-tenant advisory lock fast path without taking the global
@@ -134,7 +134,7 @@ pub async fn a_recorder_waits_for_the_quotas_lock(url: &str, a: PostgresPushOutb
 /// Thirty-two tenants recording concurrently across two replicas under the
 /// default production quota scale without global-lock serialization, preserve
 /// exact per-tenant and global trigger counts, and batch multi-row inserts via
-/// `unnest` (`F-005`).
+/// `unnest`.
 pub async fn thirty_two_tenants_scale_concurrently_without_global_lock(
     url: &str,
     a: PostgresPushOutbox,

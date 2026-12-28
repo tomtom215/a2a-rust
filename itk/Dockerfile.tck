@@ -1,9 +1,0 @@
-FROM rust:1.100-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
-RUN apk add --no-cache musl-dev protoc
-WORKDIR /src
-COPY . .
-RUN cargo build --release -p a2a-tck
-
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
-COPY --from=build /src/target/release/a2a-tck /tck
-ENTRYPOINT ["/tck"]

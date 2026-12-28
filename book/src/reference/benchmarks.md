@@ -20,8 +20,8 @@ benchmarking.
 
 > **Feature set**: these figures were measured with OpenTelemetry
 > instrumentation, a default feature of the SDK crates since 0.15.0.
-> `docs/readiness-bar.md` measured default `tracing` and `otel`, with nothing
-> installed, at 4.6–6.6% of the CPU time of a blocking send.
+> Default `tracing` and `otel`, with no exporter attached, add roughly 4.6–6.6%
+> to the CPU time of a blocking send.
 
 > **Interactive dashboard**: See the [Benchmark Dashboard](dashboard.md) for
 > charts, visual comparisons, and drill-down analysis of these results.
@@ -35,13 +35,13 @@ All measurements use loopback (127.0.0.1) to isolate SDK overhead from network l
 |-----------|--------|
 | `transport_jsonrpc_send/single_message` | 130.6 µs |
 | `transport_jsonrpc_stream/stream_drain` | 115.4 µs |
+| `transport_payload_scaling/jsonrpc_send/64` | 130.7 µs |
+| `transport_payload_scaling/jsonrpc_send/256` | 130.5 µs |
 | `transport_payload_scaling/jsonrpc_send/1024` | 134.3 µs |
+| `transport_payload_scaling/jsonrpc_send/4096` | 143.3 µs |
+| `transport_payload_scaling/jsonrpc_send/16384` | 174.3 µs |
 | `transport_payload_scaling/jsonrpc_send/102400` | 337.1 µs |
 | `transport_payload_scaling/jsonrpc_send/1048576` | 2.00 ms |
-| `transport_payload_scaling/jsonrpc_send/16384` | 174.3 µs |
-| `transport_payload_scaling/jsonrpc_send/256` | 130.5 µs |
-| `transport_payload_scaling/jsonrpc_send/4096` | 143.3 µs |
-| `transport_payload_scaling/jsonrpc_send/64` | 130.7 µs |
 | `transport_rest_send/single_message` | 126.1 µs |
 | `transport_rest_stream/stream_drain` | 100.0 µs |
 
@@ -59,44 +59,44 @@ Also compares `serde_json::to_vec` vs `SerBuffer` (thread-local reuse) and
 |-----------|--------|
 | `protocol_batch/deserialize_tasks/1` | 719 ns |
 | `protocol_batch/deserialize_tasks/10` | 8.1 µs |
-| `protocol_batch/deserialize_tasks/100` | 93.6 µs |
 | `protocol_batch/deserialize_tasks/50` | 46.2 µs |
+| `protocol_batch/deserialize_tasks/100` | 93.6 µs |
 | `protocol_batch/serialize_tasks/1` | 295 ns |
 | `protocol_batch/serialize_tasks/10` | 2.4 µs |
-| `protocol_batch/serialize_tasks/100` | 19.8 µs |
 | `protocol_batch/serialize_tasks/50` | 10.3 µs |
+| `protocol_batch/serialize_tasks/100` | 19.8 µs |
 | `protocol_jsonrpc_envelope/deserialize_request` | 470 ns |
 | `protocol_jsonrpc_envelope/deserialize_response` | 1.1 µs |
 | `protocol_jsonrpc_envelope/serialize_request` | 173 ns |
 | `protocol_jsonrpc_envelope/serialize_response` | 326 ns |
+| `protocol_payload_scaling/from_slice/64` | 225 ns |
+| `protocol_payload_scaling/from_slice/256` | 246 ns |
 | `protocol_payload_scaling/from_slice/1024` | 350 ns |
+| `protocol_payload_scaling/from_slice/4096` | 700 ns |
+| `protocol_payload_scaling/from_slice/16384` | 2.0 µs |
 | `protocol_payload_scaling/from_slice/102400` | 13.0 µs |
 | `protocol_payload_scaling/from_slice/1048576` | 141.5 µs |
-| `protocol_payload_scaling/from_slice/16384` | 2.0 µs |
-| `protocol_payload_scaling/from_slice/256` | 246 ns |
-| `protocol_payload_scaling/from_slice/4096` | 700 ns |
-| `protocol_payload_scaling/from_slice/64` | 225 ns |
+| `protocol_payload_scaling/from_str/64` | 138 ns |
+| `protocol_payload_scaling/from_str/256` | 164 ns |
 | `protocol_payload_scaling/from_str/1024` | 242 ns |
+| `protocol_payload_scaling/from_str/4096` | 541 ns |
+| `protocol_payload_scaling/from_str/16384` | 1.7 µs |
 | `protocol_payload_scaling/from_str/102400` | 10.8 µs |
 | `protocol_payload_scaling/from_str/1048576` | 120.9 µs |
-| `protocol_payload_scaling/from_str/16384` | 1.7 µs |
-| `protocol_payload_scaling/from_str/256` | 164 ns |
-| `protocol_payload_scaling/from_str/4096` | 541 ns |
-| `protocol_payload_scaling/from_str/64` | 138 ns |
+| `protocol_payload_scaling/ser_buffer/64` | 93 ns |
+| `protocol_payload_scaling/ser_buffer/256` | 147 ns |
 | `protocol_payload_scaling/ser_buffer/1024` | 374 ns |
+| `protocol_payload_scaling/ser_buffer/4096` | 1.2 µs |
+| `protocol_payload_scaling/ser_buffer/16384` | 4.5 µs |
 | `protocol_payload_scaling/ser_buffer/102400` | 31.0 µs |
 | `protocol_payload_scaling/ser_buffer/1048576` | 360.9 µs |
-| `protocol_payload_scaling/ser_buffer/16384` | 4.5 µs |
-| `protocol_payload_scaling/ser_buffer/256` | 147 ns |
-| `protocol_payload_scaling/ser_buffer/4096` | 1.2 µs |
-| `protocol_payload_scaling/ser_buffer/64` | 93 ns |
+| `protocol_payload_scaling/to_vec/64` | 131 ns |
+| `protocol_payload_scaling/to_vec/256` | 222 ns |
 | `protocol_payload_scaling/to_vec/1024` | 428 ns |
+| `protocol_payload_scaling/to_vec/4096` | 1.2 µs |
+| `protocol_payload_scaling/to_vec/16384` | 4.6 µs |
 | `protocol_payload_scaling/to_vec/102400` | 30.5 µs |
 | `protocol_payload_scaling/to_vec/1048576` | 302.9 µs |
-| `protocol_payload_scaling/to_vec/16384` | 4.6 µs |
-| `protocol_payload_scaling/to_vec/256` | 222 ns |
-| `protocol_payload_scaling/to_vec/4096` | 1.2 µs |
-| `protocol_payload_scaling/to_vec/64` | 131 ns |
 | `protocol_stream_events/artifact_update_deserialize` | 395 ns |
 | `protocol_stream_events/artifact_update_serialize` | 156 ns |
 | `protocol_stream_events/status_update_deserialize` | 288 ns |
@@ -118,8 +118,8 @@ TaskStore and EventQueue operations — the backbone of task management.
 | `lifecycle_e2e/stream_and_drain` | 166.5 µs |
 | `lifecycle_queue/write_read/1` | 1.4 µs |
 | `lifecycle_queue/write_read/10` | 7.4 µs |
-| `lifecycle_queue/write_read/100` | 74.9 µs |
 | `lifecycle_queue/write_read/50` | 37.1 µs |
+| `lifecycle_queue/write_read/100` | 74.9 µs |
 | `lifecycle_store_get/lookup_in_1000` | 362 ns |
 | `lifecycle_store_list/filtered_page_50_of_250` | 22.9 µs |
 | `lifecycle_store_save/single_task` | 588 ns |
@@ -133,16 +133,16 @@ concurrency increases from 1 to 64 simultaneous operations.
 |-----------|--------|
 | `concurrent_mixed/send_then_get` | 197.8 µs |
 | `concurrent_sends/jsonrpc/1` | 136.0 µs |
-| `concurrent_sends/jsonrpc/16` | 1.18 ms |
 | `concurrent_sends/jsonrpc/4` | 327.8 µs |
+| `concurrent_sends/jsonrpc/16` | 1.18 ms |
 | `concurrent_sends/jsonrpc/64` | 4.69 ms |
 | `concurrent_store/save_and_get/1` | 7.3 µs |
-| `concurrent_store/save_and_get/16` | 81.6 µs |
 | `concurrent_store/save_and_get/4` | 26.5 µs |
+| `concurrent_store/save_and_get/16` | 81.6 µs |
 | `concurrent_store/save_and_get/64` | 266.0 µs |
 | `concurrent_streams/jsonrpc/1` | 164.4 µs |
-| `concurrent_streams/jsonrpc/16` | 1.27 ms |
 | `concurrent_streams/jsonrpc/4` | 321.6 µs |
+| `concurrent_streams/jsonrpc/16` | 1.27 ms |
 | `concurrent_streams/jsonrpc/64` | 4.99 ms |
 
 ## Realistic Workloads
@@ -154,32 +154,32 @@ interceptor chains, and connection reuse vs per-request clients.
 |-----------|--------|
 | `realistic_complex_card/deserialize/1` | 1.6 µs |
 | `realistic_complex_card/deserialize/10` | 9.1 µs |
-| `realistic_complex_card/deserialize/100` | 91.0 µs |
 | `realistic_complex_card/deserialize/50` | 44.7 µs |
+| `realistic_complex_card/deserialize/100` | 91.0 µs |
 | `realistic_complex_card/serialize/1` | 781 ns |
 | `realistic_complex_card/serialize/10` | 2.9 µs |
-| `realistic_complex_card/serialize/100` | 23.3 µs |
 | `realistic_complex_card/serialize/50` | 12.0 µs |
+| `realistic_complex_card/serialize/100` | 23.3 µs |
 | `realistic_connection/new_client_per_request` | 236.4 µs |
 | `realistic_connection/reused_client` | 134.9 µs |
 | `realistic_history_serde/deserialize/1` | 826 ns |
+| `realistic_history_serde/deserialize/5` | 1.8 µs |
 | `realistic_history_serde/deserialize/10` | 3.0 µs |
 | `realistic_history_serde/deserialize/20` | 5.9 µs |
-| `realistic_history_serde/deserialize/5` | 1.8 µs |
 | `realistic_history_serde/deserialize/50` | 15.5 µs |
 | `realistic_history_serde/serialize/1` | 395 ns |
+| `realistic_history_serde/serialize/5` | 903 ns |
 | `realistic_history_serde/serialize/10` | 1.5 µs |
 | `realistic_history_serde/serialize/20` | 2.7 µs |
-| `realistic_history_serde/serialize/5` | 903 ns |
 | `realistic_history_serde/serialize/50` | 6.3 µs |
 | `realistic_interceptor_chain/interceptors/0` | 132.1 µs |
 | `realistic_interceptor_chain/interceptors/1` | 134.2 µs |
-| `realistic_interceptor_chain/interceptors/10` | 134.5 µs |
 | `realistic_interceptor_chain/interceptors/5` | 134.4 µs |
+| `realistic_interceptor_chain/interceptors/10` | 134.5 µs |
 | `realistic_multi_turn/sequential/1` | 130.5 µs |
-| `realistic_multi_turn/sequential/10` | 1.43 ms |
 | `realistic_multi_turn/sequential/3` | 416.8 µs |
 | `realistic_multi_turn/sequential/5` | 700.3 µs |
+| `realistic_multi_turn/sequential/10` | 1.43 ms |
 | `realistic_payload_complexity/large_metadata_10kb` | 355.9 µs |
 | `realistic_payload_complexity/mixed_parts` | 165.6 µs |
 | `realistic_payload_complexity/nested_metadata_10` | 184.9 µs |
@@ -213,36 +213,36 @@ catch-up reads rather than being the only protection against `streamLagged`.
 
 | Benchmark | Median |
 |-----------|--------|
-| `backpressure_append_volume/discard_store_252_events` | 1.15 ms |
-| `backpressure_append_volume/discard_store_27_events` | 282.5 µs |
 | `backpressure_append_volume/discard_store_3_events` | 150.3 µs |
-| `backpressure_append_volume/discard_store_502_events` | 2.08 ms |
-| `backpressure_append_volume/discard_store_52_events` | 402.8 µs |
 | `backpressure_append_volume/discard_store_7_events` | 174.3 µs |
-| `backpressure_append_volume/sqlite_store_252_events` | 40.55 ms |
-| `backpressure_append_volume/sqlite_store_27_events` | 5.09 ms |
+| `backpressure_append_volume/discard_store_27_events` | 282.5 µs |
+| `backpressure_append_volume/discard_store_52_events` | 402.8 µs |
+| `backpressure_append_volume/discard_store_252_events` | 1.15 ms |
+| `backpressure_append_volume/discard_store_502_events` | 2.08 ms |
 | `backpressure_append_volume/sqlite_store_3_events` | 1.06 ms |
-| `backpressure_append_volume/sqlite_store_502_events` | 83.95 ms |
-| `backpressure_append_volume/sqlite_store_52_events` | 9.08 ms |
 | `backpressure_append_volume/sqlite_store_7_events` | 1.86 ms |
-| `backpressure_append_volume/task_store_252_events` | 1.13 ms |
-| `backpressure_append_volume/task_store_27_events` | 304.1 µs |
+| `backpressure_append_volume/sqlite_store_27_events` | 5.09 ms |
+| `backpressure_append_volume/sqlite_store_52_events` | 9.08 ms |
+| `backpressure_append_volume/sqlite_store_252_events` | 40.55 ms |
+| `backpressure_append_volume/sqlite_store_502_events` | 83.95 ms |
 | `backpressure_append_volume/task_store_3_events` | 169.4 µs |
-| `backpressure_append_volume/task_store_502_events` | 2.04 ms |
-| `backpressure_append_volume/task_store_52_events` | 423.6 µs |
 | `backpressure_append_volume/task_store_7_events` | 191.9 µs |
+| `backpressure_append_volume/task_store_27_events` | 304.1 µs |
+| `backpressure_append_volume/task_store_52_events` | 423.6 µs |
+| `backpressure_append_volume/task_store_252_events` | 1.13 ms |
+| `backpressure_append_volume/task_store_502_events` | 2.04 ms |
 | `backpressure_concurrent_streams/streams/1` | 193.8 µs |
-| `backpressure_concurrent_streams/streams/16` | 1.99 ms |
 | `backpressure_concurrent_streams/streams/4` | 499.8 µs |
+| `backpressure_concurrent_streams/streams/16` | 1.99 ms |
 | `backpressure_slow_consumer/1ms_delay` | 28.36 ms |
 | `backpressure_slow_consumer/5ms_delay` | 80.85 ms |
 | `backpressure_slow_consumer/fast_consumer` | 229.5 µs |
-| `backpressure_stream_volume/252_events` | 1.23 ms |
-| `backpressure_stream_volume/27_events` | 314.5 µs |
 | `backpressure_stream_volume/3_events` | 162.7 µs |
-| `backpressure_stream_volume/502_events` | 2.33 ms |
-| `backpressure_stream_volume/52_events` | 442.4 µs |
 | `backpressure_stream_volume/7_events` | 192.3 µs |
+| `backpressure_stream_volume/27_events` | 314.5 µs |
+| `backpressure_stream_volume/52_events` | 442.4 µs |
+| `backpressure_stream_volume/252_events` | 1.23 ms |
+| `backpressure_stream_volume/502_events` | 2.33 ms |
 | `backpressure_timer_calibration/sleep_1ms_actual` | 2.17 ms |
 | `backpressure_timer_calibration/sleep_5ms_actual` | 6.19 ms |
 
@@ -254,16 +254,16 @@ Shows how store operations scale as data accumulates over time.
 | Benchmark | Median |
 |-----------|--------|
 | `data_volume_concurrent_reads/get/1` | 7.8 µs |
-| `data_volume_concurrent_reads/get/16` | 32.5 µs |
 | `data_volume_concurrent_reads/get/4` | 11.7 µs |
+| `data_volume_concurrent_reads/get/16` | 32.5 µs |
 | `data_volume_concurrent_reads/get/64` | 67.4 µs |
 | `data_volume_get/lookup/1000` | 371 ns |
 | `data_volume_get/lookup/10000` | 370 ns |
 | `data_volume_get/lookup/100000` | 231 ns |
 | `data_volume_history_depth/save_with_turns/1` | 2.1 µs |
+| `data_volume_history_depth/save_with_turns/5` | 3.0 µs |
 | `data_volume_history_depth/save_with_turns/10` | 4.2 µs |
 | `data_volume_history_depth/save_with_turns/20` | 8.6 µs |
-| `data_volume_history_depth/save_with_turns/5` | 3.0 µs |
 | `data_volume_history_depth/save_with_turns/50` | 17.9 µs |
 | `data_volume_list/filtered_page_50/1000` | 21.8 µs |
 | `data_volume_list/filtered_page_50/10000` | 21.9 µs |
@@ -289,22 +289,22 @@ bytes.
 
 | Benchmark | Median (ns) |
 |-----------|-------------|
-| `memory_bytes_per_payload/serialize_bytes/1024` | 463 |
-| `memory_bytes_per_payload/serialize_bytes/16384` | 4695 |
-| `memory_bytes_per_payload/serialize_bytes/256` | 191 |
-| `memory_bytes_per_payload/serialize_bytes/4096` | 1294 |
 | `memory_bytes_per_payload/serialize_bytes/64` | 116 |
+| `memory_bytes_per_payload/serialize_bytes/256` | 191 |
+| `memory_bytes_per_payload/serialize_bytes/1024` | 463 |
+| `memory_bytes_per_payload/serialize_bytes/4096` | 1294 |
+| `memory_bytes_per_payload/serialize_bytes/16384` | 4695 |
 | `memory_deserialize/agent_card_alloc_count` | 973 |
 | `memory_deserialize/task_alloc_count` | 781 |
 | `memory_history_scaling/deserialize_allocs/1` | 982 |
+| `memory_history_scaling/deserialize_allocs/5` | 2034 |
 | `memory_history_scaling/deserialize_allocs/10` | 3327 |
 | `memory_history_scaling/deserialize_allocs/20` | 6366 |
-| `memory_history_scaling/deserialize_allocs/5` | 2034 |
 | `memory_history_scaling/deserialize_allocs/50` | 16597 |
 | `memory_history_scaling/serialize_allocs/1` | 352 |
+| `memory_history_scaling/serialize_allocs/5` | 855 |
 | `memory_history_scaling/serialize_allocs/10` | 1444 |
 | `memory_history_scaling/serialize_allocs/20` | 2587 |
-| `memory_history_scaling/serialize_allocs/5` | 855 |
 | `memory_history_scaling/serialize_allocs/50` | 6004 |
 | `memory_serialize/agent_card_alloc_count` | 343 |
 | `memory_serialize/task_alloc_count` | 240 |
@@ -338,8 +338,8 @@ conversation histories.
 | `enterprise_cancel_task/send_then_cancel` | 196.6 µs |
 | `enterprise_client_interceptors/interceptors/0` | 134.0 µs |
 | `enterprise_client_interceptors/interceptors/1` | 136.2 µs |
-| `enterprise_client_interceptors/interceptors/10` | 138.8 µs |
 | `enterprise_client_interceptors/interceptors/5` | 137.8 µs |
+| `enterprise_client_interceptors/interceptors/10` | 138.8 µs |
 | `enterprise_cors/options_preflight` | 20.4 µs |
 | `enterprise_eviction/save_at_capacity/100` | 696 ns |
 | `enterprise_eviction/save_at_capacity/1000` | 704 ns |
@@ -364,12 +364,12 @@ conversation histories.
 | `enterprise_list_tasks/page_size/50` | 278.0 µs |
 | `enterprise_multi_tenant/concurrent_tenant_saves/1` | 7.2 µs |
 | `enterprise_multi_tenant/concurrent_tenant_saves/10` | 24.2 µs |
-| `enterprise_multi_tenant/concurrent_tenant_saves/100` | 127.8 µs |
 | `enterprise_multi_tenant/concurrent_tenant_saves/50` | 66.8 µs |
+| `enterprise_multi_tenant/concurrent_tenant_saves/100` | 127.8 µs |
 | `enterprise_multi_tenant/tenant_isolation_check/1` | 348 ns |
 | `enterprise_multi_tenant/tenant_isolation_check/10` | 352 ns |
-| `enterprise_multi_tenant/tenant_isolation_check/100` | 352 ns |
 | `enterprise_multi_tenant/tenant_isolation_check/50` | 350 ns |
+| `enterprise_multi_tenant/tenant_isolation_check/100` | 352 ns |
 | `enterprise_push_config/get` | 264 ns |
 | `enterprise_push_config/list_per_task/1` | 196 ns |
 | `enterprise_push_config/list_per_task/10` | 781 ns |
@@ -378,10 +378,10 @@ conversation histories.
 | `enterprise_rate_limiting/no_rate_limit` | 134.5 µs |
 | `enterprise_rate_limiting/with_rate_limit` | 142.3 µs |
 | `enterprise_rw_mix/0r_100w` | 230.3 µs |
-| `enterprise_rw_mix/100r_0w` | 61.5 µs |
 | `enterprise_rw_mix/25r_75w` | 194.3 µs |
 | `enterprise_rw_mix/50r_50w` | 152.6 µs |
 | `enterprise_rw_mix/75r_25w` | 108.0 µs |
+| `enterprise_rw_mix/100r_0w` | 61.5 µs |
 
 ## Production Scenarios
 
@@ -394,14 +394,14 @@ isolation.
 | Benchmark | Median |
 |-----------|--------|
 | `production_agent_burst/agents/10` | 2.45 ms |
-| `production_agent_burst/agents/100` | 25.24 ms |
 | `production_agent_burst/agents/50` | 12.13 ms |
+| `production_agent_burst/agents/100` | 25.24 ms |
 | `production_agent_burst_client_sharing/per_agent_client_agents/10` | 2.44 ms |
-| `production_agent_burst_client_sharing/per_agent_client_agents/100` | 25.36 ms |
 | `production_agent_burst_client_sharing/per_agent_client_agents/50` | 12.26 ms |
+| `production_agent_burst_client_sharing/per_agent_client_agents/100` | 25.36 ms |
 | `production_agent_burst_client_sharing/shared_client_agents/10` | 2.14 ms |
-| `production_agent_burst_client_sharing/shared_client_agents/100` | 22.16 ms |
 | `production_agent_burst_client_sharing/shared_client_agents/50` | 10.76 ms |
+| `production_agent_burst_client_sharing/shared_client_agents/100` | 22.16 ms |
 | `production_cancel_subscribe_race/concurrent_cancel_and_subscribe` | 654.1 µs |
 | `production_cold_start/first_request` | 326.1 µs |
 | `production_cold_start/steady_state` | 133.8 µs |
@@ -429,22 +429,22 @@ walk, and extended agent card round-trip.
 | `advanced_agent_card_hot_reload/swap_complex_card` | 49.6 µs |
 | `advanced_artifact_accumulation/store_save_at_depth/0` | 541 ns |
 | `advanced_artifact_accumulation/store_save_at_depth/10` | 1.3 µs |
-| `advanced_artifact_accumulation/store_save_at_depth/100` | 10.5 µs |
 | `advanced_artifact_accumulation/store_save_at_depth/50` | 5.2 µs |
+| `advanced_artifact_accumulation/store_save_at_depth/100` | 10.5 µs |
 | `advanced_artifact_accumulation/store_save_at_depth/500` | 52.7 µs |
 | `advanced_artifact_accumulation/task_clone_at_depth/0` | 67 ns |
 | `advanced_artifact_accumulation/task_clone_at_depth/10` | 453 ns |
-| `advanced_artifact_accumulation/task_clone_at_depth/100` | 10.7 µs |
 | `advanced_artifact_accumulation/task_clone_at_depth/50` | 4.7 µs |
+| `advanced_artifact_accumulation/task_clone_at_depth/100` | 10.7 µs |
 | `advanced_artifact_accumulation/task_clone_at_depth/500` | 58.0 µs |
 | `advanced_extended_agent_card/get_extended_card_roundtrip` | 47.1 µs |
-| `advanced_pagination_walk/filtered/1000_tasks_page_50` | 238.6 µs |
 | `advanced_pagination_walk/filtered/100_tasks_page_25` | 22.3 µs |
-| `advanced_pagination_walk/unfiltered/1000_tasks_page_50` | 497.2 µs |
+| `advanced_pagination_walk/filtered/1000_tasks_page_50` | 238.6 µs |
 | `advanced_pagination_walk/unfiltered/100_tasks_page_25` | 45.5 µs |
+| `advanced_pagination_walk/unfiltered/1000_tasks_page_50` | 497.2 µs |
 | `advanced_subscribe_fanout/concurrent_subscribers/1` | 467.4 µs |
-| `advanced_subscribe_fanout/concurrent_subscribers/10` | 801.8 µs |
 | `advanced_subscribe_fanout/concurrent_subscribers/5` | 561.9 µs |
+| `advanced_subscribe_fanout/concurrent_subscribers/10` | 801.8 µs |
 | `advanced_tenant_resolver/bearer_resolver` | 217 ns |
 | `advanced_tenant_resolver/bearer_resolver_with_mapper` | 164 ns |
 | `advanced_tenant_resolver/header_resolver` | 151 ns |
@@ -453,8 +453,8 @@ walk, and extended agent card round-trip.
 
 ## Agent-Level Latency Under Fault
 
-> **Not run by the benchmarks workflow; no results are published here.**
-> `benchmarks.yml` does not run this bench, so the two groups below have no
+> **Not run by the nightly benchmark job; no results are published here.**
+> `.github/workflows/nightly.yml` does not run this bench, so the two groups below have no
 > tables. To measure it locally:
 > `cargo bench -p a2a-benchmarks --bench coordinator_chain_under_fault`.
 
@@ -688,8 +688,8 @@ directly and reports 37.6 µs; `full_http_roundtrip` sends a message through
 a JSON-RPC server over a warm keep-alive connection and reports
 133.6 µs. The difference (96.0 µs) is everything the direct call
 bypasses: the client's request and response handling, JSON-RPC
-(de)serialization, HTTP, and dispatch. `docs/swarm-scale-findings.md` measures
-the HTTP stack itself at roughly a tenth of a send.
+(de)serialization, HTTP, and dispatch (the HTTP transport layer itself accounts
+for roughly a tenth of a blocking send).
 
 ### Subscribe fan-out scaling
 

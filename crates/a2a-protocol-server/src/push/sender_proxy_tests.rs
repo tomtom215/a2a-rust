@@ -4,8 +4,8 @@
 //! `HttpPushSender` behind a real forward proxy: a tiny HTTP proxy on
 //! loopback that records each request line and forwards the request to one
 //! receiver (the names in these tests resolve nowhere, so the proxy is told
-//! where they go). In both builds: the plaintext one (audit NEW-b-3) uses the
-//! same proxy rules and pins as the TLS one.
+//! where they go). In both builds: the plaintext one uses the same proxy
+//! rules and pins as the TLS one.
 //!
 //! Each test gives the sender its own variable table, never the process
 //! environment, so the tests cannot see each other's or the host's proxy.
@@ -370,9 +370,9 @@ async fn behind_a_proxy_a_refused_form_is_not_left_to_the_proxy() {
 }
 
 /// Was `each_attempt_takes_the_next_address_and_the_schedule_wraps` and
-/// `one_address_serves_every_attempt_and_none_gives_none` (audit B-13): an
-/// address that is down is followed by the next, now within one attempt, by
-/// the connector, rather than on the next attempt.
+/// `one_address_serves_every_attempt_and_none_gives_none`: an address that is
+/// down is followed by the next, now within one attempt, by the connector,
+/// rather than on the next attempt.
 #[tokio::test]
 async fn one_attempt_goes_on_to_the_next_pinned_address() {
     let (port, hosts) = receiver().await;

@@ -14,10 +14,9 @@ use crate::push::outbox::NewDelivery;
 
 /// Delivers `rows`, which the outbox did not take, now: an event at a time,
 /// in order, to its configs together, each under its row's delivery id. A
-/// repeat of the same delivery later (an ending the reaper records again
-/// once it is owed) carries the same id, as the outbox promises, and the
-/// webhook can tell it from a second event (until 2026-11-29 these went with
-/// no id, and a sender made one up per attempt).
+/// repeat of the same delivery later (an ending the reaper records again once
+/// it is owed) carries the same id, as the outbox promises, and the webhook
+/// can tell it from a second event.
 pub(super) async fn deliver(
     lanes: &Lanes,
     task_id: &TaskId,
@@ -25,6 +24,15 @@ pub(super) async fn deliver(
     rows: &[NewDelivery],
 ) {
     let timeout_label = super::timeout_outcome(&*lanes.sender, &lanes.limits);
+    #[cfg(feature = "compat-v0")]
+    let v03_snapshot = if configs.iter().any(super::config_is_v0) {
+        match lanes.tasks.as_ref() {
+            Some(tasks) => tasks.get(task_id).await.ok().flatten(),
+            None => None,
+        }
+    } else {
+        None
+    };
     // Rows are made event by event, one for each config with an id
     // (`rows_with_ids`).
     let per_event = configs.iter().filter(|c| c.id.is_some()).count().max(1);
@@ -37,17 +45,26 @@ pub(super) async fn deliver(
             else {
                 continue;
             };
-            in_flight.push(crate::push::with_delivery_id(
-                row.delivery_id.clone(),
-                super::deliver_once(
-                    task_id,
-                    &*lanes.sender,
-                    config,
-                    &row.event,
-                    lanes.limits.push_delivery_timeout,
-                    timeout_label,
-                ),
-            ));
+            #[cfg(feature = "compat-v0")]
+            let snap = v03_snapshot.clone();
+            in_flight.push(async move {
+                let fut = crate::push::with_delivery_id(
+                    row.delivery_id.clone(),
+                    super::deliver_once(
+                        task_id,
+                        &*lanes.sender,
+                        config,
+                        &row.event,
+                        lanes.limits.push_delivery_timeout,
+                        timeout_label,
+                    ),
+                );
+                #[cfg(feature = "compat-v0")]
+                if let Some(task) = snap {
+                    return crate::push::with_v03_task_snapshot(task, fut).await;
+                }
+                fut.await
+            });
         }
         while let Some(outcome) = in_flight.next().await {
             lanes.metrics.on_push_delivery(outcome);
@@ -61,11 +78,11 @@ pub(super) const RECORD_AGAIN_FIRST: std::time::Duration = std::time::Duration::
 pub(super) const RECORD_AGAIN_MAX: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Records `rows` again, the same rows and so the same delivery ids, until
-/// the outbox takes them, refuses them for good (X4-4), or the handler shuts
-/// down (X3-9). The lane waits
-/// meanwhile, so the task's later deliveries stay behind them; the lane's
-/// queue is bounded as it always is. A shutdown first leaves them sent once,
-/// from memory: what a process stopped at that moment would have left.
+/// the outbox takes them, refuses them for good, or the handler shuts down.
+/// The lane waits meanwhile, so the task's later deliveries stay behind them;
+/// the lane's queue is bounded as it always is. A shutdown first leaves them
+/// sent once, from memory: what a process stopped at that moment would have
+/// left.
 pub(super) async fn record_until_taken(
     lanes: &Lanes,
     outboxed: &Outboxed,

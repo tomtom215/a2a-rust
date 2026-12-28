@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use a2a_protocol_types::task::{TaskId, TaskState, TaskStatus};
 
-use super::super::{InMemoryTaskStore, StoreData};
+use super::super::{PartitionStore as InMemoryTaskStore, StoreData};
 use super::fixtures::task;
 
 const TTL: Duration = Duration::from_secs(5);

@@ -1,26 +1,29 @@
 # Generated API Documentation
 
-Full rustdoc for the published crates is built from `main` on every
-deploy and published under [`/dev/api/`](/dev/api/). A release's API
-documentation is the one docs.rs builds from the published crate: `/api/` and
-`/vX.Y/api/` redirect to it, and old `/api/<crate>/...` links are sent there
-by the 404 page.
+Release API documentation is hosted directly on [docs.rs](https://docs.rs/a2a-protocol-sdk)
+with all features enabled. Unreleased `main`-branch rustdoc is built on every
+deploy and served under [`/dev/api/`](/dev/api/).
 
-**→ [Browse the API documentation](/api/)**
+**→ [Browse `a2a-protocol-sdk` on docs.rs](https://docs.rs/a2a-protocol-sdk)** · **→ [Browse `main` rustdoc (`/dev/api/`)](/dev/api/)**
 
-| Crate | Documentation |
-|---|---|
-| `a2a-protocol-sdk` | [/api/a2a_protocol_sdk/](/api/a2a_protocol_sdk/index.html) — umbrella re-export and prelude |
-| `a2a-protocol-types` | [/api/a2a_protocol_types/](/api/a2a_protocol_types/index.html) — wire types, `serde` only |
-| `a2a-protocol-extensions` | [/api/a2a_protocol_extensions/](/api/a2a_protocol_extensions/index.html) — optional `a2a-rust.com` control-plane extension types |
-| `a2a-protocol-net` | [/api/a2a_protocol_net/](/api/a2a_protocol_net/index.html) — shared outbound HTTP proxy connector and TLS root store |
-| `a2a-protocol-telemetry` | [/api/a2a_protocol_telemetry/](/api/a2a_protocol_telemetry/index.html) — OpenTelemetry OTLP traces, metrics, and logs exporter |
-| `a2a-protocol-client` | [/api/a2a_protocol_client/](/api/a2a_protocol_client/index.html) — client and transports |
-| `a2a-protocol-server` | [/api/a2a_protocol_server/](/api/a2a_protocol_server/index.html) — handler, dispatchers, stores |
+| Crate | Published release (docs.rs) | `main` branch (`/dev/api/`) | Role |
+|---|---|---|---|
+| `a2a-protocol-sdk` | [docs.rs/a2a-protocol-sdk](https://docs.rs/a2a-protocol-sdk) | [/dev/api/a2a_protocol_sdk/](/dev/api/a2a_protocol_sdk/index.html) | Umbrella re-export and prelude |
+| `a2a-protocol-types` | [docs.rs/a2a-protocol-types](https://docs.rs/a2a-protocol-types) | [/dev/api/a2a_protocol_types/](/dev/api/a2a_protocol_types/index.html) | Wire types (`serde` only; optional `proto`, `signing`, `compat-v0`) |
+| `a2a-protocol-extensions` | [docs.rs/a2a-protocol-extensions](https://docs.rs/a2a-protocol-extensions) | [/dev/api/a2a_protocol_extensions/](/dev/api/a2a_protocol_extensions/index.html) | Optional `a2a-rust.com` control-plane extension types |
+| `a2a-protocol-net` | [docs.rs/a2a-protocol-net](https://docs.rs/a2a-protocol-net) | [/dev/api/a2a_protocol_net/](/dev/api/a2a_protocol_net/index.html) | Shared outbound HTTP proxy connector and TLS root store |
+| `a2a-protocol-telemetry` | [docs.rs/a2a-protocol-telemetry](https://docs.rs/a2a-protocol-telemetry) | [/dev/api/a2a_protocol_telemetry/](/dev/api/a2a_protocol_telemetry/index.html) | Standalone OpenTelemetry OTLP, Prometheus, and Langfuse exporter |
+| `a2a-protocol-client` | [docs.rs/a2a-protocol-client](https://docs.rs/a2a-protocol-client) | [/dev/api/a2a_protocol_client/](/dev/api/a2a_protocol_client/index.html) | Client, transports, balancing, delegation, and `AgentCatalog` |
+| `a2a-protocol-server` | [docs.rs/a2a-protocol-server](https://docs.rs/a2a-protocol-server) | [/dev/api/a2a_protocol_server/](/dev/api/a2a_protocol_server/index.html) | Handler, dispatchers, plugins, router, stores, and admin plane |
+| `a2a-audit` | [docs.rs/a2a-audit](https://docs.rs/a2a-audit) | [/dev/api/a2a_audit/](/dev/api/a2a_audit/index.html) | Hash-chain audit log, encrypted WAL, privacy, GDPR controller |
+| `a2a-swarm` | [docs.rs/a2a-swarm](https://docs.rs/a2a-swarm) | [/dev/api/a2a_swarm/](/dev/api/a2a_swarm/index.html) | Durable lease/halt/delegation stores and kill-switch conformance |
+| `a2a-tool-loop` | [docs.rs/a2a-tool-loop](https://docs.rs/a2a-tool-loop) | [/dev/api/a2a_tool_loop/](/dev/api/a2a_tool_loop/index.html) | Bounded LLM tool loop, OpenAI chat client, step journals |
+| `a2a-skills` | [docs.rs/a2a-skills](https://docs.rs/a2a-skills) | [/dev/api/a2a_skills/](/dev/api/a2a_skills/index.html) | Agent Skills discovery, confined reader, tool-loop integration |
 
-The `/dev/api/` build uses `--all-features`, so feature-gated items appear
-with the flag that enables them; docs.rs builds each crate with all features
-too.
+Legacy `/api/<crate>/...` URLs continue to redirect to the corresponding
+release page on docs.rs. Both docs.rs and `/dev/api/` build with
+`--all-features` and `--cfg docsrs`, so feature-gated items display the flag
+that enables them.
 
 ## Why this exists
 
@@ -32,15 +35,8 @@ from the code, so unlike a hand-written page it cannot drift.
 The `/dev/api/` build runs with `-D warnings`, meaning a broken intra-doc link
 fails the deploy rather than shipping a dead link.
 
-## `a2a-protocol-slimrpc`
+## `a2a-protocol-slimrpc` (Retired)
 
-Not included here. The SLIMRPC binding sits outside the workspace with its own
-lockfile — see [its chapter](../bindings/slimrpc.md) — and documenting it would
-pull in a large dependency tree: 387 transitive dependencies on 2026-10-25
-(normal edges, at the binding's locked `agntcy-slim-rpc` 3.4.6, as
-`cargo tree --edges normal` counts them). Build it locally
-with:
-
-```sh
-cd bindings/a2a-protocol-slimrpc && cargo doc --open
-```
+The experimental SLIMRPC binding has been retired from this repository — see
+[its chapter](../bindings/slimrpc.md) for details and migration to the A2A
+project's first-party `a2a-slimrpc` crate.

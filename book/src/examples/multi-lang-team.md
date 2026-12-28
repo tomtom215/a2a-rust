@@ -1,6 +1,6 @@
 # Multi-Language Team
 
-Demonstrates a Rust coordinator agent that delegates work to worker agents implemented in Python, JavaScript, Go, Java — and Rust, so the package shows both halves of the SDK. It shows the shape of cross-language delegation; it does not prove it on its own — CI runs it with every worker unreachable. Cross-SDK interoperability is measured by `tck.yml`'s cross-language jobs and `scripts/go_sdk_interop.sh` instead (see [Example Harness and Go Interop](./harness.md)).
+Demonstrates a Rust coordinator agent that delegates work to worker agents implemented in Python, JavaScript, Go, Java — and Rust, so the package shows both halves of the SDK. It shows the shape of cross-language delegation; it does not prove it on its own — CI runs it with every worker unreachable. Cross-SDK interoperability is verified by `nightly.yml` and `scripts/go_sdk_interop.sh` instead (see [Example Harness and Go Interop](./harness.md)).
 
 **Source:** [`examples/multi-lang-team/`](https://github.com/tomtom215/a2a-rust/tree/main/examples/multi-lang-team)
 

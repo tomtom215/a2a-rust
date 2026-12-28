@@ -8,9 +8,8 @@
 //! the REST binding's `ListTasks` query string, and the `x-forwarded-for`
 //! header the rate limiter trusts behind a proxy. This module forwards to
 //! each unchanged. It exists under `cfg(fuzzing)`, which `cargo fuzz` sets,
-//! and under `cfg(test)`, so the forwarding itself is tested; it is in no
-//! build an adopter makes and in no published API. Audit escape class 8.
-//! With `encryption`, the readers of what is sealed at rest as well, whose
+//! and under `cfg(test)`, so the forwarding itself is tested; it is not part
+//! of any normal build or published API. With `encryption`, the readers of what is sealed at rest as well, whose
 //! input is whatever the store holds (`fuzzing_sealed.rs`).
 
 use std::collections::HashMap;
@@ -116,6 +115,13 @@ pub fn caller_key_from_rfc7239_forwarded(forwarded: &str, trusted_proxy_hops: us
     )
 }
 
+/// Server WebSocket best-effort JSON-RPC request ID extractor (64 KiB cap).
+#[cfg(feature = "websocket")]
+#[must_use]
+pub fn websocket_best_effort_request_id(text: &str) -> Option<serde_json::Value> {
+    crate::dispatch::websocket::best_effort_request_id(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,10 +192,25 @@ mod tests {
             URL_SAFE_NO_PAD.encode(br#"{"alg":"HS256"}"#),
             URL_SAFE_NO_PAD.encode(br#"{"sub":"s","exp":4102444800}"#)
         );
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, super::FUZZ_HS256_SECRET);
-        let sig = URL_SAFE_NO_PAD.encode(ring::hmac::sign(&key, input.as_bytes()).as_ref());
+        let key = crate::crypto::hmac::Key::new(
+            crate::crypto::hmac::HMAC_SHA256,
+            super::FUZZ_HS256_SECRET,
+        );
+        let sig =
+            URL_SAFE_NO_PAD.encode(crate::crypto::hmac::sign(&key, input.as_bytes()).as_ref());
         assert!(jwt_validate(&format!("{input}.{sig}")));
         assert!(!jwt_validate(&format!("{input}.{sig}x")));
         assert!(!jwt_validate("a.b"));
+    }
+
+    #[cfg(feature = "websocket")]
+    #[test]
+    fn forwards_websocket_best_effort_request_id() {
+        assert_eq!(
+            websocket_best_effort_request_id(r#"{"jsonrpc":"2.0","id":"r1"}"#),
+            Some(serde_json::Value::String("r1".to_owned()))
+        );
+        let big = format!(r#"{{"id":"x","pad":"{}"}}"#, "a".repeat(70 * 1024));
+        assert_eq!(websocket_best_effort_request_id(&big), None);
     }
 }

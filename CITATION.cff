@@ -6,7 +6,8 @@ title: "a2a-rust: Agent2Agent (A2A) Protocol SDK for Rust"
 message: "If you use this software, please cite it using the metadata from this file."
 type: software
 authors:
-  - name: "Tom F."
+  - given-names: "Tom"
+    family-names: "F."
     email: "tomf@tomtomtech.net"
     alias: "tomtom215"
 repository-code: "https://github.com/tomtom215/a2a-rust"
@@ -15,7 +16,7 @@ license: Apache-2.0
 # Latest published release (crates.io / GitHub release tag). Bumped as part
 # of the release-prep commit; release.yml validates it matches the tag.
 version: "0.17.0"
-date-released: "2026-12-05"
+date-released: "2026-12-28"
 keywords:
   - a2a
   - agent2agent

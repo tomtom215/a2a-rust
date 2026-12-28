@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Signing what the server serves, and verifying what it is sent (ADR 0027).
+//! Signing what the server serves, and verifying what it is sent.
 //!
 //! With a signer configured
 //! ([`RequestHandlerBuilder::with_content_signer`](crate::RequestHandlerBuilder::with_content_signer),
@@ -19,10 +19,10 @@
 //! What is signed is what only the executor writes: artifacts, status
 //! messages and direct replies. Not a task's history: a caller's message is
 //! stored there as it arrived, and a caller may send one with role `agent`,
-//! so signing agent-role history would sign the caller's words as the
-//! agent's (found by review, 2026-10-22). Left as it is: content already
-//! carrying a signature, such as another agent's artifact forwarded
-//! unchanged, whose signature is the point.
+//! so signing agent-role history would sign the caller's words as the agent's
+//! (found by review). Left as it is: content already carrying a signature,
+//! such as another agent's artifact forwarded unchanged, whose signature is
+//! the point.
 
 use a2a_protocol_types::error::A2aResult;
 use a2a_protocol_types::events::StreamResponse;
@@ -30,11 +30,19 @@ use a2a_protocol_types::message::Message;
 use a2a_protocol_types::responses::{SendMessageResponse, TaskListResponse};
 use a2a_protocol_types::task::Task;
 
-/// What the server signs content with: nothing, unless a signer is set.
+/// What the server signs content with: nothing, unless a signer or key provider
+/// is set.
 #[derive(Clone, Default)]
 pub struct Outbound {
     #[cfg(feature = "signing")]
-    signer: Option<std::sync::Arc<a2a_protocol_extensions::provenance::ContentSigner>>,
+    signer: Option<OutboundSigner>,
+}
+
+#[cfg(feature = "signing")]
+#[derive(Clone)]
+enum OutboundSigner {
+    Signer(std::sync::Arc<dyn a2a_protocol_types::signing::JwsSigner>),
+    Provider(std::sync::Arc<dyn a2a_protocol_types::signing::KeyProvider>),
 }
 
 impl std::fmt::Debug for Outbound {
@@ -46,11 +54,24 @@ impl std::fmt::Debug for Outbound {
 }
 
 impl Outbound {
-    /// Signing with `signer`.
+    /// Signing with any [`JwsSigner`](a2a_protocol_types::signing::JwsSigner)
+    /// (local [`ContentSigner`](a2a_protocol_extensions::provenance::ContentSigner),
+    /// [`LocalJwsSigner`](a2a_protocol_types::signing::LocalJwsSigner), or a
+    /// remote KMS/HSM signer).
     #[cfg(feature = "signing")]
-    pub fn signing(signer: a2a_protocol_extensions::provenance::ContentSigner) -> Self {
+    pub fn signing(signer: impl a2a_protocol_types::signing::JwsSigner + 'static) -> Self {
         Self {
-            signer: Some(std::sync::Arc::new(signer)),
+            signer: Some(OutboundSigner::Signer(std::sync::Arc::new(signer))),
+        }
+    }
+
+    /// Signing with a rotating [`KeyProvider`](a2a_protocol_types::signing::KeyProvider).
+    #[cfg(feature = "signing")]
+    pub fn signing_with_provider(
+        provider: std::sync::Arc<dyn a2a_protocol_types::signing::KeyProvider>,
+    ) -> Self {
+        Self {
+            signer: Some(OutboundSigner::Provider(provider)),
         }
     }
 
@@ -73,16 +94,20 @@ impl Outbound {
     ///
     /// When content carries provenance that is not provenance, or cannot be
     /// signed.
-    pub fn sign_event(&self, event: &mut StreamResponse) -> A2aResult<()> {
+    pub async fn sign_event(&self, event: &mut StreamResponse) -> A2aResult<()> {
+        if !self.signs() {
+            return Ok(());
+        }
         match event {
-            StreamResponse::Message(message) => self.sign(message),
-            StreamResponse::StatusUpdate(update) => update
-                .status
-                .message
-                .as_mut()
-                .map_or(Ok(()), |message| self.sign(message)),
-            StreamResponse::ArtifactUpdate(update) => self.sign(&mut update.artifact),
-            StreamResponse::Task(task) => self.sign_task(task),
+            StreamResponse::Message(message) => self.sign(message).await,
+            StreamResponse::StatusUpdate(update) => {
+                if let Some(message) = update.status.message.as_mut() {
+                    self.sign(message).await?;
+                }
+                Ok(())
+            }
+            StreamResponse::ArtifactUpdate(update) => self.sign(&mut update.artifact).await,
+            StreamResponse::Task(task) => self.sign_task(task).await,
             // `StreamResponse` is `#[non_exhaustive]`; an event this does
             // not know carries no content it knows how to sign.
             _ => Ok(()),
@@ -95,15 +120,15 @@ impl Outbound {
     /// # Errors
     ///
     /// As [`sign_event`](Self::sign_event).
-    pub fn sign_task(&self, task: &mut Task) -> A2aResult<()> {
+    pub async fn sign_task(&self, task: &mut Task) -> A2aResult<()> {
         if !self.signs() {
             return Ok(());
         }
         if let Some(message) = task.status.message.as_mut() {
-            self.sign(message)?;
+            self.sign(message).await?;
         }
         for artifact in task.artifacts.iter_mut().flatten() {
-            self.sign(artifact)?;
+            self.sign(artifact).await?;
         }
         Ok(())
     }
@@ -113,10 +138,14 @@ impl Outbound {
     /// # Errors
     ///
     /// As [`sign_event`](Self::sign_event).
-    pub fn sign_page(&self, page: &mut TaskListResponse) -> A2aResult<()> {
-        page.tasks
-            .iter_mut()
-            .try_for_each(|task| self.sign_task(task))
+    pub async fn sign_page(&self, page: &mut TaskListResponse) -> A2aResult<()> {
+        if !self.signs() {
+            return Ok(());
+        }
+        for task in &mut page.tasks {
+            self.sign_task(task).await?;
+        }
+        Ok(())
     }
 
     /// Signs what a blocking `SendMessage` returns.
@@ -124,34 +153,42 @@ impl Outbound {
     /// # Errors
     ///
     /// As [`sign_event`](Self::sign_event).
-    pub fn sign_response(&self, response: &mut SendMessageResponse) -> A2aResult<()> {
+    pub async fn sign_response(&self, response: &mut SendMessageResponse) -> A2aResult<()> {
+        if !self.signs() {
+            return Ok(());
+        }
         match response {
-            SendMessageResponse::Task(task) => self.sign_task(task),
-            SendMessageResponse::Message(message) => self.sign(message),
+            SendMessageResponse::Task(task) => self.sign_task(task).await,
+            SendMessageResponse::Message(message) => self.sign(message).await,
             // `#[non_exhaustive]`, as above.
             _ => Ok(()),
         }
     }
 
     #[cfg(feature = "signing")]
-    fn sign<C: a2a_protocol_extensions::provenance::Content>(
+    async fn sign<C: a2a_protocol_extensions::provenance::Content + Send>(
         &self,
         content: &mut C,
     ) -> A2aResult<()> {
-        use a2a_protocol_extensions::provenance::{provenance_of, sign_content};
+        use a2a_protocol_extensions::provenance::{
+            provenance_of, sign_content_async, sign_content_with_provider,
+        };
         let Some(signer) = &self.signer else {
             return Ok(());
         };
         if provenance_of(content)?.is_some_and(|p| p.signature.is_some()) {
             return Ok(());
         }
-        sign_content(content, signer)
+        match signer {
+            OutboundSigner::Signer(s) => sign_content_async(content, &**s).await,
+            OutboundSigner::Provider(p) => sign_content_with_provider(content, &**p).await,
+        }
     }
 
     #[cfg(not(feature = "signing"))]
-    #[allow(clippy::unnecessary_wraps, clippy::unused_self)] // the signing build's shape
-    const fn sign<C>(&self, _content: &mut C) -> A2aResult<()> {
-        Ok(())
+    #[allow(clippy::unnecessary_wraps, clippy::unused_self)]
+    fn sign<C>(&self, _content: &mut C) -> impl std::future::Future<Output = A2aResult<()>> {
+        std::future::ready(Ok(()))
     }
 }
 
@@ -163,26 +200,37 @@ pub struct Inbound {
     keys: Option<std::sync::Arc<a2a_protocol_types::signing::Jwks>>,
     #[cfg(feature = "signing")]
     require_signed: bool,
+    #[cfg(feature = "signing")]
+    signature_policy: a2a_protocol_types::SignaturePolicy,
 }
 
 impl std::fmt::Debug for Inbound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut d = f.debug_struct("Inbound");
         #[cfg(feature = "signing")]
-        d.field("keys", &self.keys.as_ref().map(|k| k.keys.len()))
-            .field("require_signed", &self.require_signed);
+        {
+            d.field("keys", &self.keys.as_ref().map(|k| k.keys.len()))
+                .field("require_signed", &self.require_signed);
+            if self.signature_policy != a2a_protocol_types::SignaturePolicy::HybridOrClassical {
+                d.field("signature_policy", &self.signature_policy);
+            }
+        }
         d.finish()
     }
 }
 
 impl Inbound {
     /// Checking against `keys`.
-    #[cfg(feature = "signing")]
+    #[cfg(all(test, feature = "signing"))]
     pub fn verifying(keys: a2a_protocol_types::signing::Jwks) -> Self {
-        Self {
-            keys: Some(std::sync::Arc::new(keys)),
-            require_signed: false,
-        }
+        Self::default().with_keys(keys)
+    }
+
+    /// Sets `keys` while preserving `require_signed` and `signature_policy`.
+    #[cfg(feature = "signing")]
+    pub fn with_keys(mut self, keys: a2a_protocol_types::signing::Jwks) -> Self {
+        self.keys = Some(std::sync::Arc::new(keys));
+        self
     }
 
     /// Refusing unsigned messages as well.
@@ -192,16 +240,27 @@ impl Inbound {
         self
     }
 
+    /// Enforces `policy` when verifying inbound provenance signatures.
+    #[cfg(feature = "signing")]
+    pub const fn with_signature_policy(
+        mut self,
+        policy: a2a_protocol_types::SignaturePolicy,
+    ) -> Self {
+        self.signature_policy = policy;
+        self
+    }
+
     /// What `message`'s signature shows.
     ///
     /// # Errors
     ///
     /// `InvalidParams` when its provenance is malformed, its signature does
-    /// not verify against the keys (the content was altered, or signed by a
-    /// key not in the set), or it is unsigned and signatures are required.
+    /// not verify against the keys or violates the configured
+    /// [`SignaturePolicy`](a2a_protocol_types::SignaturePolicy), or it is
+    /// unsigned and signatures are required.
     #[cfg(feature = "signing")]
     pub fn check(&self, message: &Message) -> A2aResult<crate::request_context::ContentCheck> {
-        use a2a_protocol_extensions::provenance::{provenance_of, verify_content};
+        use a2a_protocol_extensions::provenance::{provenance_of, verify_content_with_policy};
         use a2a_protocol_types::error::A2aError;
 
         use crate::request_context::ContentCheck;
@@ -218,7 +277,7 @@ impl Inbound {
             }
             return Ok(ContentCheck::Unsigned);
         }
-        verify_content(message, keys)
+        verify_content_with_policy(message, keys, self.signature_policy)
             .map(ContentCheck::Verified)
             .map_err(|e| {
                 A2aError::invalid_params(format!(
@@ -236,7 +295,6 @@ impl Inbound {
     // 0006).
     #[cfg(not(feature = "signing"))]
     #[allow(clippy::unnecessary_wraps, clippy::unused_self)] // the signing build's shape
-    #[mutants::skip]
     pub const fn check(
         &self,
         _message: &Message,
@@ -263,7 +321,8 @@ impl crate::push::PushSender for SigningPushSender {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let mut signed = event.clone();
-            self.outbound.sign_event(&mut signed)?;
+            crate::projection::event(&mut signed, crate::projection::push_version(config));
+            self.outbound.sign_event(&mut signed).await?;
             self.inner.send(url, &signed, config).await
         })
     }

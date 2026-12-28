@@ -122,8 +122,9 @@ impl Reaper {
     async fn store_ending(&self, task: Task, cause: CancelCause) -> Ending {
         let id = task.id.clone();
         let mut ended = task;
-        ended.status =
+        let status =
             crate::handler::cancel_cause::canceled_status(&ended.id, &ended.context_id, cause);
+        crate::handler::event_processing::apply_status_transition(&mut ended, status);
         // An error is not proof the write did not land (FUP-02). Not
         // stored: the task is still parked behind its expired lease, which a
         // later pass reads again. Unknown: the claim stays, as for an ending
@@ -148,7 +149,14 @@ impl Reaper {
         };
         let written = self.task_store.save_status_delta(&ended).await;
         match told.written(&ended, written).await {
-            crate::handler::event_processing::ending::Written::Stored => {}
+            crate::handler::event_processing::ending::Written::Stored => {
+                crate::handler::event_processing::notify_generation_bus(
+                    None,
+                    &*self.task_store,
+                    &id,
+                )
+                .await;
+            }
             crate::handler::event_processing::ending::Written::NotStored(_e) => {
                 trace_warn!(task_id = %id, cause = %cause, error = %_e, "parked task not ended");
                 return Ending::Later;

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A steering message sent twice, and how a delivery is answered (ADR 0036).
+//! A steering message sent twice, and how a delivery is answered.
 
+#![allow(deprecated)]
 use a2a_protocol_extensions::steering::{Delivery, Receipt};
 
 use super::steer_tests::{Mode, inbox_len, inbox_of, rig, send, start, steering_to};
@@ -17,8 +18,11 @@ async fn a_retried_steering_message_with_a_key_is_delivered_once() {
     let rig = rig(Mode::Block, Some(SteeringConfig::new()));
     let id = start(&rig).await;
     let mut params = steering_to(&id.0, "once");
-    a2a_protocol_extensions::idempotency::set_key(&mut params.message, "0123456789abcdef0123")
-        .unwrap();
+    a2a_protocol_extensions::idempotency::set_key(
+        params.message.as_mut().unwrap(),
+        "0123456789abcdef0123",
+    )
+    .unwrap();
 
     let first = send(&rig.handler, params.clone()).await.expect("delivered");
     assert_eq!(
@@ -37,8 +41,11 @@ async fn a_retried_steering_message_with_a_key_is_delivered_once() {
 
     // The same key on a different message is a reuse, never a retry.
     let mut reused = steering_to(&id.0, "another");
-    a2a_protocol_extensions::idempotency::set_key(&mut reused.message, "0123456789abcdef0123")
-        .unwrap();
+    a2a_protocol_extensions::idempotency::set_key(
+        reused.message.as_mut().unwrap(),
+        "0123456789abcdef0123",
+    )
+    .unwrap();
     let reused = send(&rig.handler, reused).await;
     assert!(
         matches!(reused, Err(ServerError::InvalidParams(_))),
@@ -60,8 +67,11 @@ async fn a_key_is_free_again_after_a_refusal() {
         .await
         .expect("room");
     let mut params = steering_to(&id.0, "waits");
-    a2a_protocol_extensions::idempotency::set_key(&mut params.message, "fedcba9876543210fedc")
-        .unwrap();
+    a2a_protocol_extensions::idempotency::set_key(
+        params.message.as_mut().unwrap(),
+        "fedcba9876543210fedc",
+    )
+    .unwrap();
     let refused = send(&rig.handler, params.clone()).await;
     assert!(
         matches!(refused, Err(ServerError::Overloaded(_))),
@@ -86,14 +96,17 @@ async fn a_key_held_for_another_task_is_not_a_replay_of_this_one() {
     let a = start(&rig).await;
     let b = start(&rig).await;
     let mut to_a = steering_to(&a.0, "x");
-    a2a_protocol_extensions::idempotency::set_key(&mut to_a.message, "0123456789abcdef0123")
-        .unwrap();
+    a2a_protocol_extensions::idempotency::set_key(
+        to_a.message.as_mut().unwrap(),
+        "0123456789abcdef0123",
+    )
+    .unwrap();
     send(&rig.handler, to_a.clone())
         .await
         .expect("delivered to A");
     // The same message (same id), pointed at B.
     let mut to_b = to_a;
-    to_b.message.task_id = Some(b.clone());
+    to_b.message.as_mut().unwrap().task_id = Some(b.clone());
     let refused = send(&rig.handler, to_b).await;
     assert!(
         matches!(&refused, Err(ServerError::InvalidParams(text)) if text.contains(&a.0)),

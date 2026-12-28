@@ -3,11 +3,17 @@
 
 //! Consolidated `http_and_transports` integration tests for `a2a-protocol-server`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[cfg(feature = "tls-rustls")]
 #[path = "../support/tls_server.rs"]
 mod tls_server;
 
-mod admin_grpc;
 mod agent_card_caching;
 mod agent_card_methods;
 mod agent_card_on_every_listener;
@@ -20,15 +26,17 @@ mod card_etag_determinism;
 mod card_head;
 mod cert_reload;
 mod content_type_essence;
+mod dispatch_tests;
 mod dynamic_card_validation;
 mod extended_card_caching;
+#[cfg(any(feature = "grpc", feature = "websocket"))]
+mod graceful_shutdown_bindings;
 mod grpc_dispatch_tests;
 mod grpc_keepalive;
 mod http_json_error_parity;
 mod http_json_path_ids;
 mod http_query_validation;
 mod jsonrpc_2_0_rules;
-mod jsonrpc_dispatch_coverage_tests;
 mod jsonrpc_edge_tests;
 mod jsonrpc_error_details;
 mod jsonrpc_extended_card_tenant;
@@ -46,14 +54,20 @@ mod rest_path_ids;
 mod rest_readiness;
 mod rest_tenant_binding_tests;
 mod rest_vary;
+#[cfg(any(feature = "axum", feature = "grpc", feature = "websocket"))]
+mod serve_config_everywhere;
 mod serve_tests;
 mod serve_tls;
+#[cfg(unix)]
+mod shutdown_signal;
 mod sse_format_tests;
 mod sse_resumption_e2e;
 mod tls_protocol_versions;
 mod uri_contract_websocket;
 mod utf8_bodies;
 mod websocket_binding_spec;
+#[cfg(feature = "websocket")]
+mod websocket_on_http_port;
 mod websocket_slow_reader;
 mod websocket_tests;
 mod websocket_tls_origin;

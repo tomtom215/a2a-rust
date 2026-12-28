@@ -75,18 +75,14 @@ impl Telemetry {
     /// everywhere, `info` for this module's own startup line and for the
     /// application's own crate, named after the default service name with `-`
     /// as `_`: `with_default_service_name("deploy-agent")` prints
-    /// `deploy_agent`'s INFO lines). Until 2026-10-29 an application's INFO
-    /// lines (where it listens, which database it opened) were hidden unless
-    /// `RUST_LOG` named its crate.
+    /// `deploy_agent`'s INFO lines).
     ///
     /// Under `OTEL_SDK_DISABLED=true` nothing is exported (`layer()` adds
-    /// nothing), but the printing layer is still installed: the variable
-    /// turns off the OpenTelemetry SDK, and says nothing about a process's own
-    /// warnings and errors. Until 2026-10-31 it installed nothing, so a process
-    /// told to export nothing also lost every warning, its own and the SDK's
-    /// (audit C-07). It never replaces a global subscriber that was already
-    /// set; [`try_install_subscriber`](Self::try_install_subscriber) says
-    /// whether it installed one. A process with its own subscriber adds
+    /// nothing), but the printing layer is still installed: the variable turns
+    /// off the OpenTelemetry SDK, and says nothing about a process's own
+    /// warnings and errors. It never replaces a global subscriber that was
+    /// already set; [`try_install_subscriber`](Self::try_install_subscriber)
+    /// says whether it installed one. A process with its own subscriber adds
     /// `layer()` to it instead.
     pub fn install_subscriber(&self) {
         let _installed = self.try_install_subscriber();

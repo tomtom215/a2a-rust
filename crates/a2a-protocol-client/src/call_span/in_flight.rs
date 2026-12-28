@@ -104,6 +104,27 @@ impl<'a> InFlight<'a> {
         }
     }
 
+    /// Opens the span of a typed call without constructing a JSON `Value`.
+    pub fn open_typed(client: &'a A2aClient, req: &crate::transport::TypedRequest) -> Self {
+        #[cfg(feature = "tracing")]
+        {
+            let started = Instant::now();
+            Self {
+                client,
+                method: req.method_name(),
+                call: CallSpan::open_typed(&client.peer, req),
+                started,
+                ended: false,
+            }
+        }
+        #[cfg(not(feature = "tracing"))]
+        {
+            Self {
+                _borrowed: std::marker::PhantomData,
+            }
+        }
+    }
+
     /// Writes this call's trace context into `headers` (`call_span::propagate`).
     pub fn propagate(&self, headers: &mut HashMap<String, String>) {
         #[cfg(feature = "otel")]
@@ -131,10 +152,17 @@ impl<'a> InFlight<'a> {
     pub async fn send<T>(&self, send: impl Future<Output = ClientResult<T>>) -> ClientResult<T> {
         #[cfg(feature = "tracing")]
         {
+            if self.call.span.is_disabled() {
+                return send.await;
+            }
             let send = tracing::Instrument::instrument(send, self.call.span.clone());
-            let (result, request_id) = super::noting_request_id(send).await;
-            self.call.request_id(request_id.as_deref());
-            result
+            if self.call.system == Some("jsonrpc") {
+                let (result, request_id) = super::noting_request_id(send).await;
+                self.call.request_id(request_id.as_deref());
+                result
+            } else {
+                send.await
+            }
         }
         #[cfg(not(feature = "tracing"))]
         {
@@ -146,6 +174,12 @@ impl<'a> InFlight<'a> {
     pub fn response(&mut self, result: &serde_json::Value) {
         #[cfg(feature = "tracing")]
         self.call.response(Some(result));
+    }
+
+    /// The agent answered with a typed `result`: records what it says of its task.
+    pub fn response_typed(&mut self, result: &crate::transport::TypedResponse) {
+        #[cfg(feature = "tracing")]
+        self.call.response_typed(result);
     }
 
     /// The call is over: it failed with `error`, or succeeded.

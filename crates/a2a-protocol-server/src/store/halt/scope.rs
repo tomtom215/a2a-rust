@@ -4,7 +4,7 @@
 //! [`HaltScope`], what a halt applies to. It is the halt store's key, so it
 //! lives with the store; the handler re-exports it where it was
 //! (`crate::handler::HaltScope`), and the store no longer reaches up into the
-//! handler for it (R-037).
+//! handler for it.
 
 /// What a halt applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -15,18 +15,18 @@ pub enum HaltScope {
     /// One tenant; `""` is a server without tenants.
     Tenant(String),
     /// One job of one tenant: the tasks whose lineage root is `root`
-    /// ([`a2a_protocol_extensions::lineage`], ADR 0034). A task sent without a
-    /// lineage is the root of its own job, named by its `contextId`.
+    /// ([`a2a_protocol_extensions::lineage`]). A task sent without a lineage
+    /// is the root of its own job, named by its `contextId`.
     ///
     /// Give one only once every replica sharing the halt store runs 0.16 or
-    /// later: an older one cannot read the row (ADR 0034, amendment 8).
+    /// later: an older replica cannot decode this scope format.
     Root {
         /// The job's tenant; `""` is a server without tenants.
         tenant: String,
         /// The job's lineage root.
         root: String,
     },
-    /// One authenticated caller across every tenant (`AUD-P2-37`, EU AI Act
+    /// One authenticated caller across every tenant (EU AI Act
     /// Art. 14): stops a single misbehaving caller fleet-wide without halting
     /// other callers in the same tenant.
     ///
@@ -71,8 +71,10 @@ impl HaltScope {
 
     /// The audit chain a halt of this scope is recorded in: the tenant's,
     /// and `""` for [`HaltScope::All`] or [`HaltScope::Caller`].
-    #[cfg(feature = "audit")]
-    pub(crate) fn chain(&self) -> &str {
+    /// Logical audit chain name covering this halt scope (`""` for all-tenant
+    /// or caller-wide halts, or the tenant name for tenant/root halts).
+    #[must_use]
+    pub fn chain(&self) -> &str {
         match self {
             Self::All | Self::Caller(_) => "",
             Self::Tenant(t) | Self::Root { tenant: t, .. } => t,

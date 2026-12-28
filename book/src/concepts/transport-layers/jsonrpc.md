@@ -5,7 +5,7 @@
 
 This page covers the wire format of the JSON-RPC binding
 (`protocolBinding: "JSONRPC"`): the envelope, the method names, batches, notifications and request IDs. To serve it, see
-[Dispatchers](../../building-agents/dispatchers/jsonrpc.md); to call it, see
+[Dispatchers](../../building-agents/dispatchers/http.md#json-rpc-dispatcher); to call it, see
 [Building a Client](../../client/builder.md).
 
 The JSON-RPC transport sends all requests to a single endpoint as POST requests with a JSON-RPC 2.0 envelope:

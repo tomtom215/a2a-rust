@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The `PostgreSQL` task stores announce an event-log append and wake the
-//! streams waiting on it (audit E-F25 (b), ADR 0057), against a live database.
-//! A database of its own per test: the channel belongs to a database.
+//! streams waiting on it (audit E-F25 (b)), against a live database. A
+//! database of its own per test: the channel belongs to a database.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,8 +16,8 @@ use sqlx::postgres::PgListener;
 use crate::metrics::{Metrics, MetricsHandle};
 use crate::store::tests::pg_scratch::Scratch;
 use crate::store::{
-    LOG_NOTIFY_CHANNEL, LogListen, LogWake, LogWatch, PostgresTaskStore, TaskStore,
-    TenantAwarePostgresTaskStore, TenantContext,
+    EventLog, LOG_NOTIFY_CHANNEL, LogListen, LogWake, LogWatch, PostgresTaskStore, TaskRepository,
+    TaskStore, TenantContext,
 };
 
 /// A deadline only a lost wake-up reaches; a pass never waits on it.
@@ -175,7 +175,9 @@ async fn an_append_that_wrote_nothing_is_not_announced_and_is_still_seen_as_such
 #[tokio::test]
 #[ignore = "needs PostgreSQL at A2A_TEST_POSTGRES_URL"]
 async fn the_announcing_statement_reports_the_rows_it_inserted() {
-    use crate::store::postgres_store::event_log::{APPEND_NOTIFY_SQL, APPEND_SQL};
+    use crate::store::tenant_event_log::{
+        PG_APPEND as APPEND_SQL, PG_APPEND_NOTIFY as APPEND_NOTIFY_SQL,
+    };
     let db = Scratch::new("logwake").await;
     let store = announcing(&db, LogListen::Pool).await;
     store.save(&task("t1")).await.unwrap();
@@ -186,6 +188,7 @@ async fn the_announcing_statement_reports_the_rows_it_inserted() {
         let payload = payload.clone();
         async move {
             let query = sqlx::query(sql)
+                .bind("")
                 .bind("t1")
                 .bind(position)
                 .bind(payload)

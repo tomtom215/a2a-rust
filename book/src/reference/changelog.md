@@ -15,10 +15,11 @@ a2a-rust follows [Semantic Versioning](https://semver.org/):
   behaviour ([STABILITY.md](https://github.com/tomtom215/a2a-rust/blob/main/STABILITY.md)
   §2)
 
-The seven publishable lockstep crates (`a2a-protocol-types`, `-extensions`,
-`-net`, `-telemetry`, `-server`, `-client`, and `-sdk`) share one version number
-and are released together; `a2a-protocol-discovery` and `tools/a2a-cli` share
-the version unpublished.
+The eleven publishable lockstep crates (`a2a-protocol-types`, `-net`,
+`-extensions`, `-telemetry`, `-client`, `-server`, `a2a-audit`, `a2a-swarm`,
+`a2a-tool-loop`, `a2a-skills`, and `a2a-protocol-sdk`) share one version number
+and are released together; `a2a-protocol-discovery` and `tools/a2a-cli`
+(`a2a-rust-cli`) share the version unpublished.
 
 ## Release Process
 
@@ -31,7 +32,7 @@ scripts/verify_tag_signature.sh vX.Y.Z   # the check release.yml will run
 git push origin vX.Y.Z
 ```
 
-The tag must be **signed** (`git tag -s`; required since 2026-10-08), by an SSH
+The tag must be **signed** (`git tag -s`), by an SSH
 or OpenPGP key listed in
 [`.github/release-signers/`](https://github.com/tomtom215/a2a-rust/blob/main/.github/release-signers/README.md)
 on `main`, and must point at a commit on `main`. The release workflow refuses
@@ -58,7 +59,8 @@ The [release workflow](https://github.com/tomtom215/a2a-rust/blob/main/.github/w
    attestation per crate, and checks each `.crate` was built from the tagged
    commit in a clean tree
 4. Runs the A2A conformance suite (ACTS) on the tagged commit over JSON-RPC,
-   gRPC and HTTP+JSON (`acts.yml`), fails on any failed or errored test, and
+   gRPC and HTTP+JSON (`.github/workflows/release.yml` cold ACTS job, matching
+   `.github/workflows/nightly.yml`), fails on any failed or errored test, and
    attests the summary onto each `.crate` (predicate type
    `https://a2a-rust.com/attestations/acts-conformance/v1`; verify with
    `gh attestation verify <crate>.crate -R tomtom215/a2a-rust --predicate-type …`).
@@ -82,28 +84,23 @@ The [release workflow](https://github.com/tomtom215/a2a-rust/blob/main/.github/w
 
 ### Publish Order
 
+All 11 publishable crates are published in dependency order via
+`cargo publish --workspace --locked` (excluding unpublished members in
+`.github/workflows/release.yml`):
+
 ```text
 a2a-protocol-types → a2a-protocol-extensions ┐
-                                             ├→ a2a-protocol-server → a2a-protocol-client → a2a-protocol-sdk
-a2a-protocol-net   → a2a-protocol-telemetry  ┘
+                                             ├→ a2a-protocol-server → a2a-audit / a2a-swarm / a2a-tool-loop → a2a-skills ┐
+a2a-protocol-net   → a2a-protocol-telemetry  ┘                                                                           ├→ a2a-protocol-sdk
+                                               a2a-protocol-client ──────────────────────────────────────────────────────┘
 ```
 
-Topological order over **all** dependency edges: `a2a-protocol-types` and
-`a2a-protocol-net` have no workspace dependencies; `a2a-protocol-extensions`
-depends on `a2a-protocol-types`, and `a2a-protocol-telemetry` depends on
-`a2a-protocol-net`. All four precede `a2a-protocol-server`, which depends on
-them; `a2a-protocol-server` precedes `a2a-protocol-client` because the client
-has a versioned dev-dependency on the server (named as a crates.io version in
-the published manifest); and `a2a-protocol-sdk` sits at the top. Newly created
-crates (`a2a-protocol-net`, `a2a-protocol-extensions`, and
-`a2a-protocol-telemetry`) require a first-time manual publish by the maintainer
-before crates.io Trusted Publishing can be configured for them (`RELEASING.md`).
+Newly extracted crates (`a2a-protocol-net`, `a2a-protocol-extensions`,
+`a2a-protocol-telemetry`, `a2a-audit`, `a2a-swarm`, `a2a-tool-loop`, and
+`a2a-skills`) require first-time publication before crates.io Trusted
+Publishing OIDC handles subsequent releases (`docs/releasing.md`).
 
-The SLIMRPC binding (`bindings/a2a-protocol-slimrpc`) is versioned
-independently and is not part of the tagged release; `release.yml` does not
-touch it.
-
-## v0.17.0 (2026-12-05)
+## Unreleased (Preparing v0.17.0)
 
 A minor release (prepared on `main`, awaiting its signed tag) carrying breaking
 Rust API, default-feature, fail-closed security, wire-conformance, and
@@ -220,8 +217,7 @@ The [Qualification Matrix](./qualification-matrix.md) says what was run
 against real replicas and what was not, and the changelog's
 `Known Limitations` lists what this release does not do.
 
-A 0.15.1 was prepared on 2026-10-26 and never tagged or published; what it
-held ships here, and is summarised next:
+Changes originally prepared for 0.15.1 ship in 0.16.0 and are summarised next:
 
 OpenTelemetry export works in more deployments and says what it is doing. A
 diff of the public items against v0.15.0 finds only additions for that part.
@@ -251,8 +247,7 @@ has both).
 
 A minor release that follows the A2A v1.0.1 specification where the SDK did
 not, turns OpenTelemetry instrumentation on by default, and raises the MSRV to
-1.94. It carries 26 breaking changes (counted on 2026-10-25 as the top-level
-entries of the CHANGELOG's Breaking Changes section);
+1.94. It carries 26 breaking changes;
 [Upgrading from 0.14 to 0.15](./upgrading/0.14-to-0.15.md) has the migrations an
 existing deployment is most likely to trip over, and
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
@@ -344,9 +339,8 @@ same calendar month as 0.13.0 under a declared cadence exception
   the card does not declare are refused (opt out with
   `allow_undeclared_input_modes()`), JSON that is not a JSON-RPC request is
   `-32600`, and every task status carries a timestamp. Against ACTS every MUST
-  passes on JSON-RPC, gRPC and HTTP+JSON; its one failure is a SHOULD this SDK
-  deliberately does not follow (see
-  [Conformance History](./conformance-history.md#deliberate-deviations)).
+  passes on JSON-RPC, gRPC and HTTP+JSON (see
+  [Conformance Statement](./conformance-statement.md)).
 - **WebSocket is as robust as the HTTP bindings**: the client reconnects after
   a dropped socket, a slow reader no longer stalls other calls on the
   connection, and the server closes a peer that stops reading.
@@ -362,8 +356,7 @@ same calendar month as 0.13.0 under a declared cadence exception
   `ClientBuilder::from_card` refuses a card with no A2A 1.x interface; graceful
   shutdown ends in-flight tasks before it drains; and the shipped `TaskStore`s
   refuse to move a terminal task to another state. See
-  [Upgrading from 0.13 to 0.14](./upgrading/0.13-to-0.14.md), which has a migration
-  for each, and for the ten behaviour changes.
+  [Upgrading from 0.13 to 0.14](./upgrading/pre-0.14.md#013--014), which summarizes each migration.
 
 ## v0.13.0 (2026-09-20)
 
@@ -414,8 +407,7 @@ requires. Full detail in
   otherwise have to edit; a keyed `message/send` is retried only against a
   peer that advertises the extension; and `message.id` is validated at
   ingress. See
-  [Upgrading from 0.12 to 0.13](./upgrading/0.12-to-0.13.md), which has a migration
-  for each.
+  [Upgrading from 0.12 to 0.13](./upgrading/pre-0.14.md#012--013).
 
 ## v0.12.1 (2026-09-17)
 
@@ -451,7 +443,7 @@ documentation fixes. No API changes. Full detail in
 
 A breaking minor release that converted fifteen configuration structs to
 `#[non_exhaustive]`; the migration for every item is in
-[Upgrading from 0.11 to 0.12](./upgrading/0.11-to-0.12.md). Highlights — see
+[Upgrading from 0.11 to 0.12](./upgrading/pre-0.14.md#011--012). Highlights — see
 [CHANGELOG.md](https://github.com/tomtom215/a2a-rust/blob/main/CHANGELOG.md)
 for the full list:
 

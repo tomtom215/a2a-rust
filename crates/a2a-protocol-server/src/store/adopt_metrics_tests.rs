@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
-use super::{InMemoryTaskStore, TaskStore, TenantAwareInMemoryTaskStore, TenantContext};
+use super::{InMemoryTaskStore, TaskStore, TenantContext};
 use crate::metrics::{Metrics, MetricsHandle};
 
 #[derive(Default)]
@@ -55,10 +55,14 @@ async fn adopted_conflicts(store: Arc<dyn TaskStore>) -> usize {
             .unwrap();
         let id = TaskId::new("t");
         store
+            .event_log()
+            .expect("event log")
             .append_event(&id, 1, &status(TaskState::Working))
             .await
             .unwrap();
         store
+            .event_log()
+            .expect("event log")
             .append_event(&id, 1, &status(TaskState::Completed))
             .await
             .unwrap();
@@ -74,7 +78,7 @@ async fn the_in_memory_stores_adopt() {
         1
     );
     assert_eq!(
-        adopted_conflicts(Arc::new(TenantAwareInMemoryTaskStore::new())).await,
+        adopted_conflicts(Arc::new(InMemoryTaskStore::new())).await,
         1
     );
 }
@@ -95,7 +99,7 @@ async fn the_sqlite_stores_adopt() {
         .await
         .unwrap();
     assert_eq!(adopted_conflicts(Arc::new(plain)).await, 1);
-    let tenant = super::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let tenant = super::SqliteTaskStore::new("sqlite::memory:")
         .await
         .unwrap();
     assert_eq!(adopted_conflicts(Arc::new(tenant)).await, 1);
@@ -120,18 +124,5 @@ async fn the_encrypted_wrapper_forwards() {
     let cipher = super::encrypted::Aes256GcmCipher::new("k", [7; 32]).unwrap();
     let store =
         super::encrypted::EncryptedTaskStore::new(InMemoryTaskStore::new(), Arc::new(cipher));
-    assert_eq!(adopted_conflicts(Arc::new(store)).await, 1);
-}
-
-#[cfg(feature = "audit")]
-#[tokio::test]
-async fn the_audited_wrapper_forwards() {
-    let store = crate::audit::AuditedTaskStore {
-        inner: Arc::new(InMemoryTaskStore::new()),
-        log: Arc::new(crate::audit::AuditLog::new(Arc::new(
-            crate::audit::InMemoryAuditStore::new(),
-        ))),
-        metrics: Arc::new(crate::metrics::NoopMetrics),
-    };
     assert_eq!(adopted_conflicts(Arc::new(store)).await, 1);
 }

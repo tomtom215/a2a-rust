@@ -64,6 +64,7 @@ pub(crate) fn capabilities() -> AgentCapabilities {
         .with_streaming(all)
         .with_push_notifications(all);
     caps.extended_agent_card = Some(all);
+    caps.user_artifacts = Some(all);
     caps
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Retries and duplicates met while a send runs (audit E-F24).
+//! Retries and duplicates met while a send runs.
 
 use super::*;
 
@@ -100,7 +100,7 @@ async fn another_message_is_not_taken_for_the_retry() {
         "{reused:?}"
     );
     let mut unkeyed = continuation("m3");
-    unkeyed.message.metadata = None;
+    unkeyed.message.as_mut().unwrap().metadata = None;
     let asked = tokio::time::Instant::now();
     let busy = a
         .on_send_message(unkeyed, false, None)
@@ -162,7 +162,8 @@ async fn a_malformed_key_is_refused_before_the_turn_is_asked_for() {
         Duration::from_secs(5),
     );
     let mut params = continuation("m1");
-    params.message.metadata = Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
+    params.message.as_mut().unwrap().metadata =
+        Some(serde_json::json!({ IDEMPOTENCY_METADATA_KEY: "short" }));
 
     let refused = handler
         .on_send_message(params, false, None)

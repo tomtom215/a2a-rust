@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `ClientError::AfterAmbiguousAttempt` answers for the error it wraps: a
-//! halt stays final (X2-6), a lagged stream stays a lag, and the cause chain
-//! starts at the last attempt's error.
+//! halt stays final, a lagged stream stays a lag, and the cause chain starts
+//! at the last attempt's error.
 
 use std::error::Error as _;
 

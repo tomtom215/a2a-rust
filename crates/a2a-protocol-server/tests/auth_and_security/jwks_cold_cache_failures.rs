@@ -451,3 +451,101 @@ async fn fast_rotated_key_refetch_coalesces_without_spurious_401() {
     }
     assert_eq!(p.fetches.load(Ordering::SeqCst), 2);
 }
+
+/// Dropping an unauthenticated caller mid-JWKS refetch must not stamp
+/// `last_attempt` early or abort the fetch in a way that locks out a
+/// legitimate caller presenting the newly rotated key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dropping_caller_mid_refetch_does_not_poison_cooldown_or_block_rotated_key() {
+    let p = provider(SERVE_OLD_KID).await;
+    let interceptor = Arc::new(
+        JwtAuthInterceptor::from_jwks_url(validator(), &p.url)
+            .with_jwks_refetch_interval(Duration::from_millis(600))
+            .with_jwks_fetch_budget(Duration::from_secs(5)),
+    );
+    // Warm the cache with `kid = "rk-old"` (1st fetch).
+    let warmup = interceptor
+        .before(&ctx_valid())
+        .await
+        .expect_err("old key does not cover rk1");
+    assert!(warmup.auth_rejection().is_some(), "{warmup:?}");
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 1);
+
+    // Wait past refetch_interval, then rotate to `kid = "rk1"` (150ms response).
+    tokio::time::sleep(Duration::from_millis(650)).await;
+    p.mode.store(SERVE_SLOW_ROTATED, Ordering::SeqCst);
+
+    // Attacker sends unknown-kid token and drops mid-fetch right after the
+    // HTTP request hits the provider.
+    let attacker = {
+        let interceptor = Arc::clone(&interceptor);
+        tokio::spawn(async move {
+            let _ = interceptor.before(&ctx_unknown_kid()).await;
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while p.fetches.load(Ordering::SeqCst) < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "attacker request never triggered JWKS refetch"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(15)).await;
+    attacker.abort();
+    let _ = attacker.await;
+
+    // Immediately (well inside the 600ms refetch interval), a legitimate
+    // caller arrives with the rotated key `rk1` and must succeed.
+    interceptor
+        .before(&ctx_valid())
+        .await
+        .expect("dropped caller 1 must not poison cooldown or block rotated key fetch");
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 2);
+}
+
+/// Dropping the leading caller while a coalesced waiter is waiting on the
+/// same in-flight JWKS refetch must not abort the detached fetch for the waiter.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dropping_leader_mid_refetch_does_not_abort_coalesced_waiter() {
+    let p = provider(SERVE_OLD_KID).await;
+    let interceptor = Arc::new(
+        JwtAuthInterceptor::from_jwks_url(validator(), &p.url)
+            .with_jwks_refetch_interval(Duration::from_millis(600))
+            .with_jwks_fetch_budget(Duration::from_secs(5)),
+    );
+    let warmup = interceptor
+        .before(&ctx_valid())
+        .await
+        .expect_err("old key does not cover rk1");
+    assert!(warmup.auth_rejection().is_some(), "{warmup:?}");
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 1);
+
+    tokio::time::sleep(Duration::from_millis(650)).await;
+    p.mode.store(SERVE_SLOW_ROTATED, Ordering::SeqCst);
+
+    let leader = {
+        let interceptor = Arc::clone(&interceptor);
+        tokio::spawn(async move {
+            let _ = interceptor.before(&ctx_unknown_kid()).await;
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while p.fetches.load(Ordering::SeqCst) < 2 {
+        assert!(Instant::now() < deadline, "leader never triggered refetch");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let waiter = {
+        let interceptor = Arc::clone(&interceptor);
+        tokio::spawn(async move { interceptor.before(&ctx_valid()).await })
+    };
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    leader.abort();
+    let _ = leader.await;
+
+    waiter
+        .await
+        .unwrap()
+        .expect("coalesced waiter must still receive rotated keys after leader drops");
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 2);
+}

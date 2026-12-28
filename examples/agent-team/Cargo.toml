@@ -13,13 +13,8 @@ license.workspace      = true
 
 [features]
 ## Everything that needs no external service, so a bare
-## `cargo run -p agent-team` dogfoods the whole SDK rather than a subset.
-##
-## Until 2026-08-11 there was no `default`, so the command the README gives
-## for "exercises every SDK feature" silently compiled out WebSocket, gRPC,
-## Axum, SQLite, signing and OTel — six feature areas — and still printed
-## "SDK dogfood complete". The binary now exits 2 when any claimed area is
-## unexercised, so a narrowed build is visible rather than silent.
+## `cargo run -p agent-team` exercises the multi-agent coordination flow
+## including the optional gRPC analyzer and OTLP telemetry hooks.
 ##
 ## `tracing` is deliberately excluded: it changes output volume, not coverage.
 default = ["websocket", "grpc", "axum", "sqlite", "signing", "otel"]
@@ -30,46 +25,34 @@ tracing = [
     "dep:tracing",
     "dep:tracing-subscriber",
 ]
-## Enable WebSocket transport tests.
+## Enable WebSocket transport support on the underlying SDK crates.
 websocket = [
     "a2a-protocol-server/websocket",
     "a2a-protocol-client/websocket",
-    "dep:tokio-tungstenite",
-    "dep:futures-util",
 ]
-## Enable gRPC transport tests.
+## Enable the gRPC analyzer agent.
 grpc = [
     "a2a-protocol-server/grpc",
     "a2a-protocol-client/grpc",
-    "dep:tonic",
-    "dep:tokio-stream",
 ]
-## Enable agent card signing tests.
-signing = ["a2a-protocol-types/signing", "dep:ring", "dep:base64"]
+## Enable agent card signing support on the underlying types crate.
+signing = ["a2a-protocol-types/signing"]
 ## The SDK's telemetry, exported over OTLP for each signal an endpoint is
-## configured for (`src/telemetry.rs`), and the `OtelMetrics` self-check.
+## configured for (`src/telemetry.rs`).
 otel = ["a2a-protocol-server/otlp", "dep:tracing-subscriber"]
-## Enable Axum framework integration tests.
-axum = ["a2a-protocol-server/axum", "dep:axum"]
-## Enable SQLite-backed stores tests.
+## Enable Axum framework support on the underlying server crate.
+axum = ["a2a-protocol-server/axum"]
+## Enable SQLite-backed store support on the underlying server crate.
 sqlite = ["a2a-protocol-server/sqlite"]
 
 [dependencies]
 a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
 a2a-protocol-client = { path = "../../crates/a2a-protocol-client" }
 a2a-protocol-server = { path = "../../crates/a2a-protocol-server" }
-a2a-example-harness = { path = "../harness" }
 
 tracing            = { workspace = true, optional = true }
 tracing-subscriber = { version = ">=0.3.18, <0.4", features = ["env-filter"], optional = true }
 
-tokio-tungstenite = { version = ">=0.30, <0.31", optional = true }
-futures-util      = { version = ">=0.3.30, <0.4", optional = true, default-features = false, features = ["sink"] }
-tonic        = { workspace = true, optional = true }
-tokio-stream = { workspace = true, optional = true }
-ring       = { version = "0.17", optional = true }
-base64     = { version = "0.23", optional = true }
-axum       = { version = "0.8", optional = true, default-features = false, features = ["json", "query", "tokio", "http1"] }
 serde_json = { workspace = true }
 tokio      = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 hyper      = { workspace = true }
@@ -77,3 +60,6 @@ hyper-util = { workspace = true, features = ["server", "server-auto"] }
 http-body-util = { workspace = true }
 bytes      = "1"
 uuid       = { workspace = true }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A process killed with `SIGKILL` at each boundary of one event's path
-//! under `DurableProduction` (X4-5), over the real stores on one SQLite file
-//! and one PostgreSQL schema: after its push rows are reserved, after it is
-//! logged, after the task is saved with its position (the commit point),
-//! after the reservation is armed, and after a row was sent and before it was
+//! A process killed with `SIGKILL` at each boundary of one event's path under
+//! `DurableProduction`, over the real stores on one SQLite file and one
+//! PostgreSQL schema: after its push rows are reserved, after it is logged,
+//! after the task is saved with its position (the commit point), after the
+//! reservation is armed, and after a row was sent and before it was
 //! completed. A second process, with none of the first's memory, recovers as
 //! the reaper does once it holds the task's claim (`PushLanes::settle_task`;
 //! the claim's takeover is `killed.rs`'s), its worker delivers what is owed,
@@ -227,7 +227,12 @@ fn kill_at(url: &str, at: Point) -> Vec<String> {
 
 /// The sequence numbers task `t`'s log holds.
 async fn logged(tasks: &Arc<dyn TaskStore>) -> Vec<u64> {
-    let events = tasks.read_events(&TaskId::new("t"), 0, 100).await.unwrap();
+    let events = tasks
+        .event_log()
+        .expect("event log")
+        .read_events(&TaskId::new("t"), 0, 100)
+        .await
+        .unwrap();
     events.iter().map(|e| e.seq).collect()
 }
 

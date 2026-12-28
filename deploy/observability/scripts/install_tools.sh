@@ -4,11 +4,10 @@
 #
 # Installs promtool and/or amtool into DIR from the Prometheus and
 # Alertmanager release tarballs, at the versions the compose stack runs, each
-# checked against the SHA-256 that release's sha256sums.txt lists (copied
-# here on 2026-11-04). The one place these pins live: observability.yml and
-# ci.yml (which proves the promtool gate can fail) both call this. Change a
-# version and its digest together, and the image pins in docker-compose.yml
-# with them.
+# checked against the SHA-256 that release's sha256sums.txt lists.
+# The one place these pins live: `.github/workflows/ci.yml` (`observability`
+# job) calls this. Change a version and its digest together, and update the
+# image pins in docker-compose.yml with them.
 #
 # usage: install_tools.sh DIR promtool|amtool...
 set -euo pipefail
@@ -35,8 +34,8 @@ fetch() { # project version sha256 tool
     echo "install_tools: $dest/$4 is already $2"
     return
   fi
-  # Retried, and checked against the pin before anything is unpacked: a bare
-  # `curl -fsSL` ended observability.yml on an HTTP 504 on 2026-11-09.
+  # Retried, and checked against the pin before anything is unpacked so
+  # transient upstream HTTP 5xx responses do not fail CI.
   "$fetcher" "https://github.com/prometheus/$1/releases/download/v$2/$name.tar.gz" "$3" "$work/$1.tar.gz"
   tar xzf "$work/$1.tar.gz" -C "$work" "$name/$4"
   mv "$work/$name/$4" "$dest/"

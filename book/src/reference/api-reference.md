@@ -23,12 +23,10 @@ capabilities, an agent card and a push config.
 | [`a2a-protocol-server`](#server-a2a-protocol-server) | The handler and its builder, executors, dispatchers, admin control plane, stores, configuration |
 | [`a2a-protocol-sdk`](#sdk-a2a-protocol-sdk) | The umbrella crate: re-exports (`types`, `extensions`, `client`, `server`), telemetry, the prelude |
 
-Every name below is checked against the crates by
-`scripts/check_api_reference.py` in CI, so a type that gets renamed cannot leave
-a stale entry here. The same script checks the other direction at the crate
-roots: every item a crate re-exports from its `lib.rs` — the names you reach as
-`use a2a_protocol_types::X` — must have a row on this page. Deeper module items
-are rustdoc's job.
+This page curates the main crate-root exports for quick scanning; for every
+signature, trait bound, and feature-gated module (including `a2a-audit`,
+`a2a-swarm`, `a2a-tool-loop`, and `a2a-skills`), see
+[Generated API Docs](./api-docs.md).
 
 ## Wire Types (`a2a-protocol-types`)
 
@@ -181,7 +179,7 @@ are rustdoc's job.
 
 | Type | Description |
 |------|-------------|
-| `SerBuffer` | Thread-local reusable serialization buffer; `serialize` still returns an owned `Vec<u8>`. In the [published results](./benchmarks.md) (2026-10-14) it is about 1.4x faster than `to_vec` at 64 and 256 bytes, and within 6 % of it from 1 KiB up |
+| `SerBuffer` | Thread-local reusable serialization buffer; `serialize` still returns an owned `Vec<u8>`. In the [published results](./benchmarks.md) it is about 1.4x faster than `to_vec` at 64 and 256 bytes, and within 6 % of it from 1 KiB up |
 | `deser_from_str` | `serde_json::from_str` behind a helper. The wire types own their strings, so nothing is borrowed and allocations do not fall |
 | `deser_from_slice` | The same from `&[u8]`: checks UTF-8, then parses as `deser_from_str` does; falls back to `serde_json::from_slice` when the bytes are not UTF-8 |
 
@@ -352,7 +350,7 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | `subscribe_to_task(id)` | `EventStream` | Re-subscribe to task events |
 | `follow_task(id, poll_every)` | `TaskFollow` | Follow a task to its end: subscribe when the agent streams, poll `GetTask` when it does not (§7.6.2) |
 | `subscribe_to_task_from(id, last_event_id)` | `EventStream` | Resume a broken stream from its last SSE `id:` (sends `Last-Event-ID`) |
-| `create_push_config(config)` | `TaskPushNotificationConfig` | Create push config (`set_push_config(config)` is a deprecated alias since 0.16.0) |
+| `create_push_config(config)` | `TaskPushNotificationConfig` | Create push config |
 | `get_push_config(task_id, id)` | `TaskPushNotificationConfig` | Get push config |
 | `list_push_configs(params)` | `ListPushConfigsResponse` | List push configs |
 | `delete_push_config(task_id, id)` | `()` | Delete push config |
@@ -428,7 +426,7 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | `push` | Push notification configuration storage and delivery |
 | `rate_limit` | Fixed-window rate limiter as a `ServerInterceptor` |
 | `request_context` | Request context passed to the `AgentExecutor` |
-| `serve` | `Server`, `ServeConfig`, `ServeReport`, `Dispatcher`, `shutdown_signal` (and the deprecated `serve()`, `serve_with_addr`) |
+| `serve` | `Server`, `ServeConfig`, `ServeReport`, `Dispatcher`, `shutdown_signal` |
 | `steering` | Steering a running task (ADR 0036): `SteeringConfig`, set with `RequestHandlerBuilder::with_steering`, bounds the inbox and the message size; `Inbox` is what `RequestContext::inbox` gives an executor, and `Steered` a message in it |
 | `store` | Task storage backend |
 | `skills` | Agent Skills in the tool loop: `SkillCatalog`, `SkillsConfig`, `SkillSource` and the two tools; scripts are never run (`skills` feature, ADR 0035) |
@@ -523,8 +521,6 @@ Standalone OpenTelemetry OTLP exporter for traces, metrics, and logs over hyper 
 | Name | Description |
 |------|-------------|
 | `Server` | A bound listener that has not started accepting yet; binding is separated from serving so the caller can learn the address. `serve_with_shutdown(dispatcher, signal)` serves any `Dispatcher`, the axum `RestRouter` included (ADR 0052) |
-| `serve(addr, dispatcher) -> io::Result<()>` | Deprecated since 0.16.0 (removed no earlier than 0.17.0): binds and drives the accept loop until the future is dropped; use `Server` |
-| `serve_with_addr(addr, dispatcher) -> io::Result<SocketAddr>` | Deprecated since 0.16.0 (removed no earlier than 0.17.0): binds, spawns the accept loop with no way to stop it, returns the bound `SocketAddr`; use `Server` |
 | `ServeConfig` | Limits applied to a `Server`; `ServeConfig::production()` makes it refuse plaintext beyond loopback and a binding the agent card does not declare (ADR 0025) |
 | `ServeReport` | What a shutdown did — `Server::serve_with_shutdown`, or the gRPC and WebSocket dispatchers' `serve_with_shutdown`: connections accepted, drained or abandoned, and (with a handler-backed dispatcher) the `InFlightReport` for its tasks; `refused` says why a `ServeConfig::production()` server declined to start |
 | `shutdown_signal() -> impl Future<Output = ()>` | Resolves on SIGTERM or SIGINT (Ctrl-C on non-Unix); pass it to `Server::serve_with_shutdown` so a pod stop drains in-flight work, returns from `main`, and lets a live `Telemetry` guard flush |
@@ -604,7 +600,7 @@ All behind the `skills` feature (it implies `tool-loop`), at `skills::`.
 | `DynamicAgentCardHandler` | Dynamic agent card with producer |
 | `HotReloadAgentCardHandler` | Agent card with live reloading |
 | `HeaderTenantResolver` | `TenantResolver` that reads a configurable request header |
-| `BearerTokenTenantResolver` | `TenantResolver` that takes the `Authorization: Bearer` token as the tenant (a digest of it), or what a `with_mapper` closure makes of it; `default()` (and the deprecated `new()`) names the unverified token by its digest (`tenant_resolver::tenant_id_for_token`), so use `with_mapper` with a closure that verifies the token |
+| `BearerTokenTenantResolver` | `TenantResolver` that maps the `Authorization: Bearer` token via `with_mapper` / `with_async_mapper`, or (via `default()`) hashes the unverified token by its SHA-256 digest; prefer `ClaimsTenantResolver` or `with_mapper` / `with_async_mapper` over verified tokens |
 | `PathSegmentTenantResolver` | `TenantResolver` that parses tenant from a configurable path segment |
 | `RateLimitInterceptor` | Per-caller rate limiting interceptor |
 | `PostgresRateLimitCounter` | A `RateLimitCounter` backed by a PostgreSQL table (`postgres` feature) |
@@ -692,7 +688,7 @@ The prelude includes the most commonly used types from all four re-exported crat
 # use a2a_protocol_sdk::prelude::*;
 # use a2a_protocol_sdk::types::push::TaskPushNotificationConfig;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-# let base64_string = "aGVsbG8=";
+# let raw_bytes: &[u8] = b"hello";
 # let card = AgentCard::new("a", "1.0.0", AgentInterface::jsonrpc("http://localhost:3000")).with_description("An example agent");
 // Task status
 TaskStatus::new(TaskState::Working);
@@ -700,17 +696,19 @@ TaskStatus::with_timestamp(TaskState::Completed);
 
 // Messages and parts (v1.0 wire format: flat oneof)
 Part::text("hello");                   // → {"text": "hello"}
-Part::raw(base64_string);              // → {"raw": "aGVsbG8="}
+Part::raw(raw_bytes);                  // → {"raw": "aGVsbG8="}
+Part::from_base64("aGVsbG8=")?;        // → {"raw": "aGVsbG8="}
 Part::url("https://...");              // → {"url": "https://..."}
 Part::data(serde_json::json!({"k": 1})); // → {"data": {"k": 1}}
-Part::file_bytes(base64_string);       // deprecated alias for raw(); prefer raw()
+Part::file_bytes(raw_bytes);           // deprecated alias for raw(); prefer raw()
 Part::file_uri("https://...");         // deprecated alias for url(); prefer url()
 # let wire = |p: Part| serde_json::to_value(p).unwrap();
 # assert_eq!(wire(Part::text("hello")), serde_json::json!({"text": "hello"}));
-# assert_eq!(wire(Part::raw(base64_string)), serde_json::json!({"raw": "aGVsbG8="}));
+# assert_eq!(wire(Part::raw(raw_bytes)), serde_json::json!({"raw": "aGVsbG8="}));
+# assert_eq!(wire(Part::from_base64("aGVsbG8=")?), serde_json::json!({"raw": "aGVsbG8="}));
 # assert_eq!(wire(Part::url("https://...")), serde_json::json!({"url": "https://..."}));
 # assert_eq!(wire(Part::data(serde_json::json!({"k": 1}))), serde_json::json!({"data": {"k": 1}}));
-# assert_eq!(wire(Part::file_bytes(base64_string)), wire(Part::raw(base64_string)));
+# assert_eq!(wire(Part::file_bytes(raw_bytes)), wire(Part::raw(raw_bytes)));
 # assert_eq!(wire(Part::file_uri("https://...")), wire(Part::url("https://...")));
 
 // Artifacts

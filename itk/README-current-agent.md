@@ -41,7 +41,7 @@ cargo build --release            # from this itk/ directory
 
 ## Validation
 
-Two layers, both in CI (`.github/workflows/itk.yml`):
+Two layers, both in CI (`.github/workflows/nightly.yml` `interop` and `acts` jobs):
 
 1. **In-repo self-test** (`interop/itk_traversal_selftest.py`) — drives the
    agent with the exact ITK protobuf instruction contract over every
@@ -94,8 +94,7 @@ the traversal set when `ITK_ACTS_RUN=1`.
   `ITK_ACTS_AUTH` (declare and enforce a bearer scheme), plus the guard on
   the extended agent card in every pass.
 
-[`acts.yml`](../.github/workflows/acts.yml) runs ACTS on JSON-RPC, gRPC
-and HTTP+JSON at a pinned a2a-itk revision as a merge gate, and
-`release.yml` calls it for the tagged commit. `itk-nightly.yml` runs it
-nightly without the gate. Reports from the pinned revision are kept under
-`../acts/reports/`.
+[`.github/workflows/nightly.yml`](../.github/workflows/nightly.yml) (`acts` job)
+runs ACTS on JSON-RPC, gRPC, and HTTP+JSON at a pinned `a2a-itk` revision, and
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) runs cold
+ACTS validation for every release tag.

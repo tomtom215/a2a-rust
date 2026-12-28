@@ -23,16 +23,17 @@ use crate::tests::transport_failures;
 #[test]
 fn make_send_params_carries_one_user_text_part() {
     let p = make_send_params("hello");
-    assert_eq!(p.message.role, MessageRole::User);
-    assert_eq!(p.message.parts.len(), 1);
+    let msg = p.message.as_ref().expect("message");
+    assert_eq!(msg.role, MessageRole::User);
+    assert_eq!(msg.parts.len(), 1);
     assert!(matches!(
-        &p.message.parts[0].content,
+        &msg.parts[0].content,
         PartContent::Text(t) if t == "hello"
     ));
     // A fresh turn, not a continuation: the sweep's first call must create a
     // task rather than join one.
-    assert!(p.message.task_id.is_none());
-    assert!(p.message.context_id.is_none());
+    assert!(msg.task_id.is_none());
+    assert!(msg.context_id.is_none());
     assert!(p.tenant.is_none());
 }
 
@@ -42,7 +43,10 @@ fn every_message_gets_its_own_id() {
     // make the second look like a retransmission of the first.
     let a = make_send_params("x");
     let b = make_send_params("x");
-    assert_ne!(a.message.id, b.message.id);
+    assert_ne!(
+        a.message.as_ref().expect("a").id,
+        b.message.as_ref().expect("b").id
+    );
 }
 
 // ── is_protocol_refusal ──────────────────────────────────────────────────────

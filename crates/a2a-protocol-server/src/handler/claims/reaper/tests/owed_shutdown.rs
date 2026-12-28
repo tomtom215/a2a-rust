@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Shutdown frees this replica's turn claims so another replica can take
-//! the tasks at once (`release_turn_claims`). A turn that had stored its
-//! task's ending, and not yet appended it, used to have its append refused
-//! (the fence needs the claim row) with the row that recorded the debt gone
-//! (ENG07-D7, found by ENG-07's lifecycle trace, 2026-11-29). Shutdown then
-//! left an owed-ending claim after the release, which left a window: a
-//! process killed between the two lost it (the review of 2026-11-29). Now a
-//! store that can decide releases a claim unless its task is stored ended,
-//! in one step (`release_unless_ended`), and only a store that cannot
-//! (in-memory claims, process-local) takes the two steps.
+//! Shutdown frees this replica's turn claims so another replica can take the
+//! tasks at once (`release_turn_claims`). A turn that had stored its task's
+//! ending, and not yet appended it, used to have its append refused (the
+//! fence needs the claim row) with the row that recorded the debt gone (found
+//! by ENG-07's lifecycle trace). Shutdown then left an owed-ending claim
+//! after the release, which left a window: a process killed between the two
+//! lost it (the review of 2026-11-29). Now a store that can decide releases a
+//! claim unless its task is stored ended, in one step
+//! (`release_unless_ended`), and only a store that cannot (in-memory claims,
+//! process-local) takes the two steps.
 
 #![cfg(feature = "sqlite")]
 
@@ -26,8 +26,8 @@ use super::{remove_sqlite, task};
 use crate::agent_executor;
 use crate::builder::RequestHandlerBuilder;
 use crate::handler::claims::TurnAttempt;
-use crate::store::TaskStore;
 use crate::store::tenant::TenantContext;
+use crate::store::{EventLog, TaskRepository, TaskStore};
 
 struct Idle;
 agent_executor!(Idle, |_ctx, _queue| async { Ok(()) });

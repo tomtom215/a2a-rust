@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The name resolver behind the HTTPS client's TCP connector: the system's,
-//! or one that pins one host name to one address (ADR 0050 decision 1).
+//! or one that pins one host name to one address.
 //!
 //! A pinned endpoint keeps its URL, so the `Host` header, the TLS server
 //! name and the certificate check all use the host name, and only the TCP
@@ -23,8 +23,8 @@ use super::dns::BoundedResolver;
 #[derive(Clone, Debug)]
 pub struct Resolver {
     system: GaiResolver,
-    /// The host name answered with `addr`, lower-cased, without brackets.
-    pin: Option<(Arc<str>, SocketAddr)>,
+    /// The host name answered with `addrs`, lower-cased, without brackets.
+    pin: Option<(Arc<str>, Arc<[SocketAddr]>)>,
 }
 
 impl Resolver {
@@ -37,30 +37,39 @@ impl Resolver {
     }
 
     /// `host` resolves to `addr`; every other name to what the system says.
+    #[cfg(test)]
     pub fn pinned(host: &str, addr: SocketAddr) -> Self {
+        Self::pinned_addrs(host, vec![addr])
+    }
+
+    /// `host` resolves to `addrs` in order; every other name to what the system says.
+    pub fn pinned_addrs(host: &str, addrs: Vec<SocketAddr>) -> Self {
         let host = host
             .trim_start_matches('[')
             .trim_end_matches(']')
+            .strip_suffix('.')
+            .unwrap_or_else(|| host.trim_start_matches('[').trim_end_matches(']'))
             .to_ascii_lowercase();
         Self {
             system: GaiResolver::new(),
-            pin: Some((Arc::from(host), addr)),
+            pin: Some((Arc::from(host), Arc::from(addrs))),
         }
     }
 
-    /// The address `name` is pinned to, if it is the pinned one.
-    fn pinned_for(&self, name: &str) -> Option<SocketAddr> {
+    /// The addresses `name` is pinned to, if it is the pinned one.
+    fn pinned_for(&self, name: &str) -> Option<Vec<SocketAddr>> {
+        let normalized = name.strip_suffix('.').unwrap_or(name);
         self.pin
             .as_ref()
-            .filter(|(host, _)| host.eq_ignore_ascii_case(name))
-            .map(|(_, addr)| *addr)
+            .filter(|(host, _)| host.eq_ignore_ascii_case(normalized))
+            .map(|(_, addrs)| addrs.to_vec())
     }
 }
 
 /// The TCP connector under the HTTPS client: the system's resolver, or one
 /// that pins the endpoint's host to an address, either way with the lookup
-/// bounded by the connect timeout (audit B-28). A proxy's own name is always
-/// resolved by the system.
+/// bounded by the connect timeout. A proxy's own name is always resolved by
+/// the system.
 pub type Tcp = hyper_util::client::legacy::connect::HttpConnector<BoundedResolver<Resolver>>;
 
 type Addrs = std::vec::IntoIter<SocketAddr>;
@@ -76,14 +85,13 @@ impl tower_service::Service<Name> for Resolver {
     // `poll_ready` (hyper-util 0.1.21, `client/legacy/connect/dns.rs`) is
     // `Poll::Ready(Ok(()))`. No test can tell the two apart (ADR 0006); if
     // `system` ever becomes another type, drop this skip.
-    #[mutants::skip]
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.system.poll_ready(cx)
     }
 
     fn call(&mut self, name: Name) -> Self::Future {
-        if let Some(addr) = self.pinned_for(name.as_str()) {
-            return Box::pin(std::future::ready(Ok(vec![addr].into_iter())));
+        if let Some(addrs) = self.pinned_for(name.as_str()) {
+            return Box::pin(std::future::ready(Ok(addrs.into_iter())));
         }
         let lookup = self.system.call(name);
         Box::pin(async move { Ok(lookup.await?.collect::<Vec<_>>().into_iter()) })
@@ -137,7 +145,7 @@ mod tests {
     fn brackets_are_not_part_of_the_name() {
         let addr: SocketAddr = "[::1]:443".parse().unwrap();
         let resolver = Resolver::pinned("[::1]", addr);
-        assert_eq!(resolver.pinned_for("::1"), Some(addr));
+        assert_eq!(resolver.pinned_for("::1"), Some(vec![addr]));
         assert_eq!(resolver.pinned_for("::2"), None);
         assert_eq!(Resolver::system().pinned_for("::1"), None);
     }

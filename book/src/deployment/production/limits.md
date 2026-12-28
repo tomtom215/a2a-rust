@@ -128,8 +128,7 @@ RequestHandlerBuilder::new(executor)
 
 ## Connections
 
-`serve::Server` (and so the deprecated `serve` and `serve_with_addr`, which
-run on it) accepts any number of connections by default. `ServeConfig::with_max_connections`
+`serve::Server` accepts any number of connections by default. `ServeConfig::with_max_connections`
 holds a permit before each accept, so a burst over the ceiling waits in the
 kernel's backlog rather than becoming tasks. Two timeouts are on by default:
 a peer has 30 seconds to send its request headers
@@ -192,7 +191,7 @@ across a window boundary. Register the limiter after the authentication
 interceptor; registered first, it cannot key on the caller's identity and falls
 back to the client address. It cannot slow credential guessing; use
 `AuthFailureThrottle` for that
-([Authentication](../../building-agents/authentication/throttling.md)).
+([Authentication](../../building-agents/authentication/authorization.md#throttling-guessed-credentials)).
 
 For a limit shared across replicas, use `with_shared_counter` with
 `PostgresRateLimitCounter` or your own `RateLimitCounter` — see

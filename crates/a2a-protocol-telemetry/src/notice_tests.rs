@@ -119,8 +119,7 @@ fn a_base_url_a_signals_own_variable_or_grpc_is_left_alone() {
 
 /// The OpenTelemetry specification has an SDK warn and ignore a value it
 /// cannot use. A fleet sets one `OTEL_*` preset for every SDK it runs, and a
-/// process that refused to start over `zipkin` took all of them down with it
-/// (audit C-08, decided 2026-11-01).
+/// process that refused to start over `zipkin` took all of them down with it.
 #[test]
 fn an_exporter_this_crate_lacks_is_noted_and_the_build_goes_on() {
     let t = with_env(&[("OTEL_LOGS_EXPORTER", "zipkin")])
@@ -186,7 +185,7 @@ fn every_unusable_value_is_noted_with_what_was_used_instead() {
 }
 
 /// `OTEL_SDK_DISABLED=1` is not a disable (the specification reads only
-/// `true`), and used to say nothing about it (audit NEW-c-5).
+/// `true`), and used to say nothing about it.
 #[test]
 fn a_sdk_disabled_that_is_not_true_or_false_is_noted_and_does_not_disable() {
     for value in ["1", "yes", "on"] {
@@ -225,9 +224,9 @@ fn what_cannot_be_done_without_still_fails_the_build() {
 }
 
 /// What the upstream crates read and ignore is noted for each signal that
-/// builds the thing reading it, and only then (audit NEW-c-3): until
-/// 2026-11-04 the SDK's own warning went to a subscriber that did not exist
-/// yet, and the setting was replaced by the default in silence.
+/// builds the thing reading it, and only then: until 2026-11-04 the SDK's own
+/// warning went to a subscriber that did not exist yet, and the setting was
+/// replaced by the default in silence.
 #[test]
 fn values_the_upstream_crates_ignore_are_noted_only_for_signals_that_read_them() {
     const TEMPORALITY: &str = "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE";

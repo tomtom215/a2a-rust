@@ -6,8 +6,8 @@
 //! tuned for what sits in front of a receiver.
 //!
 //! Without `tls-rustls` it is the push sender's plaintext client: the same
-//! proxy rules, pins and pool, over `net::plain`'s connector,
-//! which forwards `http://` through an `http://` proxy (audit NEW-b-3).
+//! proxy rules, pins and pool, over `net::plain`'s connector, which forwards
+//! `http://` through an `http://` proxy.
 
 use bytes::Bytes;
 use http_body_util::Full;
@@ -63,7 +63,6 @@ impl HttpsClient {
     // has no `Default` (E0277, checked 2026-11-06), so the mutant does not
     // compile.
     #[cfg(not(feature = "tls-rustls"))]
-    #[mutants::skip]
     pub fn plain() -> Self {
         Self::plain_with_rules(environment_rules())
     }
@@ -75,7 +74,6 @@ impl HttpsClient {
     // has no `Default` (E0277, checked 2026-11-06), so the mutant does not
     // compile.
     #[cfg(not(feature = "tls-rustls"))]
-    #[mutants::skip]
     pub fn plain_with_rules(rules: Arc<Matcher>) -> Self {
         Self::assemble(rules, Connector::new)
     }
@@ -123,7 +121,10 @@ impl HttpsClient {
     /// URL carries a user gets its `Proxy-Authorization`; a tunnelled one is
     /// authenticated in the `CONNECT`.
     pub fn request(&self, mut req: hyper::Request<Full<Bytes>>) -> ResponseFuture {
-        if req.uri().scheme_str() == Some("http")
+        if req
+            .uri()
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
             && let Some(auth) =
                 proxy::intercept(&self.rules, req.uri()).and_then(|p| p.basic_auth().cloned())
         {

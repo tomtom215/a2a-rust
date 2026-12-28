@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! W3C Baggage on the A2A wire, and which propagators `OTEL_PROPAGATORS`
-//! turns on (audit C-10; ADR 0038 §1).
+//! turns on.
 //!
 //! Baggage is a data channel to whoever the next hop is, and for an A2A agent
 //! that is often another organisation's agent: an upstream service's
@@ -252,8 +252,8 @@ pub fn encode<'a>(
 /// `tracecontext` and `baggage`; any other name (`b3`, `b3multi`, `jaeger`,
 /// `xray`, `ottrace`) has no implementation in the pinned OpenTelemetry
 /// crates and is listed in [`unknown`](Self::unknown), and a list that names
-/// only such propagators gets the default rather than nothing (decision F3: a
-/// value that cannot be used warns and falls back).
+/// only such propagators gets the default rather than nothing (an unusable
+/// value logs a warning and falls back to the default).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Propagators {
     /// W3C Trace Context (`traceparent`, `tracestate`).

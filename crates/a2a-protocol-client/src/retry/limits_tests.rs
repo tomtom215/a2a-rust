@@ -2,8 +2,8 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What stops a retry besides running out of them: a server-directed delay
-//! longer than `max_backoff` (audit D-10), `max_elapsed`, and the budget
-//! (audit H6). Paused time, so each bound is exact.
+//! longer than `max_backoff`, `max_elapsed`, and the budget. Paused time, so
+//! each bound is exact.
 //!
 //! A `Retry-After` of exactly `max_backoff` makes the wait exact too: the
 //! delay is that value spread upward and clamped to it, so it is `max_backoff`

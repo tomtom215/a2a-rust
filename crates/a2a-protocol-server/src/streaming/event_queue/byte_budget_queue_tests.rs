@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The byte budget on the queue path (ADR 0047): what holds a charge, what
-//! returns it, a write that waits and one that fails without a hole, and a
-//! lease refused while the budget is nearly spent.
+//! The byte budget on the queue path: what holds a charge, what returns it, a
+//! write that waits and one that fails without a hole, and a lease refused
+//! while the budget is nearly spent.
 
 use std::time::Duration;
 
@@ -140,8 +140,8 @@ async fn without_a_budget_nothing_is_charged() {
     assert!(format!("{manager:?}").contains("byte_budget: None"));
 }
 
-/// The live count the load signal reads follows every lease and both ways
-/// of ending queues, without the map's lock (ADR 0046).
+/// The live count the load signal reads follows every lease and both ways of
+/// ending queues, without the map's lock.
 #[tokio::test]
 async fn the_live_count_follows_leases_and_destroys() {
     let manager = EventQueueManager::new();

@@ -3,16 +3,13 @@
 
 //! Message parts as the `GenAI` conventions' `gen_ai.{input,output}.messages`
 //! parts, within a byte budget that bounds the attribute and the memory held
-//! for it (audit NEW-c-4).
+//! for it.
 //!
-//! Until 2026-11-04 the budget was charged only for text, URIs and data: a
-//! part's `mime_type`, `filename`, its `type` and the JSON around it were
-//! free, and a part that arrived after the budget was spent still added an
-//! object (a truncation marker for each). An agent streaming 100,000
-//! `append` chunks held 100,000 values for the turn and recorded a
-//! multi-megabyte attribute. Now every byte a part adds to the serialised
-//! attribute is charged — escapes included — and once the budget is spent a
-//! part is counted, not kept: [`Budget::omitted_marker`] says how many.
+//! Every serialized byte a part contributes to the attribute — including
+//! `mime_type`, `filename`, type tags, escapes, and JSON punctuation — is
+//! charged against the budget. Once the budget is exhausted, additional parts
+//! are counted rather than appended, and [`Budget::omitted_marker`] records
+//! how many were omitted.
 //!
 //! The bound: the parts serialise to at most the budget plus
 //! `MARKER_SLACK` (41) bytes, the room a truncated text's own marker may take
@@ -136,11 +133,11 @@ fn part_json(part: &Part, content: Option<&str>) -> Value {
         }),
         // Bytes are not content anyone reads in a trace, and an inline file
         // would dwarf every other attribute.
-        PartContent::Raw(base64) => json!({
+        PartContent::Raw(bytes) => json!({
             "type": "a2a.raw",
             "mime_type": media,
             "filename": part.filename,
-            "base64_length": base64.len(),
+            "base64_length": bytes.len().div_ceil(3) * 4,
         }),
         PartContent::Data(value) => json!({ "type": "a2a.data", "content": value }),
         _ => json!({ "type": "a2a.unknown" }),
@@ -207,7 +204,7 @@ mod tests {
         let parts = vec![
             Part::text("hi"),
             Part::url("https://x/y.png").with_media_type("image/png"),
-            Part::raw("AAAA").with_media_type("application/pdf"),
+            Part::raw(&[0u8; 3][..]).with_media_type("application/pdf"),
             Part::data(json!({"k": 1})),
         ];
         let mut budget = Budget::new(64 * 1024);
@@ -231,7 +228,7 @@ mod tests {
     /// name, and the comma after it.
     #[test]
     fn a_part_is_charged_for_every_byte_it_serialises_to() {
-        let part = Part::raw("AAAA")
+        let part = Part::raw(&[0u8; 3][..])
             .with_media_type("application/pdf")
             .with_filename("report.pdf");
         let mut budget = Budget::new(1_000);
@@ -245,7 +242,7 @@ mod tests {
     }
 
     /// Once the budget is spent, parts are counted, not kept: 100,000 chunks
-    /// hold what fits and one count (audit NEW-c-4).
+    /// hold what fits and one count.
     #[test]
     fn parts_past_the_budget_are_counted_not_kept() {
         let limit = 64 * 1024;
@@ -284,7 +281,7 @@ mod tests {
                 let parts = vec![
                     Part::text(text.repeat(20)),
                     Part::url(format!("https://x/{}", text.repeat(5))),
-                    Part::raw("AAAA").with_filename(text.repeat(3)),
+                    Part::raw(&[0u8; 3][..]).with_filename(text.repeat(3)),
                     Part::data(json!({ "v": text.repeat(4) })),
                     Part::text(text),
                 ];
@@ -393,7 +390,7 @@ mod tests {
     fn a_raw_part_that_does_not_fit_is_left_out() {
         let mut budget = Budget::new(10);
         assert_eq!(
-            parts_json(&[Part::raw("AAAA")], &mut budget),
+            parts_json(&[Part::raw(&[0u8; 3][..])], &mut budget),
             Vec::<Value>::new()
         );
         assert_eq!(

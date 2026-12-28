@@ -51,9 +51,9 @@ fn a_request_is_proxied_when_the_rules_name_a_proxy_for_it() {
     assert!(!direct.proxied(&https));
 }
 
-/// The client's connections get the TCP settings every outbound client has
-/// (audit B-30): a connection the connector opens has `TCP_NODELAY` and
-/// `SO_KEEPALIVE`, which an untuned connector does not set.
+/// The client's connections get the TCP settings every outbound client has: a
+/// connection the connector opens has `TCP_NODELAY` and `SO_KEEPALIVE`, which
+/// an untuned connector does not set.
 #[tokio::test]
 async fn the_connector_the_client_dials_with_is_tuned() {
     use hyper_util::rt::TokioIo;

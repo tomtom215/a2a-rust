@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The handler's one lease watcher (`watch`, audit H5): how often it reads,
-//! what it leaves alone at a turn's end, and that an answer reaches only the
-//! turn it was asked for. The clock is paused.
+//! The handler's one lease watcher (`watch`): how often it reads, what it
+//! leaves alone at a turn's end, and that an answer reaches only the turn it
+//! was asked for. The clock is paused.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -273,9 +273,9 @@ async fn a_turn_that_lost_its_task_releases_nothing(
     );
 }
 
-/// ENG07-D8 (ENG-07's lifecycle trace, 2026-11-29): a turn whose claim
-/// lapsed may have been taken over, and the continuation on another replica
-/// granted the key its own lease; releasing by key deleted that grant.
+/// ENG07-D8 (ENG-07's lifecycle trace): a turn whose claim lapsed may have
+/// been taken over, and the continuation on another replica granted the key
+/// its own lease; releasing by key deleted that grant.
 #[tokio::test]
 async fn a_turn_whose_claim_lapsed_releases_nothing() {
     a_turn_that_lost_its_task_releases_nothing(super::super::ExecutorTurn::lapse).await;
@@ -287,10 +287,10 @@ async fn a_turn_whose_claim_was_taken_over_releases_nothing() {
     a_turn_that_lost_its_task_releases_nothing(super::super::ExecutorTurn::lose_claim).await;
 }
 
-/// The takeover the turn has not noticed (ENG07-D8): its claim is still its
-/// own as far as it knows, and another replica's turn has been granted the
-/// key since. The store's generation decides: the old turn's release, after
-/// the new grant, deletes nothing. The ownership flag cannot catch this.
+/// The takeover the turn has not noticed: its claim is still its own as far
+/// as it knows, and another replica's turn has been granted the key since.
+/// The store's generation decides: the old turn's release, after the new
+/// grant, deletes nothing. The ownership flag cannot catch this.
 #[tokio::test]
 async fn a_turn_ending_after_an_unnoticed_takeover_releases_nothing() {
     let store: Arc<dyn LeaseStore> = Arc::new(InMemoryLeaseStore::new());

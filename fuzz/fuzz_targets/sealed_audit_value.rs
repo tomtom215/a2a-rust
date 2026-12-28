@@ -19,7 +19,7 @@
 
 #![no_main]
 
-use a2a_protocol_server::fuzzing::{audit_digest_matches, audit_fixture, audit_reveal};
+use a2a_audit::fuzzing::{audit_digest_matches, audit_fixture, audit_reveal};
 use libfuzzer_sys::fuzz_target;
 
 const SET: &[u8] = b"0123456789abcdefABCDEF+/=:-xa2sl";

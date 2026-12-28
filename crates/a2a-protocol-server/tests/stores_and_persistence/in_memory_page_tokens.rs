@@ -6,7 +6,7 @@
 //! SQL stores' versions of both are in their own test files and
 //! `postgres_store_tests.rs`.
 
-use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository};
 use a2a_protocol_types::error::ErrorCode;
 use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};

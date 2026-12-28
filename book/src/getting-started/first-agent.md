@@ -16,8 +16,7 @@ Add dependencies to `Cargo.toml`:
 ```toml
 [dependencies]
 a2a-protocol-sdk = "0.17"
-tokio = { version = "1", features = ["full"] }
-uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
 ## Step 1: Define Your Executor
@@ -133,9 +132,7 @@ async fn main() -> std::io::Result<()> {
 > `Server::bind` binds a TCP listener; `serve_with_shutdown` runs the accept
 > loop until the signal, with a 30-second header-read timeout, a 75-second idle
 > timeout, no connection ceiling and no TLS (`with_config` and `with_tls` change
-> those). For port `0` in a test, read `server.local_addr()` before serving. The
-> free `serve()` and `serve_with_addr()` this page used to show are deprecated
-> since 0.16.0: neither can be stopped.
+> those). For port `0` in a test, read `server.local_addr()` before serving.
 
 Steps 1 to 3 go in `src/main.rs`, in that order, under the one
 `use a2a_protocol_sdk::prelude::*;` that Step 1 opens with. Start the agent:
@@ -160,7 +157,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
 
     let params = MessageSendParams::new(Message::user_text(
-        uuid::Uuid::new_v4().to_string(),
+        new_message_id(),
         "42 + 58",
     ));
 

@@ -128,7 +128,7 @@ fn is_app_target(app: &str, target: &str) -> bool {
 /// is set to anything but the empty string (<https://no-color.org>). A
 /// redirected stderr is a file, a container runtime's log or a pipe, where
 /// colour codes are noise in every line (they were, in Docker and Kubernetes
-/// logs, until 2026-10-28).
+/// logs).
 fn colour(stderr_is_terminal: bool, no_color: Option<&std::ffi::OsStr>) -> bool {
     stderr_is_terminal && no_color.is_none_or(std::ffi::OsStr::is_empty)
 }

@@ -7,15 +7,20 @@ version     = "0.0.0"
 description = "An A2A agent whose tools come from an MCP server it discovers at startup — A2A between agents, MCP to tools, with neither protocol knowing about the other"
 publish     = false
 
-edition.workspace      = true
-rust-version.workspace = true
-license.workspace      = true
+edition      = "2024"
+rust-version = "1.94"
+license      = "Apache-2.0"
+
+# Standalone: kept outside the root workspace so `rig-core`, `rmcp`, and
+# `schemars` (which pull in `reqwest`) do not unify into workspace builds.
+[workspace]
+resolver = "3"
 
 [dependencies]
 # Message ids. This example hand-rolled a nanosecond timestamp to avoid
 # this dependency; the workspace already carries it and seven other
 # examples use it, and a timestamp is not unique under concurrency.
-uuid = { workspace = true }
+uuid = { version = ">=1.8, <2", features = ["v4"] }
 a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
 a2a-protocol-client = { path = "../../crates/a2a-protocol-client" }
 # The card's URL (`card_url`), shared by the examples.
@@ -25,10 +30,10 @@ a2a-example-harness = { path = "../harness" }
 # the signal's own `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`).
 a2a-protocol-server = { path = "../../crates/a2a-protocol-server", features = ["otlp"] }
 
-serde_json     = { workspace = true }
-tokio          = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal", "io-std", "process"] }
-hyper          = { workspace = true }
-hyper-util     = { workspace = true, features = ["server", "server-auto"] }
+serde_json     = { version = ">=1.0.157, <2" }
+tokio          = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros", "net", "time", "signal", "io-std", "process"] }
+hyper          = { version = ">=1.4, <2", features = ["client", "server", "http1", "http2"] }
+hyper-util     = { version = ">=0.1.6, <0.2", features = ["client", "client-legacy", "http1", "http2", "tokio", "server", "server-auto"] }
 
 # rig — the model side. The tool loop is the same shape as `examples/rig-agent`'s
 # on purpose; the diff between the two is where the tools come from, and nothing
@@ -37,16 +42,21 @@ rig-core = "0.42"
 
 # rmcp — the official Rust MCP SDK (github.com/modelcontextprotocol/rust-sdk).
 #
-# `client` for the agent, `server` (a default) for the bundled tool server,
-# `transport-child-process` for the stdio spawn a real MCP client does, and
-# `transport-io` so the server can speak over its own stdin/stdout.
-rmcp = { version = "3.4", features = [
+# Disable the unused default `chrono` feature (avoiding the unmaintained
+# `chrono` advisory RUSTSEC-2026-0543) while keeping `base64`, `macros`, and
+# `server` for the bundled tool server, `client` for the agent,
+# `transport-child-process` for stdio spawning, and `transport-io` for the
+# server's own stdin/stdout.
+rmcp = { version = "3.4", default-features = false, features = [
+    "base64",
+    "macros",
+    "server",
     "client",
     "transport-child-process",
     "transport-io",
 ] }
 schemars = "1"
-serde    = { workspace = true }
+serde    = { version = ">=1.0.200, <2", features = ["derive"] }
 
 [[bin]]
 name = "mcp-a2a-agent"
@@ -55,3 +65,10 @@ path = "src/main.rs"
 [[bin]]
 name = "mcp-tool-server"
 path = "src/bin/tool_server.rs"
+
+[profile.ci]
+inherits      = "dev"
+opt-level     = 1
+debug         = 0
+lto           = false
+codegen-units = 256

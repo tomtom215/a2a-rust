@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The typed refusal of a keyed send by a server that cannot honour keys
-//! (COR-06, DEC-08 as amended 2026-11-26).
+//! The typed refusal of a keyed send by a server that cannot honour keys.
 //!
 //! A server whose store cannot deduplicate refuses a keyed send rather than
 //! run it without deduplication, and it does so before anything is claimed or

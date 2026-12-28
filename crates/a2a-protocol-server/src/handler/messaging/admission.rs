@@ -17,6 +17,7 @@ use super::super::RequestHandler;
 use super::basis::LeaseRead;
 use super::decisions::second_send_blocked;
 use crate::error::{ServerError, ServerResult};
+use crate::store::tenant::{PartitionedTaskKeyRef, TenantContext};
 use crate::streaming::{InMemoryQueueReader, InMemoryQueueWriter, QueueConsumer, QueueLease};
 
 /// What a successful lease hands the send path: the writer the executor will
@@ -44,33 +45,41 @@ impl RequestHandler {
     /// One in-flight executor is waited for rather than refused, by
     /// [`Self::wait_for_parked_turn`], which the caller runs first under the
     /// same lock: one whose latest state parked the task at `input-required`
-    /// or `auth-required` (N21). The client has been told to answer, and may
-    /// do so before the executor's future has returned and released its
-    /// token — a blocking response returns on the interrupted state, and a
-    /// stream delivers it, without waiting for that. Refusing that
-    /// continuation with "wait for input-required" contradicted the state
-    /// the client had just been sent. An executor still running past that
-    /// wait's bound is refused here, so two executors never run for one
-    /// task. The turn is marked parked before the interrupted state is
-    /// broadcast, so a client answering that state finds it parked.
+    /// or `auth-required`. The client has been told to answer, and may do so
+    /// before the executor's future has returned and released its token — a
+    /// blocking response returns on the interrupted state, and a stream
+    /// delivers it, without waiting for that. Refusing that continuation with
+    /// "wait for input-required" contradicted the state the client had just
+    /// been sent. An executor still running past that wait's bound is refused
+    /// here, so two executors never run for one task. The turn is marked
+    /// parked before the interrupted state is broadcast, so a client
+    /// answering that state finds it parked.
     ///
     /// # Errors
     ///
     /// [`ServerError::UnsupportedOperation`] while the task's executor runs.
     pub(super) async fn reject_in_flight_send(&self, task_id: &TaskId) -> ServerResult<()> {
-        let still_blocked = self
-            .cancellation_tokens
-            .read()
-            .await
-            .get(task_id)
-            .is_some_and(second_send_blocked);
+        let still_blocked = if self.task_store.isolates_tenants() {
+            let tokens = self.cancellation_tokens.read().await;
+            TenantContext::with_partition(|partition| {
+                tokens
+                    .get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                    .is_some_and(second_send_blocked)
+            })
+        } else {
+            // An unisolated store (`accept_unisolated_tenants`) holds only one
+            // shared row per `TaskId` across all tenants, so any live turn on
+            // that id must still block a concurrent executor from trampling it.
+            self.cancellation_tokens
+                .read()
+                .await
+                .iter()
+                .any(|(key, entry)| key.task_id() == task_id && second_send_blocked(entry))
+        };
         if !still_blocked {
             return Ok(());
         }
-        Err(ServerError::UnsupportedOperation(format!(
-            "task {task_id} is already being processed; \
-                     wait for it to reach input-required or a terminal state before sending again"
-        )))
+        Err(super::super::claims::busy(task_id))
     }
 
     /// Waits, bounded by
@@ -82,15 +91,14 @@ impl RequestHandler {
     /// stored ([`InMemoryQueueWriter::settled`](crate::streaming::InMemoryQueueWriter)),
     /// so a send that waited here reads the task as that turn left it.
     pub(super) async fn wait_for_parked_turn(&self, task_id: &TaskId) -> bool {
-        let tenant = crate::store::tenant::TenantContext::current();
         let parked_turn = {
             let tokens = self.cancellation_tokens.read().await;
-            tokens
-                .get(task_id)
-                .filter(|entry| {
-                    entry.tenant == tenant && second_send_blocked(entry) && entry.turn.is_parked()
-                })
-                .map(|entry| Arc::clone(&entry.turn))
+            TenantContext::with_partition(|partition| {
+                tokens
+                    .get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+                    .filter(|entry| second_send_blocked(entry) && entry.turn.is_parked())
+                    .map(|entry| Arc::clone(&entry.turn))
+            })
         };
         let Some(turn) = parked_turn else {
             return false;
@@ -224,10 +232,7 @@ impl RequestHandler {
                 }
                 Ok((writer, reader, persistence_rx, read))
             }
-            QueueLease::Existing => Err(ServerError::UnsupportedOperation(format!(
-                "task {task_id} is already being processed; wait for it to reach \
-                     input-required or a terminal state before sending again"
-            ))),
+            QueueLease::Existing => Err(super::super::claims::busy(task_id)),
             QueueLease::BytesExhausted => Err(ServerError::Overloaded(
                 "buffered events hold more than nine tenths of the server's byte budget \
                  for them; retry later"
@@ -251,8 +256,7 @@ impl RequestHandler {
     ///
     /// The task read with its position comes back too, when the store reports
     /// one: a continuation's save is built from it and records that position
-    /// (since 2026-10-20, [`LeaseRead`]), which is never past the number
-    /// returned here.
+    /// ([`LeaseRead`]), which is never past the number returned here.
     async fn resume_after(
         &self,
         task_id: &TaskId,
@@ -264,23 +268,29 @@ impl RequestHandler {
             // send, without their two round trips.
             return Ok((0, None));
         }
-        let end = self.task_store.last_event_seq(task_id).await?;
+        let end = match self.task_store.event_log() {
+            Some(log) => log.last_event_seq(task_id).await?,
+            None => 0,
+        };
         let read = match known {
             Some(read) => Some(read),
             None => self
                 .task_store
                 .get_with_position(task_id)
                 .await?
-                .and_then(|(task, position)| Some(LeaseRead::new(task, position?))),
+                .map(|(task, position)| LeaseRead::new(task, position)),
         };
-        let seq = read.as_ref().map_or(end, |read| end.max(read.position()));
+        let seq = read
+            .as_ref()
+            .and_then(LeaseRead::position)
+            .map_or(end, |pos| end.max(pos));
         Ok((seq, read))
     }
 }
 
 impl RequestHandler {
     /// The refusal of a stream past the server's concurrent-stream cap,
-    /// counted with its cause (audit H11).
+    /// counted with its cause.
     fn stream_cap_refusal(&self) -> ServerError {
         self.metrics
             .on_refusal(crate::metrics::control::refusal::STREAM_CAP);
@@ -299,7 +309,7 @@ impl RequestHandler {
 /// It is at lease time, before the executor runs and with the queue just
 /// destroyed: nothing ran, so a store that is only unavailable for now is
 /// answered as a new task's send is in the same blip, 503 with `Retry-After`,
-/// not a 500 that says retrying will not help (audit D-16).
+/// not a 500 that says retrying will not help.
 fn unreadable_log(
     metrics: &dyn crate::metrics::Metrics,
     task_id: &TaskId,
@@ -353,7 +363,7 @@ mod tests {
     /// gone away, or `SQLITE_BUSY` under contention. Says so with `error`.
     struct UnreadableLogStore(fn() -> A2aError);
 
-    impl TaskStore for UnreadableLogStore {
+    impl crate::store::TaskRepository for UnreadableLogStore {
         fn save<'a>(
             &'a self,
             _t: &'a Task,
@@ -384,8 +394,16 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
             Box::pin(async { Ok(()) })
         }
-        fn supports_event_log(&self) -> bool {
-            true
+    }
+
+    impl crate::store::EventLog for UnreadableLogStore {
+        fn append_event<'a>(
+            &'a self,
+            _id: &'a TaskId,
+            _seq: u64,
+            _event: &'a a2a_protocol_types::events::StreamResponse,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+            Box::pin(async { Ok(()) })
         }
         fn last_event_seq<'a>(
             &'a self,
@@ -393,6 +411,34 @@ mod tests {
         ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
             let error = (self.0)();
             Box::pin(async move { Err(error) })
+        }
+        fn read_events<'a>(
+            &'a self,
+            _id: &'a TaskId,
+            _after: u64,
+            _limit: usize,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Vec<crate::store::RecordedEvent>>> + Send + 'a>>
+        {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn earliest_event_seq<'a>(
+            &'a self,
+            _id: &'a TaskId,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<Option<u64>>> + Send + 'a>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn trim_event_log<'a>(
+            &'a self,
+            _id: &'a TaskId,
+            _below: u64,
+        ) -> Pin<Box<dyn Future<Output = A2aResult<u64>> + Send + 'a>> {
+            Box::pin(async { Ok(0) })
+        }
+    }
+
+    impl TaskStore for UnreadableLogStore {
+        fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+            Some(self)
         }
     }
 
@@ -456,8 +502,8 @@ mod tests {
 
     /// A store that is only unavailable for now (a busy database, a pool at
     /// its limit) refuses the continuation as it refuses a new task in the
-    /// same blip: 503 with `Retry-After`, not 500 (audit D-16). The task
-    /// still is not renumbered and nothing is left behind.
+    /// same blip: 503 with `Retry-After`, not 500. The task still is not
+    /// renumbered and nothing is left behind.
     #[tokio::test]
     async fn an_unavailable_store_refuses_the_lease_as_overloaded() {
         let refusals = Arc::new(Refusals::default());

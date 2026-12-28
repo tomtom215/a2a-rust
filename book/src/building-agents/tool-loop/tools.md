@@ -9,7 +9,7 @@ collected into a `ToolSet`, and how the idempotency key each call carries
 keeps a side effect from happening twice
 ([ADR 0026](https://github.com/tomtom215/a2a-rust/blob/main/docs/adr/0026-tool-call-idempotency.md)).
 
-> **Cargo feature.** Every block on this page needs the `tool-loop` feature: `a2a-protocol-sdk = { version = "0.17", features = ["tool-loop"] }`, or `a2a-protocol-server = { version = "0.17", features = ["tool-loop"] }` on its own.
+> **Cargo feature.** Every block on this page needs the `tool-loop` feature: `a2a-protocol-sdk = { version = "0.17", features = ["tool-loop"] }`, or `a2a-tool-loop = "0.17"` on its own.
 
 ## The `Tool` trait
 
@@ -30,7 +30,7 @@ so a retried request does its work once:
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_sdk::server::tool_loop::{Tool, ToolError, ToolInvocation};
+use a2a_protocol_sdk::tool_loop::{Tool, ToolError, ToolInvocation};
 
 /// Restarts a service. Not read-only, so a repeated call within a run is
 /// answered from the first rather than restarting the service again.
@@ -102,7 +102,7 @@ returns `DuplicateTool` and leaves the set unchanged.
 ```rust,no_run
 # use std::future::Future;
 # use std::pin::Pin;
-# use a2a_protocol_sdk::server::tool_loop::{Tool, ToolError, ToolInvocation};
+# use a2a_protocol_sdk::tool_loop::{Tool, ToolError, ToolInvocation};
 # struct ListServices;
 # impl Tool for ListServices {
 #     fn name(&self) -> &str { "list_services" }
@@ -125,7 +125,7 @@ returns `DuplicateTool` and leaves the set unchanged.
 #         Box::pin(async { Ok("healthy".to_owned()) })
 #     }
 # }
-use a2a_protocol_sdk::server::tool_loop::ToolSet;
+use a2a_protocol_sdk::tool_loop::ToolSet;
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let tools = ToolSet::new().with(ListServices)?.with(ServiceStatus)?;
@@ -160,7 +160,7 @@ between processes. Replicas that should give the same call the same key set a
 shared one:
 
 ```rust,no_run
-# use a2a_protocol_sdk::server::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
+# use a2a_protocol_sdk::tool_loop::{OpenAiChatModel, ToolLoop, ToolSet};
 # fn secret_from_your_vault() -> [u8; 32] { [7; 32] }
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let model = OpenAiChatModel::new("http://127.0.0.1:8080/v1", "qwen3:1.7b")?.allow_private_urls();

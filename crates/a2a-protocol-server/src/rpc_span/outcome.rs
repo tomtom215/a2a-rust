@@ -31,19 +31,16 @@ impl Outcome<'_> {
 /// Classifies a call on `system` that ended with `status` (`None` for
 /// success; [`CANCELLED`] for a call dropped before it finished).
 ///
-/// A call the peer abandoned ([`CANCELLED`]) is not the server failing,
-/// and its span is never marked `Error` (audit C-09; ADR 0038 §2). On
-/// gRPC it records the status `CANCELLED` and no `error.type`, as
-/// `docs/rpc/grpc.md` has a server span do ("The following status codes
-/// SHOULD be considered errors: `UNKNOWN`, `DEADLINE_EXCEEDED`, …";
-/// `CANCELLED` is not among them). The other bindings have no status for
-/// a call that never answered — none is recorded (until 2026-11-04 it was
-/// `cancelled`, which is no binding's status) — so `error.type` is `cancelled`, the
-/// component-specific identifier `rpc-spans.md` asks for ("If the RPC
-/// fails with an error before status code is returned"), which the
-/// shipped error ratios leave out; the span status stays unset, as
-/// `http-spans.md` has it for a request "cancelled intentionally by the
-/// caller".
+/// A call the peer abandoned ([`CANCELLED`]) is not the server failing, and its
+/// span is never marked `Error`. On gRPC it records the status `CANCELLED` and no
+/// `error.type`, as `docs/rpc/grpc.md` has a server span do ("The following status
+/// codes SHOULD be considered errors: `UNKNOWN`, `DEADLINE_EXCEEDED`, …";
+/// `CANCELLED` is not among them). The other bindings have no status for a call
+/// that never answered — none is recorded — so `error.type` is `cancelled`, the
+/// component-specific identifier `rpc-spans.md` asks for ("If the RPC fails with an
+/// error before status code is returned"), which the shipped error ratios leave
+/// out; the span status stays unset, as `http-spans.md` has it for a request
+/// "cancelled intentionally by the caller".
 pub(super) fn classify(system: RpcSystem, status: Option<&str>) -> Outcome<'_> {
     let abandoned = status == Some(CANCELLED);
     // gRPC always has a status; the other bindings have one only on error.

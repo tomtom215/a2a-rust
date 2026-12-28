@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! W3C Baggage on outbound calls, and `OTEL_PROPAGATORS` (audit C-10; ADR
-//! 0038 §1).
+//! W3C Baggage on outbound calls, and `OTEL_PROPAGATORS`.
 //!
 //! **Opt-in, by key.** Baggage is a data channel to whoever the next hop is,
 //! and an A2A peer is often another organisation's agent: forwarding every
@@ -47,8 +46,8 @@ impl ClientConfig {
 }
 
 /// Warns, once per client built, of each `OTEL_PROPAGATORS` name this crate
-/// does not carry (decision F3: a value that cannot be used warns, and the
-/// rest of the list, or the default, applies).
+/// does not carry (an unusable value logs a warning, and the rest of the list,
+/// or the default, applies).
 pub(crate) fn warn_unknown(propagators: &Propagators) {
     for _name in &propagators.unknown {
         trace_warn!(

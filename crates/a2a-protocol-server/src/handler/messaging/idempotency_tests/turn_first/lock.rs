@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A send waiting for another replica's turn does not hold up its context
-//! (audit E-F23).
+//! A send waiting for another replica's turn does not hold up its context.
 
 use super::*;
 
@@ -50,8 +49,8 @@ async fn a_send_waiting_for_a_turn_does_not_hold_up_its_context() {
     // The first send is in its wait. A send to the sibling is not held up
     // behind it.
     let mut sibling = continuation("m2");
-    sibling.message.task_id = Some(TaskId::new("t-sibling"));
-    sibling.message.metadata = None;
+    sibling.message.as_mut().unwrap().task_id = Some(TaskId::new("t-sibling"));
+    sibling.message.as_mut().unwrap().metadata = None;
     let sent = tokio::time::timeout(
         Duration::from_secs(1),
         handler.on_send_message(sibling, false, None),

@@ -79,7 +79,7 @@ impl TurnClaim {
 }
 
 /// What an unattended `CancelTask` does when the record that its ending is
-/// owed cannot be taken (R-008).
+/// owed cannot be taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnrecordedEnding {
     /// Refused before any change: a strict profile applies
@@ -99,13 +99,12 @@ pub enum OwedMarker {
     Unavailable,
 }
 
-/// A claim taken as the record that a task's ending is owed, by a writer
-/// that is not a turn (an unattended `CancelTask`). It is renewed while it
-/// is held, as a turn's is, so a slow writer keeps it past its time to
-/// live; and the writer's task writes are fenced by it
-/// ([`fenced`](Self::fenced)), so a writer whose claim was taken over
-/// meanwhile changes nothing the new owner holds (FUP-03). Holding it is
-/// not proof of owning the task: the fence is.
+/// A claim taken as the record that a task's ending is owed, by a writer that
+/// is not a turn (an unattended `CancelTask`). It is renewed while it is
+/// held, as a turn's is, so a slow writer keeps it past its time to live; and
+/// the writer's task writes are fenced by it ([`fenced`](Self::fenced)), so a
+/// writer whose claim was taken over meanwhile changes nothing the new owner
+/// holds. Holding it is not proof of owning the task: the fence is.
 ///
 /// Dropped, it is kept: no longer renewed, its row goes stale, and the
 /// reaper's `finish_ended` completes an ended task's ending and ends or
@@ -161,12 +160,12 @@ impl TurnClaims {
     }
 
     /// Takes a claim on `task_id` that no turn holds, as the record that its
-    /// ending is owed, before something other than a turn writes that
-    /// ending and tells it (an unattended `CancelTask`, ENG07-D4: taken
-    /// before its hook and its terminal write, R-008). Taken, it also shows
-    /// that no turn held the task's claim. [`OwedMarker::Held`] when another
-    /// holder owes the ending; [`OwedMarker::Unavailable`] when the store
-    /// could not be asked, so nothing records the ending.
+    /// ending is owed, before something other than a turn writes that ending
+    /// and tells it (an unattended `CancelTask`: taken before its hook and
+    /// its terminal write). Taken, it also shows that no turn held the task's
+    /// claim. [`OwedMarker::Held`] when another holder owes the ending;
+    /// [`OwedMarker::Unavailable`] when the store could not be asked, so
+    /// nothing records the ending.
     pub(crate) async fn owe_ending(self: &Arc<Self>, task_id: &TaskId) -> OwedMarker {
         let started = Instant::now();
         let partition = crate::store::tenant::TenantContext::partition();

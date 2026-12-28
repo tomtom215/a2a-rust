@@ -5,6 +5,8 @@
 //! server over JSON-RPC: a parent steers a child that works, and the child's
 //! executor reads what it said.
 
+#![allow(deprecated)]
+
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;

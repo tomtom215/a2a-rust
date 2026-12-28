@@ -2,13 +2,12 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The connection statistics the HTTP servers report through
-//! [`Metrics::on_connection_pool_stats`] (audit O10).
+//! [`Metrics::on_connection_pool_stats`].
 //!
 //! The callback, the [`ConnectionPoolStats`] it carries and the four
 //! `a2a.server.pool.*` instruments the book catalogues all existed, and
-//! nothing produced a report: no accept loop called it. This is the producer,
-//! shared by [`serve`](super::serve), [`serve_with_addr`](super::serve_with_addr)
-//! and [`Server::serve_with_shutdown`](super::Server::serve_with_shutdown).
+//! nothing produced a report: no accept loop called it. This is the producer
+//! driven by [`Server::serve_with_shutdown`](super::Server::serve_with_shutdown).
 //!
 //! A connection is *active* while a request on it is in flight — until its
 //! response body is finished or dropped, so a connection streaming SSE is

@@ -48,7 +48,7 @@ so you can probe them, or run the in-repo TCK against the triage agent:
 
 ```bash
 curl http://127.0.0.1:9200/.well-known/agent-card.json
-# 21/21 graded, 1 N/A — gated by tck.yml's tck-example-agents job.
+# 21/21 graded, 1 N/A — verified in CI (ci.yml).
 cargo run -p a2a-tck -- --url http://127.0.0.1:9200 --binding jsonrpc
 ```
 

@@ -82,8 +82,8 @@ Every resolver of one `CardCache` sends the same request headers, so a card fetc
 A card the client receives is held to the rules the server applies before it
 publishes one. `resolve_agent_card`, `fetch_card_from_url`,
 `CachingCardResolver::resolve` and `get_extended_agent_card` fail with
-`ClientError::InvalidAgentResponse` for a card that `AgentCard::validate` or
-`validate_security_schemes` refuses, and a refused extended card is not
+`ClientError::InvalidAgentResponse` for a card that `AgentCard::validate`
+refuses, and a refused extended card is not
 adopted. `ClientBuilder::from_card` does not validate the card it is handed,
 but its `build()` fails with `ExtensionSupportRequired` when the card marks an
 extension `required` that the client has not asked for with `with_extensions`

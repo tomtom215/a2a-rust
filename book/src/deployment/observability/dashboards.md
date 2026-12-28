@@ -9,7 +9,7 @@ Grafana dashboards, 22 Prometheus recording rules, 20 alerts with `promtool`
 unit tests, and the provisioning that loads them. This page describes each
 panel, the alerts in brief, and each recording rule; [Alerts and
 runbooks](./alerts.md) says what each alert means and what to check first.
-To run them, see [Walkthrough: the local stack](./walkthrough.md).
+To run them, see [Walkthrough: the local stack](./quick-start.md#walkthrough-the-local-stack).
 
 | File | What it is |
 |---|---|
@@ -26,7 +26,7 @@ To run them, see [Walkthrough: the local stack](./walkthrough.md).
 | `scripts/check_dashboards.py` | The live check: rules healthy and recording rules populated; every dashboard query returns data through Grafana's query API (or Prometheus's) |
 
 The rules and dashboards use the names Prometheus gives the metrics on every
-supported path ([Prometheus](./prometheus.md)): `job` is the agent's
+supported path ([Prometheus](./telemetry.md#prometheus)): `job` is the agent's
 `service.name` and `instance` its `service.instance.id`.
 
 ## The dashboards
@@ -35,11 +35,13 @@ Every panel on the server and GenAI dashboards, and three of the five on the
 client dashboard, carries a description of what it shows; hover the ⓘ beside
 its title. Each has a `job` variable; the server and GenAI dashboards add
 `instance`, the client dashboard `server` (the agent called). The screenshots
-are the dashboards as they ship, over 15 minutes of traffic from this
-repository's test harness: three tool-loop agents against a local model (one
-whose model answers, one whose model is unreachable, one whose model calls
-time out), and the `a2a` CLI calling the TCK's agent on every binding with
-push notifications to a working webhook and an unreachable one.
+below show the three shipped dashboards under 15 minutes of load from the
+repository's test harness across **all four bindings** (JSON-RPC, HTTP+JSON,
+gRPC, and WebSocket) with **deliberate fault injection**: three tool-loop
+agents against a local model (one healthy, one with an unreachable model
+endpoint, one timing out on model calls) plus `a2a-rust-cli` calling the TCK
+SUT on every binding with push deliveries targeting both a healthy webhook and
+an unreachable webhook.
 
 ### A2A server
 
@@ -61,12 +63,11 @@ Tempo. It needs traces sent to Tempo. The quantiles under *Duration* are
 interpolated inside a bucket, and the default buckets jump from 1 s to 5 s,
 so a value between them is a straight-line estimate. Persistence errors are empty in the screenshot because no store
 write failed; the HTTP connections panel needs an agent served by the SDK's
-`Server::serve_with_shutdown` (or the deprecated `serve` and `serve_with_addr`, which run on it).
+`Server::serve_with_shutdown`.
 
-![The A2A server dashboard](../../images/dashboards/a2a-server.png)
+![A2A server dashboard across JSON-RPC, HTTP+JSON, gRPC, and WebSocket with push-webhook and model fault injection](../../images/dashboards/a2a-server.png)
 
-The screenshot predates the *Agent executor* row, which sits below *Task
-store*, and the two panels added to *Calls* in 0.16.0.
+*A2A server dashboard: call rate, error ratio, and unary latency by binding (`jsonrpc`, `http_json`, `grpc`, `websocket`) and method, event queues, push deliveries (including injected unreachable-webhook failures), and task-store operations. Note: this capture predates the Agent executor row below Task store and two Calls panels added in 0.16.0.*
 
 ### A2A client
 
@@ -82,7 +83,7 @@ under a fresh `instance` (a random `service.instance.id` per process), and
 `rate()` needs two samples of a series. With Prometheus's
 `created-timestamp-zero-ingestion` flag, which the compose stack sets, each
 point also writes a zero at the process's start time, so such a process does
-show on the rate panels ([Prometheus](./prometheus.md#the-prometheus-feature-flags)).
+show on the rate panels ([Prometheus](./telemetry.md#the-prometheus-feature-flags)).
 Without the flag the rate panels never show it. *Calls in the range by
 processes that started in it* counts their calls either way: each series that
 first appears inside the dashboard's range contributes its last value (a
@@ -95,7 +96,9 @@ much. Give a batch job a stable `service.instance.id` only with the flag on:
 otherwise each run restarts the counter under the same series and its rate
 reads near zero. Tempo has every call either way, as a trace.
 
-![The A2A client dashboard](../../images/dashboards/a2a-client.png)
+![A2A client dashboard showing call rates, failure ratios, and latency across all four bindings and injected faults](../../images/dashboards/a2a-client.png)
+
+*A2A client dashboard: outbound call rate, failure ratio, error classification, and p95 unary latency by target agent and binding (`jsonrpc`, `http_json`, `grpc`, `websocket`), separating agent/transport failures from caller mistakes.*
 
 ### A2A agents: GenAI
 
@@ -108,7 +111,9 @@ From the tool loop's `gen_ai.*` metrics:
 | Tool calls | Tool calls per second by tool and outcome; tool call duration (p50 / p95) by tool |
 | Agent runs | Agent runs per second by outcome; agent run duration (p50 / p95); model calls and tool calls per run (p50 / p95) |
 
-![The GenAI dashboard](../../images/dashboards/a2a-genai.png)
+![GenAI tool-loop dashboard showing model calls, token throughput, tool latency, and injected timeout/unreachable faults](../../images/dashboards/a2a-genai.png)
+
+*GenAI dashboard: model-call rate, failure ratio under injected unreachable/timeout faults, token throughput, tool-call latency, and agent-run outcomes from `a2a-tool-loop`.*
 
 **A process that exits after one call cannot feed these panels.** Each series
 a short-lived process exports has one or two samples, so `rate()` over it
@@ -152,11 +157,9 @@ receiver an integration ([where alerts go](./alerts.md#where-alerts-go)).
 
 `A2AAgentSilent` is keyed on the job, so a rollout or a restart, which
 replaces instances, does not fire it, and a job that stays down keeps it
-firing for a day. Until 2026-10-30 it was keyed on the instance over an
-hour: every instance a rollout retired paged, and a fleet that was really
-down stopped paging after an hour. A stable
+firing for a day. A stable
 `service.instance.id` per replica
-([Resource attributes](./resource.md#one-identity-per-replica)) keeps a
+([Resource attributes](./telemetry.md#one-identity-per-replica)) keeps a
 restart from being a new series.
 
 Changed in 0.16.0: the error ratios leave out the
@@ -211,20 +214,16 @@ amtool check-config ../alertmanager/alertmanager.yml
 python3 ../scripts/check_stack.py
 ```
 
-CI runs exactly these (`.github/workflows/observability.yml`, with `promtool`
-3.16.0 and `amtool` 0.35.1 from their release tarballs, pinned by SHA-256 in
-`scripts/install_tools.sh`), and `scripts/prove_workflow_gates_fail.py` proves
-in `ci.yml` that the test step fails on an empty tests directory, an unmet
-expectation, or a broken rule. The unit tests feed each alert the series it is
-designed for and assert it fires, paired with a control that must stay quiet
-(including `prometheus/tests/a2a-failure-classes.test.yml` for caller vs.
-server error classification). Every recording and alerting rule has also been
-verified against hand-crafted rule mutations (`scripts/hand_mutate.py`:
-thresholds, `for:` durations, caller-class patterns, label filters, and `or`
-arms), catching 22/22 recording-rule mutants, 17/17 `a2a-alerts.yml` mutants,
-and 14/14 `stack-alerts.yml` mutants. Against a live stack,
-`scripts/check_dashboards.py` verifies that every rule is healthy, every
-recording rule is populated, and every dashboard query returns data:
+CI runs these checks in `.github/workflows/ci.yml` (`deploy-obs` job, with
+`promtool` and `amtool` installed via SHA-256-verified
+`deploy/observability/scripts/install_tools.sh`). The `promtool` unit tests feed
+each alert the series it is designed for and assert it fires, paired with a
+control that must stay quiet (including
+`prometheus/tests/a2a-failure-classes.test.yml` for caller vs. server error
+classification). Against a live stack,
+`deploy/observability/scripts/check_dashboards.py` verifies that every rule is
+healthy, every recording rule is populated, and every dashboard query returns
+data:
 
 ```bash
 python3 deploy/observability/scripts/check_dashboards.py \

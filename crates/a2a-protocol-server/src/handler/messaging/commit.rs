@@ -28,21 +28,26 @@ impl RequestHandler {
     ///
     /// The slot is taken first: a refused request must not cost the tenant
     /// the very resources the limit protects. The admission gate's slot, when
-    /// there is a gate (ADR 0045), is taken once the request is valid, and
-    /// before any side effect. Both permits are moved into the spawned
-    /// executor and released when that task ends, however it ends — which is
-    /// why the commit is this method's tail expression.
+    /// there is a gate, is taken once the request is valid, and before any
+    /// side effect. Both permits are moved into the spawned executor and
+    /// released when that task ends, however it ends — which is why the
+    /// commit is this method's tail expression.
     pub(super) async fn validate_and_commit(
         &self,
         mut params: MessageSendParams,
         streaming: bool,
+        live_exchange: bool,
         call_ctx: &CallContext,
     ) -> ServerResult<(SendMode, Committed)> {
-        // A message that asks to steer a running task starts no turn, so it
-        // takes no slot until it is known not to be one (ADR 0036).
-        let asks_to_steer = self.asks_to_steer(&params.message);
+        // A message that asks to steer a running task (or a v1.1 / live send
+        // targeting a running task) starts no turn, so it takes no slot until
+        // it is known not to be one.
+        let asks_to_steer = self.asks_to_steer(params.message.as_ref());
+        let live_running_candidate = !asks_to_steer
+            && (live_exchange || call_ctx.protocol_version().supports_message_updates())
+            && super::user_artifacts::effective_task_id(&params).is_some();
         let mut slots = TurnSlots {
-            tenant: if asks_to_steer {
+            tenant: if asks_to_steer || live_running_candidate {
                 None
             } else {
                 self.acquire_tenant_slot().await?
@@ -67,8 +72,32 @@ impl RequestHandler {
                 ));
             }
             slots.tenant = self.acquire_tenant_slot().await?;
+        } else if live_running_candidate {
+            if let Some(target_id) = super::user_artifacts::effective_task_id(&params).cloned() {
+                match self
+                    .deliver_to_running_task(&target_id, &params, call_ctx, live_exchange)
+                    .await
+                {
+                    Ok(Some(task)) => {
+                        return Ok((
+                            SendMode::of(&params, streaming),
+                            Committed::LiveDelivered(Box::new(task)),
+                        ));
+                    }
+                    Ok(None) => {}
+                    Err(super::live::LiveDeliveryError::Stream(se)) => {
+                        return Err(crate::error::ServerError::InvalidParams(
+                            se.message.unwrap_or(se.code),
+                        ));
+                    }
+                    Err(super::live::LiveDeliveryError::Rpc(err)) => return Err(err),
+                }
+            }
+            slots.tenant = self.acquire_tenant_slot().await?;
         }
-        slots.admission = self.take_admission_slot(&params.message, call_ctx).await?;
+        slots.admission = self
+            .take_admission_slot(params.message.as_ref(), call_ctx)
+            .await?;
 
         let mode = SendMode::of(&params, streaming);
         self.commit_task(params, mode.use_background, slots, call_ctx, content_check)
@@ -99,7 +128,7 @@ impl RequestHandler {
         call_ctx: &CallContext,
         content_check: crate::request_context::ContentCheck,
     ) -> ServerResult<Committed> {
-        let (context_id, minted) = self.resolve_context_id(&params.message).await?;
+        let (context_id, minted) = self.resolve_context_id(&params).await?;
 
         // The per-context lock serializes the find + save sequence for one
         // context_id, so two concurrent sends cannot both create a new task
@@ -110,11 +139,13 @@ impl RequestHandler {
         let mut context_lock =
             ContextLock::take(self.keyed_lock(KeyKind::Context, &context_id)?).await;
 
-        let stored_task = self
-            .stored_for(&context_id, minted, &params.message)
-            .await?;
+        let stored_task = self.stored_for(&context_id, minted, &params).await?;
+        let if_generation_match = params
+            .configuration
+            .as_ref()
+            .and_then(|c| c.if_generation_match);
         let resolution = self
-            .resolve_task_id(&params.message, stored_task.as_ref())
+            .resolve_task_id(&params, stored_task.as_ref(), if_generation_match)
             .await?;
         let task_id = resolution.id;
         // `continues` is `Some` only when the send names a live task in this
@@ -124,14 +155,21 @@ impl RequestHandler {
         let stored_task = self
             .settled_task(&task_id, resolution.continues.or(stored_task))
             .await?;
+        if let Some(stored) = stored_task.as_ref().filter(|t| t.id == task_id) {
+            super::decisions::check_generation(stored, if_generation_match)?;
+        }
         // A decision is checked against the request pending on the task it
         // continues, before anything is claimed; see `crate::approval`. With
         // turn claims a quorum is counted under the claim (`claimed`).
         let count = self.turn_claims.is_none();
-        let gated = self.gate_decision(stored_task.as_ref(), &params.message, call_ctx, count);
-        let mut approval = match Box::pin(gated).await? {
-            quorum::Gated::Pass(approval) => approval,
-            quorum::Gated::Waiting(task) => return Ok(Committed::Waiting(task)),
+        let mut approval = if let Some(msg) = params.message.as_ref() {
+            let gated = self.gate_decision(stored_task.as_ref(), msg, call_ctx, count);
+            match Box::pin(gated).await? {
+                quorum::Gated::Pass(approval) => approval,
+                quorum::Gated::Waiting(task) => return Ok(Committed::Waiting(task)),
+            }
+        } else {
+            None
         };
 
         // Across replicas sharing the store, one turn of a task at a time
@@ -184,7 +222,7 @@ impl RequestHandler {
                 .as_ref()
                 .filter(|stored| create::continues(&task_id, Some(stored)));
             let (lineage, record_lineage) =
-                super::super::lineage::of_turn(&params.message, prior, &context_id)?;
+                super::super::lineage::of_turn_opt(params.message.as_ref(), prior, &context_id)?;
             // A halted tenant, job, or caller takes no new work (`halt`); a halt
             // that lands after this check is caught once the token is registered.
             let caller_id = call_ctx.caller_identity().map(str::to_owned);
@@ -192,11 +230,17 @@ impl RequestHandler {
                 .await?;
             // A lease and a budget are checked before any work; the lease is
             // stored once the turn has its token (`lease`, `budget`).
-            let lease = self.requested_lease(&params.message)?;
+            let lease = match params.message.as_ref() {
+                Some(msg) => self.requested_lease(msg)?,
+                None => None,
+            };
             if lease.is_some() {
                 self.refuse_grant_before_the_drain().await?;
             }
-            let budget = super::super::budget::requested(&params.message, call_ctx.received_at())?;
+            let budget = match params.message.as_ref() {
+                Some(msg) => super::super::budget::requested(msg, call_ctx.received_at())?,
+                None => None,
+            };
             // Under the still-held per-context lock, so it is atomic with the
             // token insert below.
             self.reject_in_flight_send(&task_id).await?;
@@ -206,11 +250,13 @@ impl RequestHandler {
                 context_id = %context_id,
                 "creating task"
             );
+            let has_message = params.message.is_some();
+            let incoming_artifacts = params.artifact_updates.unwrap_or_default();
             let mut task = create::build_initial_task(
                 &task_id,
                 &context_id,
                 stored_task.as_ref(),
-                &params.message,
+                params.message.as_ref(),
             );
             // Only on a new task, which `based_on` below keeps as it is.
             if record_lineage {
@@ -220,6 +266,10 @@ impl RequestHandler {
             let continues = create::continues(&task_id, stored_task.as_ref());
             let known =
                 basis::LeaseRead::under_claim(claim_read_at, stored_task.as_ref(), continues);
+            // Fallback CAS snapshot for stores without an event log (`lease_read == None`).
+            let unclaimed_fallback = (continues && claim.is_none())
+                .then(|| stored_task.clone())
+                .flatten();
             let mut ctx = create::build_request_context(
                 params.message,
                 task_id.clone(),
@@ -235,22 +285,30 @@ impl RequestHandler {
             ctx.budget = budget;
             ctx.lineage = lineage;
             ctx.content_check = content_check;
-            // Where steering messages wait for this turn, when steering is on
-            // (ADR 0036): shared by the context the executor reads and the
-            // turn admission delivers to.
-            let inbox = self
+            // Where live inputs / steering messages wait for this turn: always
+            // allocated (bounded capacity) so a task created on any version or
+            // transport can accept live uplinks or steering messages mid-turn.
+            let capacity = self
                 .steering
-                .map(|config| std::sync::Arc::new(Inbox::new(config.inbox_capacity())));
+                .map_or(super::live::DEFAULT_LIVE_INBOX_CAPACITY, |config| {
+                    config.inbox_capacity()
+                });
+            let inbox = Some(std::sync::Arc::new(Inbox::new(capacity)));
             ctx.inbox.clone_from(&inbox);
+            ctx.turn_checkpoints.clone_from(&self.turn_checkpoints);
             if let Some(config) = params.configuration.as_ref() {
                 ctx = ctx.with_accepted_output_modes(config.accepted_output_modes.clone());
             }
-            let referenced = self.resolve_references(&ctx.message).await?;
+            let referenced = if let Some(msg) = ctx.user_message() {
+                self.resolve_references(msg).await?
+            } else {
+                Vec::new()
+            };
             ctx = ctx.with_referenced_tasks(referenced);
 
             // From here on there is something to release on failure: the queue
             // first, then the token, then the row.
-            let (writer, reader, persistence_rx, lease_read) = self
+            let (writer, mut reader, persistence_rx, lease_read) = self
                 .lease_event_queue(&task_id, use_background, !continues, known)
                 .await?;
             writer.bind_identity(task_id.clone(), ctx.context_id.clone());
@@ -297,15 +355,71 @@ impl RequestHandler {
             // guard rolls back only a new row (see `commit_guard`). The
             // record states a decision the gate admitted, which is as true
             // before the row exists as after.
-            #[cfg(feature = "audit")]
             Box::pin(self.audit_approval(call_ctx, &task_id, ctx.approval.as_ref())).await;
             // A continuation's inline push config is registered here, before
             // its turn is saved; a new task's below (see `save_turn`).
             // Saved as the lease read it, at that read's position (`basis`).
-            let (task, read_at, whole) =
-                basis::based_on(task, lease_read, continues, claim.is_some());
+            let lease_read =
+                lease_read.or_else(|| unclaimed_fallback.map(basis::LeaseRead::without_position));
+            let basis::TaskBasis {
+                mut task,
+                read_at,
+                whole,
+                cas,
+            } = basis::based_on(task, lease_read, continues, claim.is_some());
+            let msg_generation = task.generation_value();
+            let msg_timestamp = task.updated_at.clone();
+            // Apply client-written artifacts onto the freshest task basis
+            // BEFORE persisting anything, so ownership / cap rejections leave
+            // the stored task untouched and release the admitted queue/token.
+            let prior_history = (!whole)
+                .then(|| ctx.stored_task.as_ref().and_then(|s| s.history.as_deref()))
+                .flatten();
+            let stamped_artifacts = match super::user_artifacts::apply_client_artifact_updates(
+                self.executor.as_ref(),
+                &self.limits,
+                &mut task,
+                prior_history,
+                &incoming_artifacts,
+            ) {
+                Ok(stamped) => stamped,
+                Err(err) => {
+                    self.release_admission(&task_id).await;
+                    return Err(err);
+                }
+            };
+            if !stamped_artifacts.is_empty() {
+                ctx = ctx.with_artifact_updates(stamped_artifacts.clone());
+            }
             writer.bind_state(task.status.state, continues);
             let config = params.configuration.as_ref();
+            let expected_generation = continues.then_some(if_generation_match).flatten();
+            // Decide before `save_turn` whether this continuation publishes a
+            // `TaskMessageUpdateEvent` and/or client `TaskArtifactUpdateEvent`s,
+            // so their reserved event-log sequence numbers are written into
+            // `applied_seq` atomically with the turn save.
+            let emit_message_update = continues
+                && has_message
+                && self.should_emit_message_update(&task_id, call_ctx).await;
+            let reserved_msg_seq = emit_message_update.then(|| writer.reserve_persisted_seq());
+            let reserved_art_seqs: Vec<(u64, a2a_protocol_types::events::TaskArtifactUpdateEvent)> =
+                if continues {
+                    stamped_artifacts
+                        .into_iter()
+                        .map(|ev| (writer.reserve_persisted_seq(), ev))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+            let last_reserved_seq = reserved_art_seqs
+                .last()
+                .map(|(seq, _)| *seq)
+                .or(reserved_msg_seq);
+            let write_applied_seq = if self.task_store.supports_event_log() {
+                last_reserved_seq.or(read_at)
+            } else {
+                read_at
+            };
             // Before the save, not after it returns: the row may exist from the
             // moment the store takes the write, and a send dropped while the
             // save is still finishing (an acknowledgement in flight, a sweep
@@ -316,7 +430,17 @@ impl RequestHandler {
             if !continues {
                 guard_ref.created_row();
             }
-            Box::pin(self.save_turn(&task, read_at, config, continues, whole)).await?;
+            Box::pin(self.save_turn(
+                &task,
+                write_applied_seq,
+                config,
+                continues,
+                whole,
+                cas,
+                expected_generation,
+                call_ctx.protocol_version(),
+            ))
+            .await?;
 
             // Boxed, and with every local confined to the helper, so this cold
             // branch does not enlarge the send future for every send — inline it
@@ -329,8 +453,13 @@ impl RequestHandler {
             // send for the same context could find by `find_task_by_context`
             // in the window before the rollback.
             let inline = params.configuration.as_ref().filter(|_| !continues);
-            let registered =
-                Box::pin(self.register_inline_push_config(inline, &task_id, true)).await?;
+            let registered = Box::pin(self.register_inline_push_config(
+                inline,
+                &task_id,
+                true,
+                call_ctx.protocol_version(),
+            ))
+            .await?;
 
             // Promote the idempotency claim from Pending -> Committed only
             // after the task row and inline push config are durably stored
@@ -339,6 +468,70 @@ impl RequestHandler {
             if let Some(ref key) = commit_key {
                 Box::pin(self.commit_send_key(key, &task_id, continues, registered)).await?;
             }
+
+            if let Some(msg_seq) = reserved_msg_seq
+                && let Some(user_msg) = ctx.user_message()
+            {
+                // Deliver a `TaskMessageUpdateEvent` at this message's generation
+                // for live and replaying v1.1 subscribers (filtered out for
+                // v1.0 and 0.x subscribers in `InMemoryQueueReader::read` and
+                // push delivery).
+                let msg_update = a2a_protocol_types::events::StreamResponse::MessageUpdate(
+                    a2a_protocol_types::events::TaskMessageUpdateEvent::new(
+                        task_id.clone(),
+                        ctx.context_id.clone(),
+                        user_msg.clone(),
+                    )
+                    .with_generation(msg_generation)
+                    .with_timestamp(
+                        msg_timestamp.unwrap_or_else(a2a_protocol_types::utc_now_iso8601),
+                    ),
+                );
+                writer
+                    .publish_persisted_event_at(msg_seq, msg_update.clone())
+                    .await;
+                if let Some(log) = self.task_store.event_log() {
+                    let _ = log.append_event(&task_id, msg_seq, &msg_update).await;
+                    if let Some(bus) = self.event_bus.as_deref() {
+                        let _ = bus
+                            .publish(
+                                &crate::store::tenant::TenantContext::partition(),
+                                &task_id,
+                                Some(msg_seq),
+                            )
+                            .await;
+                    }
+                }
+                self.push_lanes.push(&task_id, &msg_update);
+            }
+            for (art_seq, art_ev) in reserved_art_seqs {
+                let art_update = a2a_protocol_types::events::StreamResponse::ArtifactUpdate(art_ev);
+                writer
+                    .publish_persisted_event_at(art_seq, art_update.clone())
+                    .await;
+                if let Some(log) = self.task_store.event_log() {
+                    let _ = log.append_event(&task_id, art_seq, &art_update).await;
+                    if let Some(bus) = self.event_bus.as_deref() {
+                        let _ = bus
+                            .publish(
+                                &crate::store::tenant::TenantContext::partition(),
+                                &task_id,
+                                Some(art_seq),
+                            )
+                            .await;
+                    }
+                }
+                self.push_lanes.push(&task_id, &art_update);
+            }
+            if let Some(last_seq) = last_reserved_seq {
+                reader.starting_after(last_seq);
+            }
+            writer.seed_v1_1_state(
+                task.generation_value(),
+                task.created_at.as_deref(),
+                task.updated_at.as_deref(),
+                task.artifacts.as_deref(),
+            );
 
             // The context lock is released when the guard is dropped after
             // this block, in the same poll: nothing below awaits. From then
@@ -398,5 +591,39 @@ impl RequestHandler {
                 Err(err)
             }
         }
+    }
+
+    /// Whether a continuation turn on `task_id` should emit a
+    /// [`StreamResponse::MessageUpdate`](a2a_protocol_types::events::StreamResponse::MessageUpdate)
+    /// frame into the task's event stream, event log, and push lane.
+    ///
+    /// Pure `A2A-Version: 1.0` continuations with no `v1.1+` live subscribers
+    /// and no `v1.1+` push notification configs skip the frame so `v1.0`
+    /// sequence numbers and event-log capacity remain identical to pre-1.1
+    /// behavior. Whenever the continuation itself negotiated `>= 1.1`, or an
+    /// open stream / push webhook for `task_id` negotiated `>= 1.1`, the frame
+    /// is published and `InMemoryQueueReader` / push delivery still withhold
+    /// it from any `1.0` or `0.x` consumers sharing the same task.
+    async fn should_emit_message_update(
+        &self,
+        task_id: &a2a_protocol_types::task::TaskId,
+        call_ctx: &CallContext,
+    ) -> bool {
+        if call_ctx.protocol_version().supports_message_updates()
+            || self.generation_notifier.has_v11_subscribers(task_id)
+        {
+            return true;
+        }
+        if self.push_sender.is_some()
+            && let Ok(configs) = self.push_config_store.list(task_id.0.as_str()).await
+        {
+            return configs.iter().any(|cfg| {
+                cfg.protocol_version
+                    .as_deref()
+                    .and_then(a2a_protocol_types::ProtocolVersion::parse)
+                    .is_some_and(a2a_protocol_types::ProtocolVersion::supports_message_updates)
+            });
+        }
+        false
     }
 }

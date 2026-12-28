@@ -4,17 +4,12 @@
 #
 # Asserts every vendored copy of the canonical A2A proto is byte-identical.
 #
-# Why copies exist at all: `build.rs` resolves protos relative to
-# CARGO_MANIFEST_DIR, and a published crate can only ship files inside its own
-# directory. Each crate that runs protoc therefore vendors its own tree. That
-# is the standard arrangement and it is fine — as long as something checks the
-# copies still agree.
-#
-# Nothing did. Five copies of a 34 KiB interface definition sat in the tree
-# with no guard, so a fix applied to one and not the others would produce a
-# client and a server that compile cleanly, pass their own tests, and disagree
-# on the wire. That failure is invisible in every gate the project already
-# runs, which is exactly the shape of defect worth a dedicated check.
+# Why copies exist at all: `crates/a2a-protocol-types/proto/` ships inside the
+# published `a2a-protocol-types` crate (for `method.rs` and `proto_schema_sync`
+# schema-parity tests), while `proto/` is the repository-root source of truth
+# that `tools/a2a-codegen` reads to generate both the public domain types and
+# the committed `prost`/`tonic` `lf_a2a_v1.rs` modules. Keeping them checked
+# guarantees the crate-local reference and codegen source never diverge.
 #
 # Exit codes: 0 all copies agree, 1 drift, 2 a copy is missing.
 
@@ -24,20 +19,12 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 cd "$REPO_ROOT"
 
 # The reference copy. `a2a-protocol-types` owns the message types the rest of
-# the workspace re-exports, so its tree is the natural source of truth.
+# the workspace re-exports, so its tree is the crate-local reference copy.
 REFERENCE="crates/a2a-protocol-types/proto"
 
 # Every other tree that must match it, and why it exists.
-#   crates/a2a-protocol-client/proto — tonic client stubs (feature `grpc`)
-#   crates/a2a-protocol-server/proto — tonic server stubs (feature `grpc`)
-#   tck/proto                        — the TCK's own independent codegen, so a
-#                                      conformance verdict does not depend on
-#                                      the implementation's conversion layer
-#   proto                            — repo-root copy kept for external readers
+#   proto — repo-root copy read by `tools/a2a-codegen` and external readers
 COPIES=(
-    "crates/a2a-protocol-client/proto"
-    "crates/a2a-protocol-server/proto"
-    "tck/proto"
     "proto"
 )
 
@@ -82,10 +69,10 @@ for copy in "${COPIES[@]}"; do
     done < <(find "$copy/a2a_v1" -type f -name '*.proto' 2>/dev/null | sort)
 done
 
-# The reference must also be the upstream release it claims to be. Until
+# The reference must also be the upstream revision it claims to be. Until
 # 2026-10-10 nothing checked that: every copy agreed with every other while all
 # six were still A2A v1.0.0's text, five months after v1.0.1 rewrote the tenant
-# comments. `proto/UPSTREAM` records the release; this is the offline half of
+# comments. `proto/UPSTREAM` records the revision; this is the offline half of
 # the check (`check_a2a_proto_upstream.sh` is the online half).
 PIN_FILE="proto/UPSTREAM"
 pinned_sha=$(sed -n 's/^sha256=//p' "$PIN_FILE")
@@ -93,14 +80,12 @@ if [ -z "$pinned_sha" ]; then
     printf 'MISSING  sha256= in %s\n' "$PIN_FILE" >&2
     missing=1
 else
-    for copy in "$REFERENCE/a2a_v1/a2a.proto" docs/implementation/a2a.proto; do
-        actual=$(sha256sum "$copy" | cut -d' ' -f1)
-        if [ "$actual" != "$pinned_sha" ]; then
-            printf 'DRIFT    %s hashes to %s; %s pins %s\n' \
-                "$copy" "$actual" "$PIN_FILE" "$pinned_sha" >&2
-            fail=1
-        fi
-    done
+    actual=$(sha256sum "$REFERENCE/a2a_v1/a2a.proto" | cut -d' ' -f1)
+    if [ "$actual" != "$pinned_sha" ]; then
+        printf 'DRIFT    %s hashes to %s; %s pins %s\n' \
+            "$REFERENCE/a2a_v1/a2a.proto" "$actual" "$PIN_FILE" "$pinned_sha" >&2
+        fail=1
+    fi
 fi
 
 if [ "$missing" -ne 0 ]; then
@@ -111,12 +96,14 @@ fi
 
 if [ "$fail" -ne 0 ]; then
     printf '\ncheck_proto_copies: vendored protos disagree.\n' >&2
-    printf 'These compile independently, so drift here produces a client and a\n' >&2
-    printf 'server that both build, both pass their tests, and disagree on the\n' >&2
-    printf 'wire. Sync every copy from %s.\n' "$REFERENCE" >&2
+    printf 'Sync %s and proto/ so schema-parity tests and tools/a2a-codegen\n' "$REFERENCE" >&2
+    printf 'read the exact same schema, then regenerate committed modules.\n' >&2
     exit 1
 fi
 
+# Keep the nightly alarm covered in offline CI as well.
+bash scripts/ci/test_proto_upstream.sh
+
 printf 'check_proto_copies: %d file(s) x %d cop(ies) — all identical, a2a.proto = %s %s\n' \
     "${#REFERENCE_FILES[@]}" "${#COPIES[@]}" \
-    "$(sed -n 's/^tag=//p' "$PIN_FILE")" "$pinned_sha"
+    "$(sed -n 's/^ref=//p' "$PIN_FILE")" "$pinned_sha"

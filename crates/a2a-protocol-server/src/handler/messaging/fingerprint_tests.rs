@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What the fingerprint of a keyed send covers and leaves out (X4-13).
+//! What the fingerprint of a keyed send covers and leaves out.
 
 use a2a_protocol_types::message::{Message, Part};
 use serde_json::json;
@@ -120,7 +120,8 @@ fn an_absent_configuration_is_an_empty_one() {
 fn the_names_left_out_are_the_configurations_own() {
     let shaped = SendMessageConfiguration::new()
         .with_history_length(0)
-        .with_return_immediately(true);
+        .with_return_immediately(true)
+        .with_task_view(a2a_protocol_types::task::TaskView::Summary);
     let Value::Object(fields) = serde_json::to_value(shaped).expect("serializes") else {
         panic!("a configuration serializes as an object");
     };

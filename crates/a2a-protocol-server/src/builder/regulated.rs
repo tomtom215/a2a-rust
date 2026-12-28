@@ -3,9 +3,9 @@
 
 //! What [`Profile::RegulatedData`](crate::profile::Profile::RegulatedData)
 //! asks of the builder, and the check every declaration of an external control
-//! passes (adversarial review of 2026-11-13).
+//! passes.
 
-use super::RequestHandlerBuilder;
+use super::{RequestHandlerBuilder, TenantIsolation};
 use crate::error::{ServerError, ServerResult};
 use crate::profile::{ExternalControl, ProfileKind};
 
@@ -22,22 +22,6 @@ fn refuse(why: impl Into<String>) -> ServerResult<()> {
         "the regulated-data profile {}",
         why.into()
     )))
-}
-
-/// Without the features, the audit log the profile needs cannot exist.
-// Skipped for the mutation gate only: it builds with every feature, where this
-// function is compiled out, so a mutant here changes nothing it builds and
-// shows as missed. Where it compiles, the mutant that matters is caught: the
-// body replaced with `Ok(())` fails
-// `without_audit_and_encryption_the_profile_names_the_features` (applied by
-// hand with the default features, 2026-11-17). ADR 0006.
-#[cfg(not(all(feature = "audit", feature = "encryption")))]
-#[mutants::skip]
-fn refuse_without_audit_features() -> ServerResult<()> {
-    refuse(
-        "needs an audit log that seals what its records say about people, which \
-         needs the `audit` and `encryption` features: enable both",
-    )
 }
 
 impl RequestHandlerBuilder {
@@ -67,10 +51,8 @@ impl RequestHandlerBuilder {
                  and any caller reaches every task",
             );
         }
-        #[cfg(all(feature = "audit", feature = "encryption"))]
+        self.check_regulated_isolation()?;
         self.check_regulated_audit()?;
-        #[cfg(not(all(feature = "audit", feature = "encryption")))]
-        refuse_without_audit_features()?;
         self.check_regulated_storage()?;
         self.check_regulated_egress()?;
         if let Some(missing) = MUST_DECLARE.iter().find(|c| !self.declared(**c)) {
@@ -84,33 +66,89 @@ impl RequestHandlerBuilder {
         Ok(())
     }
 
+    #[cfg_attr(not(feature = "encryption"), allow(clippy::unused_self))]
+    const fn steering_is_sealed(&self) -> bool {
+        #[cfg(feature = "encryption")]
+        {
+            self.steering_cipher.is_some()
+        }
+        #[cfg(not(feature = "encryption"))]
+        {
+            false
+        }
+    }
+
+    /// Refuses tenant-isolation waivers and unverified tenant resolvers under
+    /// regulated data.
+    fn check_regulated_isolation(&self) -> ServerResult<()> {
+        if self.tenant_isolation == TenantIsolation::SharedAccepted {
+            return refuse(
+                "does not allow accept_unisolated_tenants(): tenants must not share \
+                 unisolated records under regulated data",
+            );
+        }
+        if self.tenant_resolver.is_some() {
+            if !self.tenant_resolver_authorized {
+                return refuse(
+                    "found a tenant resolver that is not declared authorized: use \
+                     with_authorized_tenant_resolver so a client cannot choose another \
+                     tenant's partition",
+                );
+            }
+            if self.caller_isolation == Some(super::CallerIsolation::Shared)
+                && self.task_store.is_none()
+            {
+                return refuse(
+                    "with a tenant resolver and share_tasks_across_callers(), requires an \
+                     explicit tenant-isolating task store (TenantAware*): the default task \
+                     store shares records across all tenants",
+                );
+            }
+            let task_isolates = self
+                .task_store
+                .as_ref()
+                .is_none_or(|s| s.isolates_tenants());
+            let push_isolates = self
+                .push_config_store
+                .as_ref()
+                .is_none_or(|s| s.isolates_tenants());
+            if !(task_isolates && push_isolates) {
+                return refuse(
+                    "with a tenant resolver configured, requires tenant-isolating task and \
+                     push-config stores (TenantAware*)",
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// A required audit log that seals the people its records name.
-    #[cfg(all(feature = "audit", feature = "encryption"))]
     fn check_regulated_audit(&self) -> ServerResult<()> {
         let Some(log) = &self.audit else {
             return refuse("needs an audit log (with_audit)");
         };
-        if !log.is_required() {
+        let meta = log.profile_meta();
+        if !meta.is_required {
             return refuse(
                 "needs a required audit log (AuditLog::require_record(true)): otherwise \
                  a call it cannot record is served unrecorded",
             );
         }
-        if !log.is_private() {
+        if !meta.is_private {
             return refuse(
                 "needs an audit log that seals what records say about people \
                  (AuditLog::with_privacy): otherwise callers and approvers are stored \
                  in the clear and cannot be erased one by one",
             );
         }
-        if log.wal_is_encrypted() == Some(false) {
+        if meta.wal_is_encrypted == Some(false) {
             return refuse(
                 "found an unencrypted disk WAL on the audit log: open it with \
                  AuditWalSpool::open_encrypted (feature `encryption`) so spooled \
                  records are never written to disk in the clear",
             );
         }
-        if log.wal_fails_on_corruption() == Some(false) {
+        if meta.wal_fails_on_corruption == Some(false) {
             return refuse(
                 "found a disk WAL on the audit log with fail_on_corruption disabled: \
                  configure AuditWalConfig::with_fail_on_corruption(true) so corrupt or \
@@ -121,7 +159,7 @@ impl RequestHandlerBuilder {
     }
 
     /// Task, push-config and push-outbox content sealed by the store, or
-    /// declared encrypted at rest (`AUD-P2-05`).
+    /// declared encrypted at rest.
     fn check_regulated_storage(&self) -> ServerResult<()> {
         if self.declared(ExternalControl::EncryptionAtRest) {
             return Ok(());
@@ -141,7 +179,7 @@ impl RequestHandlerBuilder {
             if !store.seals_content() {
                 return refuse(
                     "found a push-config store that does not seal webhook credentials at rest: \
-                     configure with_cipher (PushConfigCipher), or declare \
+                     configure with_cipher (AeadCipher), or declare \
                      ExternalControl::EncryptionAtRest",
                 );
             }
@@ -157,8 +195,29 @@ impl RequestHandlerBuilder {
         {
             return refuse(
                 "found a push outbox that does not seal event payloads at rest: \
-                 configure with_cipher (PushConfigCipher), or declare \
+                 configure with_cipher (AeadCipher), or declare \
                  ExternalControl::EncryptionAtRest",
+            );
+        }
+        if self.steering.is_some() && !self.steering_is_sealed() {
+            return refuse(
+                "found steering enabled without a steering cipher: configure \
+                 with_steering_cipher (feature `encryption`) so cross-replica steering \
+                 messages are never stored in the clear, or declare \
+                 ExternalControl::EncryptionAtRest",
+            );
+        }
+        if self.executor.step_journal_sealed() == Some(false) {
+            return refuse(
+                "found a step journal on the executor that does not seal checkpoints at rest: \
+                 configure ToolLoop::with_journal_cipher (feature `encryption`), or declare \
+                 ExternalControl::EncryptionAtRest",
+            );
+        }
+        if self.executor.delegation_journal_sealed() == Some(false) {
+            return refuse(
+                "found a delegation journal on the executor that does not seal payloads at rest: \
+                 configure a AeadCipher, or declare ExternalControl::EncryptionAtRest",
             );
         }
         Ok(())

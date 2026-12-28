@@ -6,7 +6,7 @@ Exercises the upstream a2a-itk instruction contract — the exact protobuf
 wire format from ``protos/instruction.proto`` — against a locally running
 ``itk-current-agent``, without needing the full ITK cluster or its
 baseline agents. This is the reproducible in-repo counterpart to the
-``.github/workflows/itk.yml`` current-mount run (which drives the real
+``.github/workflows/nightly.yml`` ITK interop run (which drives the real
 upstream harness with the official SDK baselines).
 
 Covers, over every transport (JSONRPC, HTTP+JSON, GRPC): plain and

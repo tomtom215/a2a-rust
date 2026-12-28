@@ -75,9 +75,9 @@ pub mod persistence_operation {
     /// gap shows in the chain only as a missing record, so this is how it
     /// is noticed.
     pub const AUDIT_APPEND: &str = "audit_append";
-    /// Incrementing the shared rate-limit counter (`F-025`).
+    /// Incrementing the shared rate-limit counter.
     pub const RATE_LIMIT_STORE: &str = "rate_limit_store";
-    /// Acquiring a lease from the distributed quota backend (`F-025`).
+    /// Acquiring a lease from the distributed quota backend.
     pub const QUOTA_STORE: &str = "quota_store";
 }
 
@@ -137,14 +137,13 @@ pub mod event_append_error {
     /// The append succeeded, and the log, at its held-events ceiling, dropped
     /// its oldest event though an attached stream still owed it.
     ///
-    /// Unlike the two above, the event was in the log; what is lost is one
-    /// stream's copy of it. Only the two in-memory stores raise this (since
-    /// 2026-10-20): an attached stream holds the events it owes past
-    /// [`max_events_per_task`](crate::store::TaskStoreConfig::max_events_per_task),
+    /// Unlike the two above, the event was in the log; what is lost is one stream's copy of
+    /// it. Only the two in-memory stores raise this: an attached stream holds the events it
+    /// owes past [`max_events_per_task`](crate::store::TaskStoreConfig::max_events_per_task),
     /// up to [`max_held_events_factor`](crate::store::TaskStoreConfig::max_held_events_factor)
-    /// times it. That stream ends with `streamLagged` after what it
-    /// delivered. A non-zero rate is a client reading far slower than its
-    /// task writes, or one that stopped reading and kept its connection.
+    /// times it. That stream ends with `streamLagged` after what it delivered. A non-zero rate
+    /// is a client reading far slower than its task writes, or one that stopped reading and
+    /// kept its connection.
     pub const HOLD_CEILING: &str = "hold_ceiling";
 }
 
@@ -158,7 +157,7 @@ pub mod queue_handoff_error {
 
 /// Why a `SubscribeToTask` stream stopped waiting on a task's event log, as
 /// [`Metrics::on_subscribe_wake`](crate::metrics::Metrics::on_subscribe_wake)
-/// reports it (audit E-F25 (b), ADR 0057).
+/// reports it.
 pub mod subscribe_wake {
     /// The store said an event was appended to the task's log
     /// ([`LogWake::Notified`](crate::store::LogWake::Notified)).
@@ -176,10 +175,10 @@ pub mod subscribe_wake {
     pub const TIMEOUT: &str = "timeout";
 }
 
-/// The control plane's label values (audit H11; ADR 0038 section 4).
+/// The control plane's label values.
 ///
 /// Each set is bounded, so a dashboard can list every value; no task, root,
-/// job or message id is ever one (ADR 0034 section 4).
+/// job or message id is ever one.
 pub mod control {
     /// Why a request was refused before any work, as
     /// [`Metrics::on_refusal`](crate::metrics::Metrics::on_refusal) reports it.
@@ -198,9 +197,9 @@ pub mod control {
         pub const EVENT_LOG: &str = "event_log";
         /// The halt store could not be read.
         pub const HALT_STORE: &str = "halt_store";
-        /// The shared rate-limit counter failed in fail-closed mode (`F-025`).
+        /// The shared rate-limit counter failed in fail-closed mode.
         pub const RATE_LIMIT_STORE: &str = "rate_limit_store";
-        /// The distributed quota backend failed in fail-closed mode (`F-025`).
+        /// The distributed quota backend failed in fail-closed mode.
         pub const QUOTA_STORE: &str = "quota_store";
     }
 
@@ -215,7 +214,7 @@ pub mod control {
         /// Keyed by the tenant alone, on a handler that isolates callers, it
         /// names no task the reaper can find: it may have been granted before
         /// leases were kept under the caller's partition, and it is kept for an
-        /// operator to drain (ADR 0020).
+        /// operator to drain.
         pub const UNRESOLVED: &str = "unresolved";
     }
 
@@ -225,10 +224,10 @@ pub mod control {
         pub const ALL: &str = "all";
         /// One tenant's tasks.
         pub const TENANT: &str = "tenant";
-        /// One task tree, from its root (a job; ADR 0034). The root is not a
-        /// label: it is unbounded.
+        /// One task tree, from its root (a job). The root is not a label: it
+        /// is unbounded.
         pub const ROOT: &str = "root";
-        /// One authenticated caller across all tenants (`AUD-P2-37`). The
+        /// One authenticated caller across all tenants. The
         /// caller identity itself is not a label: it is unbounded.
         pub const CALLER: &str = "caller";
     }
@@ -243,7 +242,7 @@ pub mod control {
 
     /// How a steering message ended, as
     /// [`Metrics::on_steering`](crate::metrics::Metrics::on_steering) reports
-    /// it (ADR 0036). Every value is one message.
+    /// it. Every value is one message.
     pub mod steering {
         /// Put in the inbox of the turn running on this replica.
         pub const DELIVERED: &str = "delivered";

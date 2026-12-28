@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The SQLite outbox's quota (X4-4) on a file two processes' pools share:
-//! recorders at once admit exactly the quota, a row an earlier build wrote
-//! counts its body, and the bound holds across a reopen.
+//! The SQLite outbox's quota on a file two processes' pools share: recorders
+//! at once admit exactly the quota, a row an earlier build wrote counts its
+//! body, and the bound holds across a reopen.
 
 #![cfg(feature = "sqlite")]
 

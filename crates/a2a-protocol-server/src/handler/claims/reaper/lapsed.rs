@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Ends a task parked at `input-required` or `auth-required` whose lease
-//! lapsed (COR-08, E03 R8).
+//! has lapsed.
 //!
 //! A leased turn is watched while it runs (`handler::lease`), and its watcher
 //! stops it once the lease lapses. A turn that parks ends, and its watch with
@@ -46,25 +46,23 @@
 //! is the record that the task is owed an ending. Once the status is stored
 //! the lease is released, and what may still be owed (the ending in the log
 //! and to the webhooks, when the announce failed) is recorded by the claim
-//! the pass keeps for repair, which the abandoned-claim look's
-//! `finish_ended` completes once it is stale, on a claim store that lists
-//! such claims (the SQL ones, `TurnClaimStore::ended_unreleased`). A later
-//! parked pass finds the task finished and does not complete its ending
-//! (ENG07-D9, 2026-11-29, where this paragraph said the lease recorded that
-//! too).
-//! A lease of a task that is running is left to the turn's own watcher, or to
-//! the abandoned-task pass if its replica died. A lease of a task that has
-//! finished, or no longer exists, is kept for [`LEASE_SWEEP_MARGIN`] (an
-//! operator reading the table after an incident still finds it) and then
-//! deleted by the first pass that reads it.
+//! the pass keeps for repair, which the abandoned-claim look's `finish_ended`
+//! completes once it is stale, on a claim store that lists such claims (the
+//! SQL ones, `TurnClaimStore::ended_unreleased`). A later parked pass finds
+//! the task finished and does not complete its ending (where this paragraph
+//! said the lease recorded that too). A lease of a task that is running is
+//! left to the turn's own watcher, or to the abandoned-task pass if its
+//! replica died. A lease of a task that has finished, or no longer exists, is
+//! kept for [`LEASE_SWEEP_MARGIN`] (an operator reading the table after an
+//! incident still finds it) and then deleted by the first pass that reads it.
 //!
-//! Except one keyed by the tenant alone, on a handler that isolates callers,
-//! whose task this pass cannot find: it may be a lease granted before leases
-//! were kept under the partition (2026-11-26), and the task's partition
-//! cannot be read from it. It is kept, and reported on every pass (a warning
-//! and the lease event [`UNRESOLVED`](crate::metrics::control::lease::UNRESOLVED)),
-//! for an operator to drain; the handler's readiness refuses traffic while the
-//! store holds such leases ([`LeaseStore::pre_partition_leases`]).
+//! Except one keyed by the tenant alone, on a handler that isolates callers, whose
+//! task this pass cannot find: it may be a lease granted before leases were kept
+//! under the partition, and the task's partition cannot be read from it. It is
+//! kept, and reported on every pass (a warning and the lease event
+//! [`UNRESOLVED`](crate::metrics::control::lease::UNRESOLVED)), for an operator to
+//! drain; the handler's readiness refuses traffic while the store holds such leases
+//! ([`LeaseStore::pre_partition_leases`]).
 //!
 //! # Every lapsed lease is read in turn
 //!
@@ -109,8 +107,8 @@ pub(super) enum Ending {
     Unresolved,
     /// Not now: a later pass reads it again.
     Later,
-    /// Its canceled status may have been stored: the claim is kept, as for
-    /// an ending not told (FUP-02).
+    /// Its canceled status may have been stored: the claim is kept, as for an
+    /// ending not told.
     Unsettled,
 }
 
@@ -182,8 +180,8 @@ impl Reaper {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// One page of lapsed leases, each with the generation of the grant
-    /// read (R-032), or `None` when the store cannot be read.
+    /// One page of lapsed leases, each with the generation of the grant read,
+    /// or `None` when the store cannot be read.
     async fn list_lapsed(
         &self,
         leases: &dyn LeaseStore,
@@ -217,7 +215,7 @@ impl Reaper {
     /// Ends `lease`'s task if it is parked; deletes the row if nothing is
     /// owed to it and it is past the margin; reports it if it cannot tell.
     /// Each change is fenced by the grant read, `lease`'s deadline and
-    /// `generation`: a grant made since is left as it is (R-032).
+    /// `generation`: a grant made since is left as it is.
     async fn read_one(
         &self,
         claims: &Arc<TurnClaims>,
@@ -226,8 +224,8 @@ impl Reaper {
         lease: &LapsedLease,
         generation: Option<u64>,
     ) {
-        // A turn here runs the task: its watcher stops it.
-        if claims.holds_task(&lease.task_id) {
+        // A turn here runs the task in this partition: its watcher stops it.
+        if claims.holds_task(&lease.tenant, &lease.task_id) {
             return;
         }
         match self.end_parked(claims, leases, lease, generation).await {

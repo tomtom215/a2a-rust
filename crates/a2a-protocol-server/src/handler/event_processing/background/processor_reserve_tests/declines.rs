@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! When no reservation is made (ADR 0037, audit H14): for an event the state machine never pushes, against a task store with no event log to settle from, and for an ending that is not terminal or has no task store to settle it by; the rig and helpers are `processor_reserve_tests`'s.
+//! When no reservation is made: for an event the state machine never pushes, against a task
+//! store with no event log to settle from, and for an ending that is not terminal or has no
+//! task store to settle it by; the rig and helpers are `processor_reserve_tests`'s.
 
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
 use a2a_protocol_types::message::Message;

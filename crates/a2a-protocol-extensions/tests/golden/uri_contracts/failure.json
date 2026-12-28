@@ -11,6 +11,7 @@
       "-32007": "invalid-request",
       "-32008": "invalid-request",
       "-32009": "invalid-request",
+      "-32010": "invalid-request",
       "-32600": "invalid-request",
       "-32601": "invalid-request",
       "-32602": "invalid-request",

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+//! Hardening tests for core server components: stores, event queues,
+//! interceptors, builder, and concurrency.
+//!
+//! This module provides shared helpers and re-exports used by all submodules.
+
+mod builder;
+mod concurrency;
+mod event_queue;
+mod interceptor_chain;
+mod push_config_store;
+mod task_store;
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use a2a_protocol_types::error::{A2aError, A2aResult};
+use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
+use a2a_protocol_types::message::{Message, MessageId, MessageRole, Part};
+use a2a_protocol_types::params::{ListTasksParams, MessageSendParams};
+use a2a_protocol_types::push::TaskPushNotificationConfig;
+use a2a_protocol_types::responses::SendMessageResponse;
+use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
+
+use a2a_protocol_server::builder::RequestHandlerBuilder;
+use a2a_protocol_server::call_context::CallContext;
+use a2a_protocol_server::executor::AgentExecutor;
+use a2a_protocol_server::handler::SendMessageResult;
+use a2a_protocol_server::interceptor::{ServerInterceptor, ServerInterceptorChain};
+use a2a_protocol_server::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
+use a2a_protocol_server::request_context::RequestContext;
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskRepository as _, TaskStoreConfig};
+use a2a_protocol_server::streaming::{EventQueueManager, EventQueueReader, EventQueueWriter};
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+fn make_task(id: &str, ctx: &str, state: TaskState) -> Task {
+    Task::new(TaskId::new(id), ContextId::new(ctx), TaskStatus::new(state))
+}
+
+fn make_message(text: &str) -> Message {
+    Message::new(
+        MessageId::new("msg-1"),
+        MessageRole::User,
+        vec![Part::text(text)],
+    )
+}
+
+fn make_send_params(text: &str) -> MessageSendParams {
+    MessageSendParams::new(make_message(text))
+}
+
+/// An executor that completes immediately with a Completed status.
+struct QuickExecutor;
+
+impl AgentExecutor for QuickExecutor {
+    fn execute<'a>(
+        &'a self,
+        ctx: &'a RequestContext,
+        queue: &'a dyn EventQueueWriter,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move {
+            queue
+                .write(StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+                    ctx.task_id.clone(),
+                    ctx.context_id.clone(),
+                    TaskStatus::new(TaskState::Working),
+                )))
+                .await?;
+            queue
+                .write(StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+                    ctx.task_id.clone(),
+                    ctx.context_id.clone(),
+                    TaskStatus::new(TaskState::Completed),
+                )))
+                .await?;
+            Ok(())
+        })
+    }
+}
+
+/// A no-op push sender for testing.
+struct MockPushSender;
+
+impl PushSender for MockPushSender {
+    fn send<'a>(
+        &'a self,
+        _url: &'a str,
+        _event: &'a StreamResponse,
+        _config: &'a TaskPushNotificationConfig,
+    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
+        Box::pin(async move { Ok(()) })
+    }
+}

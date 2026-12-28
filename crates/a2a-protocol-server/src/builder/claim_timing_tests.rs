@@ -4,7 +4,7 @@
 //! The turn-claim timing `build()` accepts: a time to live of at least
 //! `MIN_TURN_CLAIM_TTL` and a renewal more than zero and at most a third of
 //! it, refused with a configuration error, never a panic, however large the
-//! values (ENG-11, 2026-11-27 packet).
+//! values (2026-11-27 packet).
 
 use std::time::Duration;
 

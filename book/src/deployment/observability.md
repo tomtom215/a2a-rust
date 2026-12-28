@@ -17,7 +17,7 @@ error where each signal goes or that nothing is exported.
 
 If you see no metrics, the answer is almost always the
 [quick start](#quick-start-pick-your-deployment) below or
-[Debugging telemetry](./observability/debugging.md).
+[Debugging telemetry](./observability/alerts.md#debugging-telemetry).
 
 <figure class="diagram">
 <a href="../images/diagrams/obs-pipeline.light.svg"><img class="diagram-light" src="../images/diagrams/obs-pipeline.light.svg" alt="The SDK records into Telemetry in your agent, which exports over OTLP to a Collector that sends metrics to Prometheus, traces to Tempo and logs to Loki, all read by Grafana; instead of the Collector it can print to the console, serve /metrics on 9464, push OTLP straight to Prometheus, or send traces to Langfuse."></a>
@@ -29,27 +29,19 @@ If you see no metrics, the answer is almost always the
 
 | You want to | Read |
 |---|---|
-| Turn telemetry on for your environment: laptop, Docker, Kubernetes | [Quick start by environment](./observability/quick-start.md) |
-| See every signal end to end on your machine, with dashboards | [Walkthrough: the local stack](./observability/walkthrough.md) |
-| Configure `Telemetry` in code: features, builder, subscriber, shutdown | [Configuring `Telemetry`](./observability/telemetry.md) |
-| Look up an `OTEL_*` variable, its builder method and which one wins | [Environment variables](./observability/environment.md) |
-| Name the service and tell replicas apart | [Resource attributes](./observability/resource.md) |
-| Export through a proxy, to a private CA, or compressed | [TLS, proxies and compression](./observability/tls-proxies.md) |
-| Get the metrics into Prometheus, by scrape or by push | [Prometheus](./observability/prometheus.md) |
-| Know a metric's attributes, label values, buckets or Prometheus name | [Metrics reference](./observability/metrics.md) |
-| Know what a span is called and what it carries | [Spans reference](./observability/spans.md) |
-| Follow one request across several agents | [Distributed tracing across agents](./observability/trace-context.md) |
-| Export logs, filter them, link them to traces | [Logs](./observability/logs.md) |
-| Use the shipped Grafana dashboards, alerts and recording rules | [Dashboards, alerts and recording rules](./observability/dashboards.md) |
-| Find out why nothing arrives | [Debugging telemetry](./observability/debugging.md) |
-| Send traces to Langfuse | [Langfuse](./langfuse.md) |
+| Turn telemetry on locally, walk through the Docker stack, or deploy on Kubernetes | [Quick start, local stack & Kubernetes](./observability/quick-start.md) |
+| Configure `Telemetry`, `OTEL_*` env vars, resource attributes, TLS/proxies, Prometheus, or Langfuse | [Telemetry, environment & exporters](./observability/telemetry.md) |
+| Look up a metric's attributes, label values, buckets, or Prometheus name | [Metrics reference](./observability/metrics.md) |
+| Inspect span names/attributes, W3C distributed trace propagation, and structured logs | [Spans, trace context & logs](./observability/spans.md) |
+| Use the shipped Grafana dashboards and Prometheus recording rules | [Dashboards & recording rules](./observability/dashboards.md) |
+| Understand alert runbooks or debug missing telemetry | [Alerts, runbooks & debugging](./observability/alerts.md) |
 
 ## Quick start: pick your deployment
 
 The code is the same everywhere; the environment changes. Enable the opt-in
 `otlp` feature (`a2a-protocol-sdk = { version = "0.17", features = ["otlp"] }`,
 or depend directly on `a2a-protocol-telemetry = "0.17"` in a client-only binary)
-and initialize `Telemetry` as `hello-agent` does:
+and initialize `Telemetry` at startup (as `deploy-agent` and `examples/harness` do):
 
 ```rust,no_run
 use a2a_protocol_sdk::prelude::*;
@@ -134,7 +126,7 @@ provisioned.
 
 [Dashboards, alerts and recording rules](./observability/dashboards.md)
 describes every panel, every alert and what it means when it fires, and every
-recording rule; [Walkthrough: the local stack](./observability/walkthrough.md)
+recording rule; [Walkthrough: the local stack](./observability/quick-start.md#walkthrough-the-local-stack)
 takes you from `docker compose up` to a dashboard with data, a trace in Tempo
 and the log lines written inside it.
 

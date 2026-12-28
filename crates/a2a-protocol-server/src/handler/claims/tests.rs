@@ -81,8 +81,7 @@ fn a_cancel_asked_for_elsewhere_fires_the_executors_token() {
 }
 
 /// A claim taken over also marks its turn as no longer owning the task, so
-/// that the turn's end does not release a lease the new owner may hold
-/// (ENG07-D8).
+/// that the turn's end does not release a lease the new owner may hold.
 #[test]
 fn a_claim_missing_from_the_renewal_was_lost_and_stops_its_executor() {
     let claims = claims();
@@ -200,7 +199,7 @@ async fn a_dropped_claim_is_released() {
 }
 
 /// A turn that left its task's ending owed keeps its claim's row for the
-/// reaper, and stops renewing it (N05, N06).
+/// reaper, and stops renewing it.
 #[tokio::test]
 async fn a_claim_kept_for_repair_is_not_released_and_not_renewed() {
     let store = Arc::new(InMemoryTurnClaims::new());
@@ -362,7 +361,7 @@ async fn a_send_waiting_on_another_replica_backs_off() {
         )
         .await;
     assert!(
-        refused.is_err(),
+        matches!(refused, Ok(Waited::Busy)),
         "the turn is never granted, so the wait ends refused"
     );
     let attempts = attempts.load(std::sync::atomic::Ordering::SeqCst);

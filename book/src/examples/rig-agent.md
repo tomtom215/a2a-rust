@@ -51,11 +51,11 @@ round is the case that still works when the loop is written wrong.
 ```bash
 # Hosted OpenAI:
 export OPENAI_API_KEY=sk-...
-RIG_MODEL=gpt-4o-mini cargo run -p rig-a2a-agent   # RIG_MODEL defaults to qwen3:1.7b
+RIG_MODEL=gpt-4o-mini cargo run --manifest-path examples/rig-agent/Cargo.toml   # RIG_MODEL defaults to qwen3:1.7b
 
 # Fully local: any OpenAI-compatible server (llama-server, vLLM, Ollama)
 export OPENAI_BASE_URL=http://127.0.0.1:11434/v1
-RIG_MODEL=qwen3:1.7b cargo run -p rig-a2a-agent
+RIG_MODEL=qwen3:1.7b cargo run --manifest-path examples/rig-agent/Cargo.toml
 ```
 
 With `OPENAI_API_KEY` unset the example uses the placeholder `local`, which
@@ -81,7 +81,7 @@ curl -L -o model.gguf \
   -c 8192 --reasoning off &   # direct answers, no thinking preamble; 8K context bounds memory
 
 export OPENAI_BASE_URL=http://127.0.0.1:11434/v1
-RIG_MODEL=qwen3:1.7b A2A_BIND_ADDR=127.0.0.1:8080 cargo run -p rig-a2a-agent
+RIG_MODEL=qwen3:1.7b A2A_BIND_ADDR=127.0.0.1:8080 cargo run --manifest-path examples/rig-agent/Cargo.toml
 ```
 
 In a container, bind every address and say where callers reach it:
@@ -121,8 +121,8 @@ reply, so the protocol surface is measured either way.
 
 **Server mode** starts when `A2A_BIND_ADDR` is set, serves JSON-RPC there until
 Ctrl+C, and has the failure semantics below. It passes the in-repo TCK: 21/21
-graded checks, 1 not applicable, on the JSON-RPC binding, gated by `tck.yml`'s
-`tck-example-agents` job on every push and pull request with no model
+graded checks, 1 not applicable, on the JSON-RPC binding, verified in CI
+(`ci.yml`) on every push and pull request with no model
 configured. It permits push-notification webhooks on loopback and private
 addresses (`allow_private_urls`), so it is a local test server, not a
 deployment template; [Genai Agent](./genai-agent.md)'s server mode shows the

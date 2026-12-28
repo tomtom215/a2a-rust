@@ -55,7 +55,7 @@ pub struct PendingSteering {
 }
 
 /// An abandoned task atomically selected and claimed for reaping by
-/// [`TurnClaimStore::take_abandoned_batch`](super::TurnClaimStore::take_abandoned_batch) (`F-011`).
+/// [`TurnClaimStore::take_abandoned_batch`](super::TurnClaimStore::take_abandoned_batch).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClaimedAbandoned {

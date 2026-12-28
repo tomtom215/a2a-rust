@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+[package]
+name        = "a2a-tool-loop"
+version     = "0.17.0"
+description = "Bounded LLM tool-calling loop, OpenAI-compatible chat model, durable step journals, and GenAI telemetry for A2A agents"
+readme      = "README.md"
+
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+homepage.workspace     = true
+documentation          = "https://docs.rs/a2a-tool-loop"
+keywords               = ["a2a", "agent2agent", "agent", "llm", "tools"]
+categories             = ["web-programming", "asynchronous"]
+
+[features]
+default = ["crypto-aws-lc-rs", "tls-rustls", "tracing", "otel"]
+## Select `aws-lc-rs` as the cryptographic backend (default).
+crypto-aws-lc-rs = [
+    "a2a-protocol-types/crypto-aws-lc-rs",
+    "a2a-protocol-server/crypto-aws-lc-rs",
+    "a2a-audit?/crypto-aws-lc-rs",
+]
+## Opt-in `ring` fallback cryptographic backend (no `aws-lc-rs` dependency).
+crypto-ring = [
+    "a2a-protocol-types/crypto-ring",
+    "a2a-protocol-server/crypto-ring",
+    "a2a-audit?/crypto-ring",
+]
+## Enable HTTPS delivery to chat-completion endpoints via rustls.
+tls-rustls = ["crypto-aws-lc-rs", "dep:rustls", "a2a-protocol-server/tls-rustls"]
+## Structured logging via `tracing`.
+tracing = ["dep:tracing", "a2a-protocol-server/tracing", "a2a-audit?/tracing"]
+## OpenTelemetry GenAI semantic-convention spans and metrics.
+otel = ["tracing", "dep:opentelemetry", "a2a-protocol-server/otel"]
+## Encryption at rest for persisted step-journal checkpoints.
+encryption = ["crypto-aws-lc-rs", "a2a-protocol-server/encryption", "a2a-audit?/encryption"]
+## Audit-trail integration (`AuditedPolicy` and GDPR `CallerStepJournal` adapter)
+## using the default `aws-lc-rs` backend.
+audit = ["dep:a2a-audit", "a2a-audit/crypto-aws-lc-rs"]
+## Audit-trail integration using the opt-in `ring` backend with no `aws-lc-rs` dependency.
+audit-ring = ["dep:a2a-audit", "a2a-audit/crypto-ring", "crypto-ring"]
+## SQLite-backed step journal via `sqlx` (links SQLite only).
+sqlite = ["dep:sqlx", "sqlx/sqlite", "a2a-protocol-server/sqlite", "a2a-audit?/sqlite"]
+## PostgreSQL-backed step journal via `sqlx` (links PostgreSQL only).
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/json", "sqlx/tls-rustls-aws-lc-rs", "a2a-protocol-server/postgres", "a2a-audit?/postgres"]
+
+[dependencies]
+a2a-protocol-types      = { version = "0.17.0", path = "../a2a-protocol-types" }
+a2a-protocol-extensions = { version = "0.17.0", path = "../a2a-protocol-extensions" }
+a2a-protocol-server     = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false }
+a2a-audit               = { version = "0.17.0", path = "../a2a-audit", default-features = false, optional = true }
+hmac                    = "0.13"
+sha2                    = "0.11"
+base64                  = "0.23"
+bytes                   = "1.11.1"
+http-body-util          = { workspace = true }
+httpdate                = ">=1.0.3, <2"
+hyper                   = { workspace = true }
+opentelemetry           = { version = "0.33", optional = true }
+rustls                  = { version = ">=0.23.46, <0.24", optional = true, default-features = false, features = ["std", "tls12"] }
+serde                   = { workspace = true }
+serde_json              = { workspace = true }
+sqlx                    = { workspace = true, optional = true }
+tokio                   = { workspace = true }
+tokio-util              = { version = ">=0.7, <0.8" }
+tracing                 = { workspace = true, optional = true }
+uuid                    = { workspace = true }
+zeroize                 = { version = ">=1.8, <2", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+a2a-protocol-server = { version = "0.17.0", path = "../a2a-protocol-server", default-features = false, features = ["conformance"] }
+opentelemetry_sdk   = { version = "0.33", features = ["metrics", "trace", "logs", "experimental_metrics_custom_reader"] }
+sqlx               = { workspace = true, features = ["sqlite"] }
+tokio              = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time", "test-util"] }
+tracing-subscriber = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

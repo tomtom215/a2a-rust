@@ -360,10 +360,8 @@ async fn server_only(bind_addr: &str) {
             .with_interceptor(
                 a2a_protocol_server::ApiKeyAuthInterceptor::new([key]).with_header("X-API-Key"),
             )
-            .with_task_store(a2a_protocol_server::store::TenantAwareInMemoryTaskStore::new())
-            .with_push_config_store(
-                a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore::new(),
-            );
+            .with_task_store(a2a_protocol_server::store::InMemoryTaskStore::new())
+            .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new());
     } else {
         builder = builder
             .with_push_config_store(a2a_protocol_server::push::InMemoryPushConfigStore::new());

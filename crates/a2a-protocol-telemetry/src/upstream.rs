@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Variables the upstream crates read for themselves, checked here so a value
-//! they ignore is said out loud (audit NEW-c-3).
+//! they ignore is said out loud.
 //!
 //! `opentelemetry_sdk` 0.33.1 reads `OTEL_TRACES_SAMPLER` and
 //! `OTEL_TRACES_SAMPLER_ARG` when the tracer provider is built
@@ -122,8 +122,8 @@ pub fn note_temporality(env: &Env, notes: &Notes) {
 /// specification's default, or `always_on`), but `opentelemetry_sdk` 0.33.1
 /// records none — every data point is built with `exemplars: vec![]` and the
 /// variable is not read — so a value that asks for them is noted rather than
-/// silently having no effect (ADR 0038, "What is not built"; audit C-05).
-/// `always_off`, which is what happens anyway, is not noted.
+/// silently having no effect ("What is not built"). `always_off`, which is
+/// what happens anyway, is not noted.
 pub fn note_exemplar_filter(env: &Env, notes: &Notes) {
     const VAR: &str = "OTEL_METRICS_EXEMPLAR_FILTER";
     if let Some(value) = env(VAR)

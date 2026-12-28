@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215) -->
 
-# The `a2a` command-line client
+# The `a2a-rust-cli` command-line client
 
-`a2a` talks to an A2A agent from a shell: fetch its agent card, send a
+`a2a-rust-cli` talks to an A2A agent from a shell: fetch its agent card, send a
 message, follow a stream, get, cancel, subscribe to or list tasks, and operate
 the admin control plane (`halt`, `resume`, `leases`). It also signs and
 verifies agent cards and verifies an exported audit chain, with no agent
@@ -21,15 +21,15 @@ has a full recorded session).
 
 ## Install
 
-`a2a` is not on crates.io (`publish = false`); build it from a checkout of
-this repository. Its version is the SDK release's, so `a2a --version` says
+`a2a-rust-cli` is not on crates.io (`publish = false`); build it from a checkout of
+this repository. Its version is the SDK release's, so `a2a-rust-cli --version` says
 which release it was built from.
 
 ```bash
-# Install the `a2a` binary into ~/.cargo/bin
+# Install the `a2a-rust-cli` binary into ~/.cargo/bin
 cargo install --path tools/a2a-cli
 
-# Or build it in the workspace: target/release/a2a
+# Or build it in the workspace: target/release/a2a-rust-cli
 cargo build -p a2a-cli --release
 
 # Or run it without installing
@@ -37,7 +37,7 @@ cargo run -p a2a-cli -- --help
 ```
 
 No package manager carries it yet. `release.yml` has a `cli-binaries` job that
-builds `a2a` for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
+builds `a2a-rust-cli` for `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
 `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`, each archive with a
 `.sha256` file and SLSA build provenance, and attaches them to the GitHub
 release; it runs only when the maintainer sets the repository variable
@@ -53,8 +53,8 @@ Against `examples/echo-agent` on port 3111, from the recorded session in the
 README (ids are whatever the agent generated):
 
 ```bash
-a2a card http://127.0.0.1:3111
-a2a send http://127.0.0.1:3111 "hello from the command line"
+a2a-rust-cli card http://127.0.0.1:3111
+a2a-rust-cli send http://127.0.0.1:3111 "hello from the command line"
 ```
 
 ```text
@@ -83,7 +83,7 @@ a2a send http://127.0.0.1:3111 "hello from the command line"
 the terminal event:
 
 ```bash
-a2a stream http://127.0.0.1:3111 "stream me"
+a2a-rust-cli stream http://127.0.0.1:3111 "stream me"
 ```
 
 ```text
@@ -97,13 +97,13 @@ a2a stream http://127.0.0.1:3111 "stream me"
 
 | Command | A2A method | Prints |
 |---|---|---|
-| `a2a card <URL>` | Agent card discovery: `GET <URL>/.well-known/agent-card.json`; a `<URL>` that ends in `agent-card.json` is fetched as it is | The card |
-| `a2a send <URL> <TEXT> [--context-id ID] [--task-id ID] [--no-wait]` | `SendMessage`, with one text part and a fresh message id | `{"task": …}` or `{"message": …}` |
-| `a2a stream <URL> <TEXT> [--context-id ID] [--task-id ID]` | `SendStreamingMessage` | One JSON object per line, until the terminal event |
-| `a2a task get <URL> <TASK-ID>` | `GetTask` | The task |
-| `a2a task cancel <URL> <TASK-ID>` | `CancelTask` | The task after cancellation |
-| `a2a task list <URL> [--context-id ID] [--page-size N] [--page-token T]` | `ListTasks` | One page: `tasks`, `nextPageToken`, `pageSize`, `totalSize` |
-| `a2a task subscribe <URL> <TASK-ID> [--from EVENT-ID]` | `SubscribeToTask` | One JSON event per line, until the task ends or parks (input-required, auth-required). `--from` replays the events after that SSE id first; a stream cut short fails naming the id to resume from. A task that has ended is refused by the agent, exit 1 |
+| `a2a-rust-cli card <URL>` | Agent card discovery: `GET <URL>/.well-known/agent-card.json`; a `<URL>` that ends in `agent-card.json` is fetched as it is | The card |
+| `a2a-rust-cli send <URL> <TEXT> [--context-id ID] [--task-id ID] [--no-wait]` | `SendMessage`, with one text part and a fresh message id | `{"task": …}` or `{"message": …}` |
+| `a2a-rust-cli stream <URL> <TEXT> [--context-id ID] [--task-id ID]` | `SendStreamingMessage` | One JSON object per line, until the terminal event |
+| `a2a-rust-cli task get <URL> <TASK-ID>` | `GetTask` | The task |
+| `a2a-rust-cli task cancel <URL> <TASK-ID>` | `CancelTask` | The task after cancellation |
+| `a2a-rust-cli task list <URL> [--context-id ID] [--page-size N] [--page-token T]` | `ListTasks` | One page: `tasks`, `nextPageToken`, `pageSize`, `totalSize` |
+| `a2a-rust-cli task subscribe <URL> <TASK-ID> [--from EVENT-ID]` | `SubscribeToTask` | One JSON event per line, until the task ends or parks (input-required, auth-required). `--from` replays the events after that SSE id first; a stream cut short fails naming the id to resume from. A task that has ended is refused by the agent, exit 1 |
 
 - `--context-id` continues a conversation; `--task-id` addresses an existing
   task, for example one waiting in `input-required`.
@@ -117,9 +117,9 @@ a2a stream http://127.0.0.1:3111 "stream me"
 - `task list` without `--page-size` takes the agent's default. Pass
   `--page-token` with the previous page's `nextPageToken` to read the next.
 
-`a2a card <URL>` honours `--header`, `--header-env`, `--timeout`, and the TLS
+`a2a-rust-cli card <URL>` honours `--header`, `--header-env`, `--timeout`, and the TLS
 flags (`--cacert`, `--client-cert`, `--client-key`), just like card discovery
-on the other commands and `a2a card verify`.
+on the other commands and `a2a-rust-cli card verify`.
 
 ## Admin control-plane commands
 
@@ -129,10 +129,10 @@ Operate an agent's authenticated admin control plane over HTTP (`/admin/v1/halts
 
 | Command | Endpoint / RPC | Prints |
 |---|---|---|
-| `a2a halt <URL> --reason <TEXT> [--root <ROOT_ID>] [--by <ACTOR>] [--tenant <ID>]` | `POST /admin/v1/halts` | The created halt action response. Without `--tenant` or `--root`, halts the whole server; with `--tenant`, halts that tenant; with `--root` (optionally scoped by `--tenant`), halts one delegation root. |
-| `a2a halt <URL> --list` | `GET /admin/v1/halts` | Active halts (`--list` cannot be combined with `--reason`, `--root`, or `--by`). |
-| `a2a resume <URL> [--root <ROOT_ID>] [--by <ACTOR>] [--tenant <ID>]` | `DELETE /admin/v1/halts` | The lifted halt response for the matching scope. |
-| `a2a leases <URL> [--limit <N>] [--tenant <ID>]` | `GET /admin/v1/leases` | Active and lapsed task leases (`--limit` must be at least 1). |
+| `a2a-rust-cli halt <URL> --reason <TEXT> [--root <ROOT_ID>] [--by <ACTOR>] [--tenant <ID>]` | `POST /admin/v1/halts` | The created halt action response. Without `--tenant` or `--root`, halts the whole server; with `--tenant`, halts that tenant; with `--root` (optionally scoped by `--tenant`), halts one delegation root. |
+| `a2a-rust-cli halt <URL> --list` | `GET /admin/v1/halts` | Active halts (`--list` cannot be combined with `--reason`, `--root`, or `--by`). |
+| `a2a-rust-cli resume <URL> [--root <ROOT_ID>] [--by <ACTOR>] [--tenant <ID>]` | `DELETE /admin/v1/halts` | The lifted halt response for the matching scope. |
+| `a2a-rust-cli leases <URL> [--limit <N>] [--tenant <ID>]` | `GET /admin/v1/leases` | Active and lapsed task leases (`--limit` must be at least 1). |
 
 Admin endpoints require authentication on the server. Prefer passing admin
 credentials from the environment with `--header-env` over `https://` (or over
@@ -144,15 +144,15 @@ gRPC TLS with `--binding grpc`). Admin commands honour `--timeout`, `--header`
 export ADMIN_AUTH="Bearer $OPERATOR_TOKEN"
 
 # Halt a single tenant during an incident, then inspect active halts
-a2a halt https://agent.example.com --tenant acme --reason "runaway tool loop" \
+a2a-rust-cli halt https://agent.example.com --tenant acme --reason "runaway tool loop" \
   --header-env Authorization=ADMIN_AUTH
-a2a halt https://agent.example.com --list \
+a2a-rust-cli halt https://agent.example.com --list \
   --header-env Authorization=ADMIN_AUTH
 
 # Inspect active leases and resume the tenant once mitigated
-a2a leases https://agent.example.com --tenant acme --limit 50 \
+a2a-rust-cli leases https://agent.example.com --tenant acme --limit 50 \
   --header-env Authorization=ADMIN_AUTH
-a2a resume https://agent.example.com --tenant acme \
+a2a-rust-cli resume https://agent.example.com --tenant acme \
   --header-env Authorization=ADMIN_AUTH
 ```
 
@@ -163,20 +163,20 @@ not hold, so a script can gate on it.
 
 | Command | Does |
 |---|---|
-| `a2a card sign <CARD> --key <DER> --alg es256\|eddsa --kid <KID>` | Signs the card file and prints it with the signature added. The key is PKCS#8 DER (`openssl pkcs8 -topk8 -nocrypt -outform DER`); `--kid` is the key id the JWK Set names it by. |
-| `a2a card verify <CARD> --jwks <JWKS>` | Checks the card's signatures against a JWK Set and prints `{"verified": true, "signatures": N}`, or exits 1. `CARD` is an agent URL (fetched as `a2a card` does) or a file. `JWKS` is an `https://` URL you trust, or a file; never the card's own `jku`, which is unverified until a signature is. |
-| `a2a audit verify <RECORDS> [--checkpoints FILE] [--keys JWKS]` | Verifies an exported audit chain: hashes, order, anchors and signed checkpoints. `RECORDS` is a JSON array in `seq` order (`AuditLog::export`), `--checkpoints` a JSON array (`AuditStore::checkpoints`), `--keys` the public keys you trust to have signed checkpoints. Exits 1 unless the chain is intact. |
+| `a2a-rust-cli card sign <CARD> --key <DER> --alg es256\|eddsa --kid <KID>` | Signs the card file and prints it with the signature added. The key is PKCS#8 DER (`openssl pkcs8 -topk8 -nocrypt -outform DER`); `--kid` is the key id the JWK Set names it by. |
+| `a2a-rust-cli card verify <CARD> --jwks <JWKS>` | Checks the card's signatures against a JWK Set and prints `{"verified": true, "signatures": N}`, or exits 1. `CARD` is an agent URL (fetched as `a2a-rust-cli card` does) or a file. `JWKS` is an `https://` URL you trust, or a file; never the card's own `jku`, which is unverified until a signature is. |
+| `a2a-rust-cli audit verify <RECORDS> [--checkpoints FILE] [--keys JWKS]` | Verifies an exported audit chain: hashes, order, anchors and signed checkpoints. `RECORDS` is a JSON array in `seq` order (`AuditLog::export`), `--checkpoints` a JSON array (`AuditStore::checkpoints`), `--keys` the public keys you trust to have signed checkpoints. Exits 1 unless the chain is intact. |
 
 The `audit verify` report carries `chain`, `records`, `range`, `anchoredAt`,
 `checkpointsVerified`, `signedThrough`, `unsignedTail` (records no checkpoint
 covers), `intact` and `failure` (`seq` and `reason`, or `null`).
-[Audit Trail](../deployment/audit.md) says how to export a chain and what each
-check proves; [Provenance and Signatures](../deployment/provenance.md) covers
+[Audit Trail](../compliance/audit.md) says how to export a chain and what each
+check proves; [Provenance and Signatures](../compliance/provenance.md) covers
 card signing.
 
 ## How the binding is chosen
 
-Without `--binding`, `a2a` fetches the agent card from
+Without `--binding`, `a2a-rust-cli` fetches the agent card from
 `<URL>/.well-known/agent-card.json` and chooses the binding the way
 `ClientBuilder::from_card` does: the first interface the card lists that the
 client supports (spec §8.3.2). It then calls the URL the card gives for that
@@ -189,7 +189,7 @@ and `host:port` or `http(s)://` for `grpc`. Use it for an agent that publishes
 no card, or to test one binding of an agent that serves several:
 
 ```bash
-a2a send http://127.0.0.1:3111 "over rest" --binding rest
+a2a-rust-cli send http://127.0.0.1:3111 "over rest" --binding rest
 ```
 
 All four bindings are built into the binary.
@@ -201,8 +201,8 @@ Accepted before or after the command.
 | Flag | Meaning |
 |---|---|
 | `--binding jsonrpc\|rest\|grpc\|websocket` | Skip discovery and speak this binding to `<URL>` (above). For admin commands (`halt`, `resume`, `leases`), `--binding grpc` selects `a2a.admin.v1.AdminService` over gRPC instead of HTTP. |
-| `--timeout <SECS>` | Per-request timeout for unary calls, `--no-wait` sends, admin commands, and establishing a stream. Default `30`; `0` is refused. The TCP connect timeout stays at the library's 10 s unless this is shorter. Blocking `a2a send` waits up to `--send-timeout`, not `--timeout`. |
-| `--send-timeout <SECS>` | How long blocking `a2a send` (without `--no-wait`) waits for the agent to finish its turn. Default `600` (10 minutes); `0` is refused. |
+| `--timeout <SECS>` | Per-request timeout for unary calls, `--no-wait` sends, admin commands, and establishing a stream. Default `30`; `0` is refused. The TCP connect timeout stays at the library's 10 s unless this is shorter. Blocking `a2a-rust-cli send` waits up to `--send-timeout`, not `--timeout`. |
+| `--send-timeout <SECS>` | How long blocking `a2a-rust-cli send` (without `--no-wait`) waits for the agent to finish its turn. Default `600` (10 minutes); `0` is refused. |
 | `--header K=V` | Extra header on every request; repeatable. Split at the first `=`, so `--header "Authorization=Bearer abc=="` keeps the padding. Over gRPC the headers are request metadata; over WebSocket they go on the upgrade request. For credentials, prefer `--header-env` so secrets stay out of shell history and process listings. |
 | `--header-env K=VAR` | Like `--header`, reading the header value from environment variable `VAR`; repeatable. Preferred for secrets (`Authorization`, API keys). Applied after `--header`, so `--header-env` overrides a `--header` of the same name. An unset, empty, or non-UTF-8 variable is a usage error (exit 2). |
 | `--cacert <FILE>` | PEM file of extra CA certificates (or a self-signed server certificate) to trust alongside bundled Mozilla roots and `SSL_CERT_FILE` / `SSL_CERT_DIR`; repeatable. Applies to all four bindings, card/JWKS fetches, and admin commands. |
@@ -234,7 +234,7 @@ remain allowed for local development.
 From the recorded session, a task that does not exist:
 
 ```text
-$ a2a task get http://127.0.0.1:3111 no-such-task
+$ a2a-rust-cli task get http://127.0.0.1:3111 no-such-task
 error: protocol error: [-32001] Task not found: no-such-task
 {"error":{"code":-32001,"data":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"a2a-protocol.org","reason":"TASK_NOT_FOUND"}],"message":"Task not found: no-such-task"}}
 ```
@@ -246,31 +246,31 @@ reads the result directly. Create a task without waiting for it, then cancel
 it (`slow:` makes `echo-agent` keep the task working):
 
 ```bash
-id=$(a2a send http://127.0.0.1:3111 "slow:hold on" --no-wait | jq -r '.task.id')
-a2a task get http://127.0.0.1:3111 "$id" | jq -r '.status.state'
-a2a task cancel http://127.0.0.1:3111 "$id"
+id=$(a2a-rust-cli send http://127.0.0.1:3111 "slow:hold on" --no-wait | jq -r '.task.id')
+a2a-rust-cli task get http://127.0.0.1:3111 "$id" | jq -r '.status.state'
+a2a-rust-cli task cancel http://127.0.0.1:3111 "$id"
 ```
 
 A `send` that waits for a long turn can be cut by a load balancer between you
 and the agent, which answers `504` while the task goes on running. Send with
-`--no-wait` and follow the task with `a2a task get`, as above
+`--no-wait` and follow the task with `a2a-rust-cli task get`, as above
 ([Behind a load balancer](../client/load-balancers.md)).
 
 Gate a deployment on a signed card:
 
 ```bash
-a2a card verify https://agent.example.com --jwks https://keys.example.com/jwks.json \
+a2a-rust-cli card verify https://agent.example.com --jwks https://keys.example.com/jwks.json \
   || { echo "agent card signature does not verify"; exit 1; }
 ```
 
 ## Telemetry
 
 With `OTEL_EXPORTER_OTLP_ENDPOINT` set (or a signal's own
-`OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`), `a2a` exports each call's `CLIENT`
+`OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`), `a2a-rust-cli` exports each call's `CLIENT`
 span and `rpc.client.call.duration` there through the standalone
 `a2a-protocol-telemetry` crate (`Telemetry`), with zero normal dependency on
 `a2a-protocol-server`. Configuration follows the standard `OTEL_*` environment
-variables, using service name `a2a` unless `OTEL_SERVICE_NAME` says otherwise,
+variables, using service name `a2a-rust-cli` unless `OTEL_SERVICE_NAME` says otherwise,
 and flushes before exit. Without an endpoint no exporter is built and nothing
 is sent. Warnings and errors print on standard error either way; the startup
 line a server logs is left out. [Observability](../deployment/observability.md)
@@ -283,7 +283,7 @@ TLS flags, binding selection, and terminal-event rules alongside two
 integration test suites:
 
 - `tests/e2e/` starts the SDK's server in-process on loopback and drives the
-  compiled `a2a` binary as a child process, asserting exit codes, stdout JSON,
+  compiled `a2a-rust-cli` binary as a child process, asserting exit codes, stdout JSON,
   and stderr errors across data-plane calls and OTLP export (`main.rs`), admin
   control-plane commands (`admin.rs`), TLS/mTLS flags (`tls_flags.rs`),
   `--header` / `--header-env` sources (`header_sources.rs`), cross-origin

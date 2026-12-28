@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The span each inbound A2A call runs in, and the `rpc.server.call.duration`
-//! it records (ADR 0013; audit O1, O2, O4, O5, O11).
+//! it records.
 //!
 //! Every binding opens one `SERVER` span per A2A call, named for the
 //! fully-qualified method the gRPC binding serves —
@@ -32,11 +32,9 @@
 //! own mapping produces the status, so the metric cannot disagree with the
 //! response.
 //!
-//! Attribute names and rules are the OpenTelemetry semantic conventions'
-//! `docs/rpc/{rpc-spans,rpc-metrics,grpc,json-rpc}.md`, read upstream on
-//! 2026-09-23; `rpc-spans.md` and `rpc-metrics.md` re-read on `main` on
-//! 2026-10-18, with every attribute name, the span-name rule and the
-//! duration buckets used here unchanged.
+//! Attribute names, span naming, and duration histogram buckets follow the
+//! OpenTelemetry RPC semantic conventions
+//! (`docs/rpc/{rpc-spans,rpc-metrics,grpc,json-rpc}.md`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -63,13 +61,11 @@ mod refusal;
 mod served;
 mod spawn;
 mod stream;
-#[cfg(feature = "tool-loop")]
-mod tool;
-#[cfg(all(feature = "tool-loop", feature = "otel"))]
-mod tool_metrics;
 mod webhook;
 
 use crate::metrics::{Metrics, RpcCall};
+#[cfg(feature = "otel")]
+pub use a2a::record_finish_reason;
 #[cfg(feature = "tracing")]
 pub use a2a::{
     record_message, record_task, record_task_response, record_task_state, record_tenant,
@@ -93,8 +89,6 @@ pub use refusal::record_refused;
 pub use refusal::{record_if_refused, record_unrouted, refused};
 pub use spawn::{in_child_span, in_current_span};
 pub use stream::{StreamEnd, StreamOutcome, spanning_stream};
-#[cfg(feature = "tool-loop")]
-pub use tool::{AgentRun, GenAiMeter, GenAiSpan, Reply};
 pub use webhook::WebhookSpan;
 
 /// The longest `rpc.method_original` recorded. The conventions ask for the
@@ -135,6 +129,7 @@ tokio::task_local! {
 
 /// Whether the code running now belongs to a call that records no spans.
 #[cfg(feature = "tracing")]
+#[must_use]
 pub fn untraced() -> bool {
     UNTRACED.try_with(|u| *u).unwrap_or(false)
 }
@@ -265,9 +260,9 @@ impl ServerSpan {
     }
 
     /// Adds the HTTP request method and matched route template to an
-    /// HTTP+JSON call's span, so HTTP-oriented tooling still finds it (ADR
-    /// 0013, option 2). `route` is the template (`/tasks/{id}`), never the
-    /// path: a path carries ids, and a span attribute is no place for them.
+    /// HTTP+JSON call's span, so HTTP-oriented tooling still finds it.
+    /// `route` is the template (`/tasks/{id}`), never the path: a path
+    /// carries ids, and a span attribute is no place for them.
     #[cfg_attr(
         not(feature = "tracing"),
         allow(unused_variables, clippy::missing_const_for_fn)
@@ -392,7 +387,7 @@ impl ServerSpan {
     /// the wire status of a call that did not succeed, `None` for one that
     /// did. Whether it is an error is the binding's conventions' call
     /// ([`RpcSystem::is_server_error`]); a call the peer abandoned is
-    /// classified in [`outcome::classify`] (audit C-09).
+    /// classified in [`outcome::classify`].
     fn finish(&self, duration: Duration, status: Option<&str>) {
         let done = outcome::classify(self.system, status);
         #[cfg(feature = "tracing")]

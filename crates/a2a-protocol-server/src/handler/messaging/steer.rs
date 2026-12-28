@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A message to a running task: put in its turn's inbox instead of refused
-//! (ADR 0036, [`crate::steering`]).
+//! ([`crate::steering`]).
 //!
 //! The decision is taken after the message has been validated and before the
 //! tenant's slot, the admission gate and the per-context lock: a steering
@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+#[allow(deprecated)]
 use a2a_protocol_extensions::steering::{Delivery, Receipt};
 use a2a_protocol_types::message::Message;
 use a2a_protocol_types::params::MessageSendParams;
@@ -26,7 +27,7 @@ use crate::error::{ServerError, ServerResult};
 use crate::metrics::control::steering as outcome;
 use crate::steering::{Refused, Steered, SteeringConfig};
 use crate::store::claim::Handed;
-use crate::store::tenant::TenantContext;
+use crate::store::tenant::{PartitionedTaskKeyRef, TenantContext};
 
 /// Whether the task's stored state is one a running turn leaves it in: still
 /// `working`, or `submitted` in the moment before the executor's first write.
@@ -36,10 +37,11 @@ pub(super) const fn running_state(state: TaskState) -> bool {
     matches!(state, TaskState::Working | TaskState::Submitted)
 }
 
-/// Whether the turn in `entry` can be steered: it is this tenant's, its token
-/// is live, and it has not parked the task.
-pub(super) fn steerable(entry: &CancellationEntry, tenant: &str) -> bool {
-    entry.tenant == tenant && second_send_blocked(entry) && !entry.turn.is_parked()
+/// Whether the turn in `entry` can be steered: it belongs to this full
+/// storage partition (`TenantContext::partition()` — tenant and isolated
+/// caller), its token is live, and it has not parked the task.
+pub(super) fn steerable(entry: &CancellationEntry, partition: &str) -> bool {
+    entry.partition == partition && second_send_blocked(entry) && !entry.turn.is_parked()
 }
 
 /// What the turn's replica did with a message.
@@ -54,7 +56,11 @@ impl RequestHandler {
     /// Whether `message` asks to be steered, and this handler takes steering:
     /// it names a task and lists the extension. Whether it *is* steering
     /// depends on the task, which [`Self::steer_if_running`] reads.
-    pub(super) fn asks_to_steer(&self, message: &Message) -> bool {
+    #[allow(deprecated)]
+    pub(super) fn asks_to_steer(&self, message: Option<&Message>) -> bool {
+        let Some(message) = message else {
+            return false;
+        };
         self.steering.is_some()
             && message.task_id.is_some()
             && a2a_protocol_extensions::steering::declares_extension(message)
@@ -73,18 +79,28 @@ impl RequestHandler {
     /// configured size, [`ServerError::Overloaded`] when the inbox is full or
     /// the turn ended first (nothing was delivered, and the idempotency key,
     /// if any, is free again), the key's own refusals, and the store's.
+    #[allow(deprecated)]
     pub(super) async fn steer_if_running(
         &self,
         params: &MessageSendParams,
         call: &CallContext,
     ) -> ServerResult<Option<Task>> {
-        let (Some(config), Some(task_id)) = (self.steering, params.message.task_id.as_ref()) else {
+        let Some(message) = params.message.as_ref() else {
             return Ok(None);
         };
-        let message = &params.message;
+        let (Some(config), Some(task_id)) = (self.steering, message.task_id.as_ref()) else {
+            return Ok(None);
+        };
         let Some((mut task, local)) = self.running_task(message, task_id).await? else {
             return Ok(None);
         };
+        super::decisions::check_generation(
+            &task,
+            params
+                .configuration
+                .as_ref()
+                .and_then(|c| c.if_generation_match),
+        )?;
 
         // The checks a send makes that apply to a message that starts no
         // turn: the job's halt, and the job it names being the task's own.
@@ -114,8 +130,10 @@ impl RequestHandler {
                 return Err(refusal);
             }
         };
-        if let Some(ref key) = key {
-            let _ = self.task_store.commit_idempotency_key(key, task_id).await;
+        if let Some(ref key) = key
+            && let Some(idem) = self.task_store.idempotency_store()
+        {
+            let _ = idem.commit_idempotency_key(key, task_id).await;
         }
         let delivery = match placed {
             Placed::Inbox => Delivery::Inbox,
@@ -130,9 +148,10 @@ impl RequestHandler {
             outcome = delivery.as_str(),
             "steering message accepted"
         );
-        #[cfg(feature = "audit")]
-        if let Some(log) = &self.audit {
-            crate::audit::record_steered(log, &*self.metrics, call, &task, message, delivery).await;
+        if let Some(sink) = &self.audit {
+            std::sync::Arc::clone(sink)
+                .record_steered(&*self.metrics, call, &task, message, delivery)
+                .await;
         }
         Receipt::new(delivery).attach(&mut task);
         Ok(Some(task))
@@ -159,7 +178,9 @@ impl RequestHandler {
         {
             return Ok(None);
         }
-        let local = self.running_turn(task_id, &TenantContext::current()).await;
+        let local = self
+            .running_turn(task_id, &TenantContext::partition())
+            .await;
         // With no turn here and no claims, nothing can be running anywhere
         // this handler could hand a message to.
         if local.is_none() && self.turn_claims.is_none() {
@@ -168,14 +189,18 @@ impl RequestHandler {
         Ok(Some((task, local)))
     }
 
-    /// The turn of `task_id` running on this handler that a message can be
-    /// delivered to.
-    async fn running_turn(&self, task_id: &TaskId, tenant: &str) -> Option<Arc<ExecutorTurn>> {
+    /// The turn of `task_id` in `partition` running on this handler that a
+    /// message can be delivered to.
+    pub(super) async fn running_turn(
+        &self,
+        task_id: &TaskId,
+        partition: &str,
+    ) -> Option<Arc<ExecutorTurn>> {
         self.cancellation_tokens
             .read()
             .await
-            .get(task_id)
-            .filter(|entry| steerable(entry, tenant))
+            .get(PartitionedTaskKeyRef::new(partition, task_id).as_lookup())
+            .filter(|entry| steerable(entry, partition))
             .map(|entry| Arc::clone(&entry.turn))
     }
 
@@ -194,6 +219,7 @@ impl RequestHandler {
 
     /// The answer to a retry of a steering message that an earlier attempt
     /// delivered: the task, with a receipt saying nothing was delivered again.
+    #[allow(deprecated)]
     fn replayed(&self, earlier: Task, task_id: &TaskId) -> ServerResult<Option<Task>> {
         // A key is the handle to the task its first send named. One that
         // names another task is a key reused across two sends, never a retry.

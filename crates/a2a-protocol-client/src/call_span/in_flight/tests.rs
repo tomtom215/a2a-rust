@@ -153,8 +153,8 @@ fn written_under(propagators: &str) -> std::collections::HashMap<String, String>
     })
 }
 
-/// `OTEL_PROPAGATORS` decides what a call writes (audit C-10): both by
-/// default, one each when named alone, nothing under `none`.
+/// `OTEL_PROPAGATORS` decides what a call writes: both by default, one each
+/// when named alone, nothing under `none`.
 #[cfg(feature = "otel")]
 #[test]
 fn the_propagators_decide_what_a_call_writes() {

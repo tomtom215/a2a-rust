@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The tasks parked at `input-required` or `auth-required` in every
-//! partition a store keeps ([`TaskStore::parked_tasks`]): what a halt
-//! reaches that no turn runs (X2-7).
+//! The tasks parked at `input-required` or `auth-required` in every partition
+//! a store keeps ([`TaskStore::parked_tasks`]): what a halt reaches that no
+//! turn runs.
 //!
 //! [`TaskStore::parked_tasks`]: super::TaskStore::parked_tasks
 
@@ -21,7 +21,7 @@ pub struct ParkedTask {
     pub task_id: String,
 }
 
-/// A page of [`TaskStore::parked_tasks`](super::TaskStore::parked_tasks):
+/// A page of [`TaskRepository::parked_tasks`](crate::store::TaskRepository::parked_tasks):
 /// `None` when the store cannot list them.
 pub type ParkedPage<'a> = std::pin::Pin<
     Box<

@@ -48,29 +48,65 @@ pub(super) fn build_initial_task(
     task_id: &TaskId,
     context_id: &str,
     stored_task: Option<&Task>,
-    message: &Message,
+    message: Option<&Message>,
 ) -> Task {
     // The task found for this context is this task's past only when the ids
     // match; `resolve_task_id` returns the stored id for a continuation and a
     // fresh uuid otherwise, so this equality is exactly that decision.
     let continuation = stored_task.filter(|_| continues(task_id, stored_task));
-    // Only the message this turn adds. The stored conversation is NOT copied
-    // in: `persist_initial_task` hands this one message to
-    // `TaskStore::save_appending_history`, which appends it to whatever the
-    // store already holds. Copying it here was the second of the three
-    // O(history) stages a send used to pay, and on a first turn — where the
-    // store has nothing to append to and falls back to an insert — this one
-    // message is already the whole correct history.
-    let history = vec![message.clone()];
+    // Only the message this turn adds (empty for artifact-only continuations).
+    let history = message.map_or_else(Vec::new, |m| vec![m.clone()]);
+    let (next_gen, created_at, now, timeline) = if let Some(prior) = continuation {
+        if let Some(msg) = message {
+            let next_gen = prior.generation_value().saturating_add(1);
+            let now = a2a_protocol_types::monotonic_utc_now_iso8601(
+                prior
+                    .updated_at
+                    .as_deref()
+                    .or(prior.status.timestamp.as_deref()),
+            );
+            let mut tl = prior.timeline.clone().unwrap_or_default();
+            tl.push(a2a_protocol_types::task::TimelineEntry::message(
+                msg.clone(),
+                next_gen,
+                now.clone(),
+            ));
+            (next_gen, prior.created_at.clone(), now, Some(tl))
+        } else {
+            let now = prior
+                .updated_at
+                .clone()
+                .or_else(|| prior.status.timestamp.clone())
+                .unwrap_or_else(a2a_protocol_types::utc_now_iso8601);
+            (
+                prior.generation_value(),
+                prior.created_at.clone(),
+                now,
+                prior.timeline.clone(),
+            )
+        }
+    } else {
+        let now = a2a_protocol_types::utc_now_iso8601();
+        let tl = message.map(|msg| {
+            vec![a2a_protocol_types::task::TimelineEntry::message(
+                msg.clone(),
+                1,
+                now.clone(),
+            )]
+        });
+        (i64::from(message.is_some()), Some(now.clone()), now, tl)
+    };
     {
-        let mut built = Task::new(
-            task_id.clone(),
-            ContextId::new(context_id),
-            TaskStatus::with_timestamp(TaskState::Submitted),
-        )
-        .with_history(history);
+        let mut status = TaskStatus::new(TaskState::Submitted);
+        status.timestamp = Some(now.clone());
+        let mut built =
+            Task::new(task_id.clone(), ContextId::new(context_id), status).with_history(history);
         built.artifacts = continuation.and_then(|s| s.artifacts.clone());
         built.metadata = continuation.and_then(|s| s.metadata.clone());
+        built.generation = Some(next_gen);
+        built.created_at = created_at;
+        built.updated_at = Some(now);
+        built.timeline = timeline;
         built
     }
 }
@@ -87,14 +123,18 @@ pub(super) fn continues(task_id: &TaskId, stored_task: Option<&Task>) -> bool {
 /// The executor's view of the request. Built before the task is saved so
 /// its cancellation token can be registered atomically with the save.
 pub(super) fn build_request_context(
-    message: Message,
+    message: Option<Message>,
     task_id: TaskId,
     context_id: String,
     stored_task: Option<Task>,
     metadata: Option<serde_json::Value>,
     call_context: crate::call_context::CallContext,
 ) -> RequestContext {
-    let mut ctx = RequestContext::new(message, task_id, context_id).with_call_context(call_context);
+    let mut ctx = match message {
+        Some(msg) => RequestContext::new(msg, task_id, context_id),
+        None => RequestContext::artifact_only(Vec::new(), task_id, context_id),
+    }
+    .with_call_context(call_context);
     if let Some(stored) = stored_task {
         ctx = ctx.with_stored_task(stored);
     }
@@ -153,6 +193,8 @@ impl RequestHandler {
         task: &Task,
         read_at: Option<u64>,
         whole: bool,
+        cas: Option<crate::store::applied::ContinuationCas>,
+        expected_generation: Option<i64>,
     ) -> ServerResult<()> {
         // `whole`: `task` is the row to store (`basis::based_on`), saved as
         // it is. Otherwise `task.history` holds only this turn's message (see
@@ -165,10 +207,18 @@ impl RequestHandler {
             self.task_store
                 .save_appending_history(task, &appended, TASK_HISTORY_LIMIT)
         };
-        if let Err(e) = crate::store::applied::scope_if(read_at, save).await {
+        let scoped = crate::store::applied::scope_generation_match(
+            expected_generation,
+            crate::store::applied::scope_continuation_cas(
+                cas,
+                crate::store::applied::scope_if(read_at, save),
+            ),
+        );
+        if let Err(e) = scoped.await {
             self.release_admission(&task.id).await;
             return Err(e.into());
         }
+        self.notify_generation_persisted(&task.id).await;
         Ok(())
     }
 
@@ -187,8 +237,7 @@ impl RequestHandler {
     /// *after* the task is saved, because the config store rejects a config
     /// for a task that does not exist. A continuation's task exists already,
     /// so it runs before the turn touches the row, and a refusal leaves the
-    /// task as it was. Until 2026-10-13 it ran after, and the refusal's
-    /// rollback deleted the task the client was continuing.
+    /// task as it was.
     ///
     /// A no-op when the request carried no config. A failure rolls back the
     /// queue and token exactly as a store failure does, and the row when
@@ -206,8 +255,9 @@ impl RequestHandler {
         configuration: Option<&SendMessageConfiguration>,
         task_id: &TaskId,
         created: bool,
+        protocol_version: a2a_protocol_types::ProtocolVersion,
     ) -> ServerResult<Option<TaskPushNotificationConfig>> {
-        let Some(inline) = configuration.and_then(|c| c.task_push_notification_config.clone())
+        let Some(mut inline) = configuration.and_then(|c| c.task_push_notification_config.clone())
         else {
             return Ok(None);
         };
@@ -215,12 +265,9 @@ impl RequestHandler {
         // Shares the standalone create's validation — capability check, task
         // existence, SSRF screening, quotas — so this cannot become an
         // unguarded back door into the push config store.
+        inline.task_id = Some(task_id.0.clone());
         let stored = self
-            .validate_and_store_push_config({
-                let mut built = inline;
-                built.task_id = Some(task_id.0.clone());
-                built
-            })
+            .validate_and_store_push_config(inline, protocol_version)
             .await;
         let refused = match stored {
             // Withdrawn only if this send created it: one the request named
@@ -268,6 +315,7 @@ impl RequestHandler {
     /// # Errors
     ///
     /// The registration's refusal, or the store's error.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn save_turn(
         &self,
         task: &Task,
@@ -275,14 +323,20 @@ impl RequestHandler {
         configuration: Option<&SendMessageConfiguration>,
         continues: bool,
         whole: bool,
+        cas: Option<crate::store::applied::ContinuationCas>,
+        expected_generation: Option<i64>,
+        protocol_version: a2a_protocol_types::ProtocolVersion,
     ) -> ServerResult<()> {
         let registered = if continues {
-            self.register_inline_push_config(configuration, &task.id, false)
+            self.register_inline_push_config(configuration, &task.id, false, protocol_version)
                 .await?
         } else {
             None
         };
-        if let Err(e) = self.persist_initial_task(task, read_at, whole).await {
+        if let Err(e) = self
+            .persist_initial_task(task, read_at, whole, cas, expected_generation)
+            .await
+        {
             self.withdraw_inline_push_config(registered).await;
             return Err(e);
         }
@@ -290,25 +344,24 @@ impl RequestHandler {
     }
 
     /// Records the approval the gate admitted for this send, if any, in the
-    /// audit log, if there is one.
-    #[cfg(feature = "audit")]
+    /// audit sink, if one is configured.
     pub(super) async fn audit_approval(
         &self,
         call_ctx: &crate::call_context::CallContext,
         task_id: &TaskId,
         approval: Option<&crate::approval::VerifiedApproval>,
     ) {
-        if let (Some(log), Some(approval)) = (&self.audit, approval) {
+        if let (Some(sink), Some(approval)) = (&self.audit, approval) {
             let review_for = self.reviewed_requester(call_ctx);
-            crate::audit::record_approval(
-                log,
-                &*self.metrics,
-                call_ctx,
-                task_id,
-                approval,
-                review_for.as_deref(),
-            )
-            .await;
+            std::sync::Arc::clone(sink)
+                .record_approval(
+                    &*self.metrics,
+                    call_ctx,
+                    task_id,
+                    approval,
+                    review_for.as_deref(),
+                )
+                .await;
         }
     }
 
@@ -340,8 +393,9 @@ impl RequestHandler {
     /// Releases the queue and cancellation token admitted for a task whose
     /// commit failed part-way.
     pub(super) async fn release_admission(&self, task_id: &TaskId) {
-        self.event_queue_manager.destroy(task_id).await;
-        self.cancellation_tokens.write().await.remove(task_id);
+        let key = crate::store::tenant::PartitionedTaskKey::current(task_id.clone());
+        self.event_queue_manager.destroy_key(&key).await;
+        self.cancellation_tokens.write().await.remove(&key);
     }
 }
 

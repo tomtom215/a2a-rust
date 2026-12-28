@@ -56,9 +56,9 @@ llama-server -m Qwen3-1.7B-Q4_K_M.gguf --port 11434 --alias qwen3:1.7b --jinja &
 export OPENAI_API_KEY=local
 export OPENAI_BASE_URL=http://127.0.0.1:11434/v1
 
-cargo build -p mcp-a2a-agent                                                  # both binaries
-cargo run -p mcp-a2a-agent --bin mcp-a2a-agent                                # self-driving demo
-A2A_BIND_ADDR=127.0.0.1:8080 cargo run -p mcp-a2a-agent --bin mcp-a2a-agent   # serve
+cargo build --manifest-path examples/mcp-agent/Cargo.toml                                                  # both binaries
+cargo run --manifest-path examples/mcp-agent/Cargo.toml --bin mcp-a2a-agent                                # self-driving demo
+A2A_BIND_ADDR=127.0.0.1:8080 cargo run --manifest-path examples/mcp-agent/Cargo.toml --bin mcp-a2a-agent   # serve
 ```
 
 The package has two binaries, so `cargo run` needs `--bin`. The agent spawns
@@ -91,7 +91,7 @@ printf '%s\n%s\n%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-  | cargo run -q -p mcp-a2a-agent --bin mcp-tool-server
+  | cargo run -q --manifest-path examples/mcp-agent/Cargo.toml --bin mcp-tool-server
 ```
 
 ## What you'll see
@@ -210,7 +210,7 @@ serve an agent card advertising them.
 
 ### Tests
 
-`cargo test -p mcp-a2a-agent` runs seventeen, in three groups. Eleven
+`cargo test --manifest-path examples/mcp-agent/Cargo.toml` runs seventeen, in three groups. Eleven
 (`src/tests.rs`) drive the bridge over an in-process `tokio::io::duplex` pipe,
 real MCP framing with no process, and cover the branches: a tool refusing, a
 session dying mid-call, a model that never stops calling, a call written as
@@ -221,8 +221,7 @@ the wire from the `JsonSchema` derive and that its `main` writes nothing but
 MCP to stdout. A stray `println!` there would desynchronize every frame, and no
 in-process test would notice.
 
-They need neither a model nor a network, and run under `cargo test
---workspace`. No CI job runs the live-model demo.
+They need neither a model nor a network. No CI job runs the live-model demo.
 
 ## What it does not cover
 

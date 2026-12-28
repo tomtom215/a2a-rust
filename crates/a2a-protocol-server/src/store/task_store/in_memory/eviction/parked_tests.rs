@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Capacity eviction and parked tasks (audit D-18): a task waiting for input or
+//! Capacity eviction and parked tasks: a task waiting for input or
 //! authorization is a person's pending decision, so a capacity sweep never
 //! takes one, and a store holding nothing else refuses a new task instead.
 
@@ -9,8 +9,8 @@ use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::capacity::EVICTION_SCAN_WINDOW;
 use super::fixtures::{config, ids, store_of, task};
-use super::{EvictionPasses, InMemoryTaskStore, StoreData};
-use crate::store::TaskStore;
+use super::{EvictionPasses, PartitionStore as InMemoryTaskStore, StoreData};
+use crate::store::TaskRepository as _;
 
 use TaskState::{AuthRequired, Completed, InputRequired, Working};
 

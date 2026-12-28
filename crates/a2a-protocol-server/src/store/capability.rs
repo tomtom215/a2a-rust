@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What a store says about itself, and how sure that is (ENG-02).
+//! What a store says about itself, and how sure that is.
 //!
 //! A store trait's defaults keep a store written for an older release
 //! compiling, and a default is no evidence: a store that does not say whether

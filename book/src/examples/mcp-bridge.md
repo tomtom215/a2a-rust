@@ -43,8 +43,8 @@ The bridge speaks MCP on its own stdin and stdout, the way MCP clients start
 servers. It needs no model; it needs an A2A agent to front.
 
 ```bash
-cargo build --release -p a2a-mcp-bridge --bin a2a-mcp-bridge   # target/release/a2a-mcp-bridge
-target/release/a2a-mcp-bridge http://127.0.0.1:8080            # or set A2A_AGENT_URL
+cargo build --release --manifest-path examples/mcp-bridge/Cargo.toml --bin a2a-mcp-bridge   # examples/mcp-bridge/target/release/a2a-mcp-bridge
+examples/mcp-bridge/target/release/a2a-mcp-bridge http://127.0.0.1:8080                     # or set A2A_AGENT_URL
 ```
 
 The crate is not published: the absolute path of the built binary is the
@@ -57,8 +57,8 @@ sample A2A agent, spawns the bridge against it as a real child process, and
 acts as an MCP client:
 
 ```bash
-cargo build -p a2a-mcp-bridge                    # both binaries
-cargo run -p a2a-mcp-bridge --bin bridge-demo
+cargo build --manifest-path examples/mcp-bridge/Cargo.toml                    # both binaries
+cargo run --manifest-path examples/mcp-bridge/Cargo.toml --bin bridge-demo
 ```
 
 `cargo run --bin bridge-demo` builds only the demo, and the demo spawns the
@@ -244,7 +244,7 @@ worse than failing fast at startup.
 
 ### Tests
 
-`cargo test -p a2a-mcp-bridge` runs twenty-seven tests in three layers. In
+`cargo test --manifest-path examples/mcp-bridge/Cargo.toml` runs twenty-seven tests in three layers. In
 `src/tests.rs` (15 tests), pure mapping tests assert the awkward cases on
 values — a skill id that is not a legal tool name, two that collide (refused,
 naming both), a card with no skills, and each task state's rendering including
@@ -256,8 +256,7 @@ arguments, and startup refusals. In `src/trust_tests.rs` (12 tests), the
 trust-boundary suite pins control/bidi/zero-width stripping, 80/400-character
 caps, untrusted-data framing, and non-loopback plaintext `http://` refusal.
 
-They need no model and no network beyond localhost, and run under `cargo test
---workspace`. The child-process spawn is what `bridge-demo` exercises; no CI
+They need no model and no network beyond localhost. The child-process spawn is what `bridge-demo` exercises; no CI
 job runs the demo.
 
 ## What it does not cover

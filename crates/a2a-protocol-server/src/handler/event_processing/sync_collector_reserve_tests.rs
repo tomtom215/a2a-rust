@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The blocking send reserves an event's outbox rows before it stores the
-//! event, as the background processor does (ADR 0037, audit H14).
+//! event, as the background processor does.
 //!
 //! Until 2026-11-11 the collector buffered every event of a request and
 //! recorded their rows only when the request ended: a replica lost mid-request
@@ -30,7 +30,7 @@ use crate::handler::{HandlerLimits, RequestHandler};
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
 use crate::push::{PushConfigStore, PushSender};
-use crate::store::TaskStore;
+use crate::store::{TaskRepository, TaskStore};
 use crate::streaming::EventQueueWriter;
 use crate::streaming::event_queue::{
     DEFAULT_MAX_EVENT_SIZE, DEFAULT_QUEUE_CAPACITY, DEFAULT_WRITE_TIMEOUT,
@@ -394,9 +394,9 @@ async fn collect_one(
 }
 
 /// Under `DurableProduction` a blocking send's event waits for an outbox that
-/// takes nothing, as the background processor's does (R-005), and a shutdown
-/// during the wait ends the request as failed after acceptance, with the
-/// event not stored: no stored event is left that no row owes.
+/// takes nothing, as the background processor's does, and a shutdown during
+/// the wait ends the request as failed after acceptance, with the event not
+/// stored: no stored event is left that no row owes.
 #[tokio::test(start_paused = true)]
 async fn under_durable_production_a_blocking_event_is_not_stored_at_shutdown() {
     use crate::handler::event_processing::background::reserve_testing::Flaky;

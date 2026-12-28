@@ -3,7 +3,7 @@
 
 //! The delivery id of an ending recorded by `record_now` is derived from the
 //! row, so the same ending recorded twice is one delivery, or a retry under
-//! one id (X2-26).
+//! one id.
 
 use super::*;
 use crate::handler::event_processing::background::push_delivery::delivery_ids::derived as derived_delivery_id;

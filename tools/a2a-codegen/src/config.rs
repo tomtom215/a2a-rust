@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! `codegen.toml`: where each proto type goes, and how its Rust form differs
-//! from the default translation (ADR 0016).
+//! from the default translation.
 //!
 //! Every key is checked against the proto by [`Config::validate`]: an entry
 //! for a message, enum, field or value the proto does not have is an error,
@@ -73,7 +73,7 @@ pub struct MessageConfig {
     pub oneofs: BTreeMap<String, OneofConfig>,
 }
 
-/// A `oneof`, generated as an enum with one variant per member (ADR 0016).
+/// A `oneof`, generated as an enum with one variant per member.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OneofConfig {
@@ -97,6 +97,11 @@ pub struct OneofConfig {
     /// which skips unknown keys and refuses two members.
     #[serde(default)]
     pub deserialize_macro: bool,
+    /// Wrap the struct field in `Option<...>` so a message with other fields
+    /// can deserialize unknown future oneof variants as `None` while retaining
+    /// sibling fields (fail-open).
+    #[serde(default)]
+    pub optional: bool,
     #[serde(default)]
     pub variants: BTreeMap<String, VariantConfig>,
 }
@@ -109,6 +114,9 @@ pub struct VariantConfig {
     /// The variant's value type, when not the default translation.
     #[serde(rename = "type")]
     pub ty: Option<String>,
+    /// Further `#[serde(...)]` arguments on the variant (`with = "..."`).
+    #[serde(default)]
+    pub serde: Vec<String>,
     pub doc: Option<String>,
     pub doc_append: Option<String>,
     /// The `#[deprecated]` note; set exactly when the proto marks the member

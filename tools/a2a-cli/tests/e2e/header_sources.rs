@@ -172,3 +172,53 @@ async fn the_card_command_carries_the_header_and_honours_the_timeout() {
         started.elapsed()
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cli_refuses_cleartext_credentials_to_non_loopback_http_and_ws() {
+    let card_out = a2a(&[
+        "--timeout",
+        "1",
+        "--header",
+        "X-Api-Key=super-secret-key",
+        "card",
+        "http://192.0.2.1:1",
+    ])
+    .await;
+    assert_eq!(code(&card_out), 1);
+    let err = stderr(&card_out);
+    assert!(
+        !err.contains("super-secret-key"),
+        "must not leak secret: {err}"
+    );
+    assert!(
+        err.to_ascii_lowercase().contains("plaintext")
+            || err.to_ascii_lowercase().contains("insecure")
+            || err.to_ascii_lowercase().contains("https"),
+        "expected insecure-transport error on cleartext card fetch, got: {err}"
+    );
+
+    let ws_out = a2a(&[
+        "--timeout",
+        "1",
+        "--binding",
+        "websocket",
+        "--header",
+        "X-Admin-Token=super-secret-ws",
+        "send",
+        "ws://192.0.2.1:1/ws",
+        "hello",
+    ])
+    .await;
+    assert_eq!(code(&ws_out), 1);
+    let ws_err = stderr(&ws_out);
+    assert!(
+        !ws_err.contains("super-secret-ws"),
+        "must not leak secret: {ws_err}"
+    );
+    assert!(
+        ws_err.to_ascii_lowercase().contains("plaintext")
+            || ws_err.to_ascii_lowercase().contains("insecure")
+            || ws_err.to_ascii_lowercase().contains("https"),
+        "expected insecure-transport error on cleartext ws send, got: {ws_err}"
+    );
+}

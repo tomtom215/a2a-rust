@@ -1,26 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The `with_*` setters of [`ClientConfig`], one per field. Kept apart from the
-//! struct so the file that documents the fields stays under the 500-line limit.
+//! Builder-style `with_*` setters for [`ClientConfig`].
 
 use std::time::Duration;
 
-use super::{ClientConfig, TlsConfig};
+use super::{ClientConfig, Timeouts, TlsConfig};
 
 impl ClientConfig {
-    /// Sets [`preferred_bindings`](Self::preferred_bindings), which nothing
-    /// reads; see the field.
+    /// Applies all timeout values from [`Timeouts`].
     #[must_use]
-    #[deprecated(
-        since = "0.15.0",
-        note = "nothing reads `preferred_bindings`: `from_card` follows the card's interface \
-                order (spec §8.3.2); pass a ranking to `ClientBuilder::from_card_preferring`"
-    )]
-    #[allow(deprecated)]
-    pub fn with_preferred_bindings(mut self, bindings: Vec<String>) -> Self {
-        self.preferred_bindings = bindings;
+    pub const fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
+        self.request_timeout = timeouts.request_timeout;
+        self.send_timeout = timeouts.send_timeout;
+        self.connection_timeout = timeouts.connection_timeout;
+        self.stream_connect_timeout = timeouts.stream_connect_timeout;
+        self.stream_first_event_timeout = timeouts.stream_first_event_timeout;
+        self.stream_idle_timeout = timeouts.stream_idle_timeout;
         self
+    }
+
+    /// Returns this configuration's current timeout settings grouped as [`Timeouts`].
+    #[must_use]
+    pub const fn timeouts(&self) -> Timeouts {
+        Timeouts {
+            request_timeout: self.request_timeout,
+            send_timeout: self.send_timeout,
+            connection_timeout: self.connection_timeout,
+            stream_connect_timeout: self.stream_connect_timeout,
+            stream_first_event_timeout: self.stream_first_event_timeout,
+            stream_idle_timeout: self.stream_idle_timeout,
+            connection_timeout_set: false,
+        }
     }
 
     /// Sets the MIME types advertised in `acceptedOutputModes`.
@@ -132,6 +143,7 @@ impl ClientConfig {
         method: crate::transport::SubscribeMethod,
     ) -> Self {
         self.subscribe_method = method;
+        self.subscribe_method_explicit = true;
         self
     }
 

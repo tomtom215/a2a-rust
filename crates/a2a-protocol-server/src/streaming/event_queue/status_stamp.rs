@@ -5,29 +5,64 @@
 //!
 //! Spec §5.6.1 says timestamps are ISO 8601 UTC strings, and §3.1.4 orders
 //! `ListTasks` by each task's status timestamp, so a status without one can
-//! neither be read as "when" nor be ordered. `TaskStatus::new` leaves the
-//! field empty, and until 2026-09-25 this crate's own `EventEmitter::status`
-//! used it: every agent built on the recommended helper served statuses with
-//! no timestamp, and failed ACTS DM-SERIAL-001 (a MUST).
+//! neither be read as "when" nor be ordered. Ensures every emitted status
+//! carries a canonical UTC timestamp.
 //!
 //! Stamping here, on the one writer every event passes through before it is
 //! persisted or broadcast, covers the helper and hand-written executors
 //! alike.
 //!
 //! A timestamp the executor set is kept when it is already in the canonical
-//! UTC shape (`T`, `Z`). One with another offset, or a lower-case `t` or
-//! `z`, is rewritten to the same instant in UTC, at millisecond precision:
-//! §5.6.1 says timestamps MUST NOT carry an offset other than `Z`. One that
-//! is not RFC 3339, as the gRPC conversion reads it, is refused, as an
-//! oversized event is. Until 2026-10-10 both went out unchanged on the JSON
-//! bindings, while the gRPC binding refused the malformed one at encoding,
-//! and until 2026-10-13 an unpadded field or a date such as `02-30` still
-//! did.
+//! UTC shape (`T`, `Z`). One with another offset, or a lower-case `t` or `z`,
+//! is rewritten to the same instant in UTC, at millisecond precision: §5.6.1
+//! says timestamps MUST NOT carry an offset other than `Z`. One that is not
+//! RFC 3339, as the gRPC conversion reads it, is refused, as an oversized
+//! event is.
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
 use a2a_protocol_types::message::{Message, MessageRole};
 use a2a_protocol_types::task::{ContextId, TaskId, TaskState};
+
+fn normalize_timestamp(ts: &mut Option<String>, field: &str) -> A2aResult<()> {
+    match ts.as_deref() {
+        None => *ts = Some(a2a_protocol_types::utc_now_iso8601()),
+        Some(raw) => {
+            let millis =
+                a2a_protocol_types::parse_iso8601_to_unix_millis(raw).ok_or_else(|| {
+                    A2aError::internal(format!(
+                        "{field} {raw:?} is not an ISO 8601 date-time (spec §5.6.1)"
+                    ))
+                })?;
+            let canonical = raw.as_bytes().get(10) == Some(&b'T') && raw.ends_with('Z');
+            if !canonical {
+                *ts = Some(a2a_protocol_types::unix_millis_to_iso8601(millis));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn normalize_optional_timestamp(ts: &mut Option<String>, field: &str) -> A2aResult<()> {
+    if ts.is_some() {
+        normalize_timestamp(ts, field)?;
+    }
+    Ok(())
+}
+
+fn canonicalize_artifact_updated_at(updated_at: &mut Option<String>) -> A2aResult<()> {
+    if let Some(raw) = updated_at.as_deref() {
+        let canonical = a2a_protocol_types::canonicalize_proto_rfc3339(raw).ok_or_else(|| {
+            A2aError::internal(format!(
+                "artifact updatedAt {raw:?} is not an ISO 8601 date-time (spec §5.6.1)"
+            ))
+        })?;
+        if canonical != raw {
+            *updated_at = Some(canonical);
+        }
+    }
+    Ok(())
+}
 
 /// Gives the status of a status update or a task snapshot a UTC timestamp:
 /// now when the executor left it empty, the same instant in UTC when it
@@ -40,9 +75,30 @@ use a2a_protocol_types::task::{ContextId, TaskId, TaskState};
 pub(super) fn stamp_status(event: &mut StreamResponse) -> A2aResult<()> {
     let (status, task_id, context_id) = match event {
         StreamResponse::StatusUpdate(update) => {
+            normalize_optional_timestamp(&mut update.timestamp, "status update timestamp")?;
+            if update.status.timestamp.is_none() && update.timestamp.is_some() {
+                update.status.timestamp.clone_from(&update.timestamp);
+            }
             (&mut update.status, &update.task_id, &update.context_id)
         }
+        StreamResponse::ArtifactUpdate(update) => {
+            canonicalize_artifact_updated_at(&mut update.artifact.updated_at)?;
+            return Ok(());
+        }
+        StreamResponse::MessageUpdate(update) => {
+            stamp_ids(&mut update.message, &update.task_id, &update.context_id);
+            normalize_timestamp(&mut update.timestamp, "message update timestamp")?;
+            return Ok(());
+        }
         StreamResponse::Task(task) => {
+            normalize_optional_timestamp(&mut task.updated_at, "task updatedAt")?;
+            normalize_optional_timestamp(&mut task.created_at, "task createdAt")?;
+            for artifact in task.artifacts.iter_mut().flatten() {
+                canonicalize_artifact_updated_at(&mut artifact.updated_at)?;
+            }
+            if task.status.timestamp.is_none() && task.updated_at.is_some() {
+                task.status.timestamp.clone_from(&task.updated_at);
+            }
             for message in task.history.iter_mut().flatten() {
                 stamp_ids(message, &task.id, &task.context_id);
             }
@@ -63,33 +119,14 @@ pub(super) fn stamp_status(event: &mut StreamResponse) -> A2aResult<()> {
             "AUTH_REQUIRED with no status message explaining the authorization (spec §7.6.1)"
         );
     }
-    match status.timestamp.as_deref() {
-        None => status.timestamp = Some(a2a_protocol_types::utc_now_iso8601()),
-        Some(ts) => {
-            let millis = a2a_protocol_types::parse_iso8601_to_unix_millis(ts).ok_or_else(|| {
-                A2aError::internal(format!(
-                    "status timestamp {ts:?} is not an ISO 8601 date-time (spec §5.6.1)"
-                ))
-            })?;
-            // Kept as written only in the canonical shape, `T` and `Z` in
-            // upper case and no offset; any other form the parser reads is
-            // the same instant written canonically, so every binding serves
-            // one string.
-            let canonical = ts.as_bytes().get(10) == Some(&b'T') && ts.ends_with('Z');
-            if !canonical {
-                status.timestamp = Some(a2a_protocol_types::unix_millis_to_iso8601(millis));
-            }
-        }
-    }
-    Ok(())
+    normalize_timestamp(&mut status.timestamp, "status timestamp")
 }
 
 /// Gives an agent message the task's ids where it carries none. a2a.proto,
 /// `Message`: "For server messages, `context_id` must be provided, and
-/// `task_id` only if a task was created"; a message on a task's status or
-/// in its history belongs to a task that exists. Ids the executor set are
-/// kept as written. Until 2026-10-18 only a direct reply was stamped
-/// (`respond.rs`).
+/// `task_id` only if a task was created"; a message on a task's status or in
+/// its history belongs to a task that exists. Ids the executor set are kept
+/// as written.
 fn stamp_ids(message: &mut Message, task_id: &TaskId, context_id: &ContextId) {
     if message.role != MessageRole::Agent {
         return;
@@ -169,6 +206,42 @@ mod tests {
         let mut event = update(status);
         stamp_status(&mut event).expect("stamps");
         assert_eq!(timestamp(&event), Some("2026-01-02T03:04:05.000Z"));
+    }
+
+    #[test]
+    fn task_snapshot_validates_and_canonicalizes_artifact_updated_at() {
+        use a2a_protocol_types::artifact::Artifact;
+        use a2a_protocol_types::message::Part;
+
+        let mut art = Artifact::new("a1", vec![Part::text("ok")]);
+        art.updated_at = Some("2035-06-15T12:34:56.000Z".into());
+        let mut task = Task::new("t", "c", TaskStatus::new(TaskState::Completed));
+        task.artifacts = Some(vec![art]);
+        let mut event = StreamResponse::Task(task);
+        stamp_status(&mut event).expect("valid artifact timestamp");
+        let StreamResponse::Task(stamped) = event else {
+            panic!("expected task");
+        };
+        assert_eq!(
+            stamped.artifacts.unwrap()[0].updated_at.as_deref(),
+            Some("2035-06-15T12:34:56Z")
+        );
+
+        for bad in [
+            "yesterday",
+            "0000-06-15T12:00:00Z",
+            "0001-01-01T00:00:00+02:00",
+        ] {
+            let mut bad_art = Artifact::new("a1", vec![Part::text("x")]);
+            bad_art.updated_at = Some(bad.into());
+            let mut bad_task = Task::new("t", "c", TaskStatus::new(TaskState::Completed));
+            bad_task.artifacts = Some(vec![bad_art]);
+            let mut ev = StreamResponse::Task(bad_task);
+            assert!(
+                stamp_status(&mut ev).is_err(),
+                "Task snapshot must refuse invalid/out-of-range artifact updatedAt {bad:?}"
+            );
+        }
     }
 
     #[test]

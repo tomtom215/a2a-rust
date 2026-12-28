@@ -2,10 +2,10 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What `save_appending_history` leaves in each SQL store: the stored history
-//! with the new messages appended and trimmed, and every other field from
-//! the new snapshot; a task with no record is inserted (audit
-//! NEW-h-designs-6). The SQL stores take the trait's default, a read and a
-//! write of the whole document, and the trait's docs say so and why.
+//! with the new messages appended and trimmed, and every other field from the
+//! new snapshot; a task with no record is inserted. The SQL stores take the
+//! trait's default, a read and a write of the whole document, and the trait's
+//! docs say so and why.
 
 #![cfg(any(feature = "sqlite", feature = "postgres"))]
 
@@ -80,7 +80,7 @@ async fn sqlite_stores_append_and_trim() {
         .await
         .unwrap();
     appends_and_trims(&plain, "plain").await;
-    let tenants = crate::store::TenantAwareSqliteTaskStore::new("sqlite::memory:")
+    let tenants = crate::store::SqliteTaskStore::new("sqlite::memory:")
         .await
         .unwrap();
     appends_and_trims(&tenants, "tenant").await;
@@ -94,8 +94,6 @@ async fn postgres_stores_append_and_trim() {
     let tag = format!("t{}", uuid::Uuid::new_v4().simple());
     let plain = crate::store::PostgresTaskStore::new(&url).await.unwrap();
     appends_and_trims(&plain, &tag).await;
-    let tenants = crate::store::TenantAwarePostgresTaskStore::new(&url)
-        .await
-        .unwrap();
+    let tenants = crate::store::PostgresTaskStore::new(&url).await.unwrap();
     appends_and_trims(&tenants, &tag).await;
 }

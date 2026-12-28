@@ -108,7 +108,7 @@ pub(super) struct NoIdempotencyStore {
 }
 
 #[allow(clippy::manual_async_fn)]
-impl crate::store::TaskStore for NoIdempotencyStore {
+impl crate::store::TaskRepository for NoIdempotencyStore {
     fn save<'a>(&'a self, t: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.inner.save(t)
     }
@@ -144,6 +144,8 @@ impl crate::store::TaskStore for NoIdempotencyStore {
     }
 }
 
+impl crate::store::TaskStore for NoIdempotencyStore {}
+
 /// Fails the first `save`, then behaves normally. Idempotency delegates to
 /// the inner store, so the key machinery is real.
 pub(super) struct FailFirstSaveStore {
@@ -161,7 +163,7 @@ impl Default for FailFirstSaveStore {
 }
 
 #[allow(clippy::manual_async_fn)]
-impl crate::store::TaskStore for FailFirstSaveStore {
+impl crate::store::TaskRepository for FailFirstSaveStore {
     fn save<'a>(&'a self, t: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         Box::pin(async move {
             if !self.failed_once.swap(true, Ordering::SeqCst) {
@@ -202,24 +204,11 @@ impl crate::store::TaskStore for FailFirstSaveStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.inner.delete(id)
     }
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Pin<
-        Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
-    > {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-    fn release_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.inner.release_idempotency_key(key)
+}
+
+impl crate::store::TaskStore for FailFirstSaveStore {
+    fn idempotency_store(&self) -> Option<&dyn crate::store::IdempotencyStore> {
+        self.inner.idempotency_store()
     }
 }
 
@@ -270,7 +259,7 @@ impl WithholdingStore {
 }
 
 #[allow(clippy::manual_async_fn)]
-impl crate::store::TaskStore for WithholdingStore {
+impl crate::store::TaskRepository for WithholdingStore {
     fn save<'a>(&'a self, t: &'a Task) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.inner.save(t)
     }
@@ -309,50 +298,11 @@ impl crate::store::TaskStore for WithholdingStore {
     ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
         self.inner.delete(id)
     }
-    fn supports_idempotency(&self) -> bool {
-        self.inner.supports_idempotency()
-    }
-    fn claim_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        message_id: &'a MessageId,
-        task_id: &'a TaskId,
-    ) -> Pin<
-        Box<dyn Future<Output = A2aResult<crate::store::task_store::IdempotencyClaim>> + Send + 'a>,
-    > {
-        self.inner.claim_idempotency_key(key, message_id, task_id)
-    }
-    fn release_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.inner.release_idempotency_key(key)
-    }
-    fn release_idempotency_key_for<'a>(
-        &'a self,
-        key: &'a str,
-        task_id: &'a TaskId,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<()>> + Send + 'a>> {
-        self.inner.release_idempotency_key_for(key, task_id)
-    }
-    fn commit_idempotency_key<'a>(
-        &'a self,
-        key: &'a str,
-        task_id: &'a TaskId,
-    ) -> Pin<Box<dyn Future<Output = A2aResult<bool>> + Send + 'a>> {
-        self.inner.commit_idempotency_key(key, task_id)
-    }
-    fn idempotency_holder<'a>(
-        &'a self,
-        key: &'a str,
-    ) -> Pin<
-        Box<
-            dyn Future<Output = A2aResult<Option<crate::store::task_store::IdempotencyHolder>>>
-                + Send
-                + 'a,
-        >,
-    > {
-        self.inner.idempotency_holder(key)
+}
+
+impl crate::store::TaskStore for WithholdingStore {
+    fn idempotency_store(&self) -> Option<&dyn crate::store::IdempotencyStore> {
+        self.inner.idempotency_store()
     }
 }
 

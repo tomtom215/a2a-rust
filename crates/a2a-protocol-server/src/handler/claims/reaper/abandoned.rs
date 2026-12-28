@@ -72,7 +72,7 @@ impl Reaper {
             &id,
             &task.context_id,
         );
-        task.status = status;
+        crate::handler::event_processing::apply_status_transition(&mut task, status);
         // The terminal-state rule refuses it if the task finished meanwhile,
         // and the fence if a send took the claim over since. Anything but a
         // stored status keeps the claim (FUP-02): the next look after it is
@@ -97,7 +97,14 @@ impl Reaper {
         };
         let written = self.task_store.save_status_delta(&task).await;
         match ending.written(&task, written).await {
-            crate::handler::event_processing::ending::Written::Stored => {}
+            crate::handler::event_processing::ending::Written::Stored => {
+                crate::handler::event_processing::notify_generation_bus(
+                    None,
+                    &*self.task_store,
+                    &id,
+                )
+                .await;
+            }
             crate::handler::event_processing::ending::Written::NotStored(_e)
             | crate::handler::event_processing::ending::Written::Unsettled(_e) => {
                 trace_warn!(task_id, error = %_e, "abandoned task not known to be ended; its claim is kept");

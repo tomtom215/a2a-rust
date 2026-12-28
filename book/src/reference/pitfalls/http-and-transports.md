@@ -137,9 +137,9 @@ Their build scripts compile `a2a.proto` with a vendored `protoc` (`protoc-bin-ve
 
 Only mapping 4 gRPC status codes to A2A error codes loses semantic information for `Unauthenticated`, `PermissionDenied`, `ResourceExhausted`, etc. Map all relevant codes explicitly so clients can distinguish between error categories.
 
-### Feature-gated code paths need their own dogfood pass
+### Verify feature-gated code paths separately
 
-The gRPC path behind `#[cfg(feature = "grpc")]` had the exact same placeholder URL bug that was already fixed for HTTP (Bug #12 → Bug #18). Feature-gated code is easy to miss during reviews. Always re-verify known bug patterns across all feature gates.
+Code behind `#[cfg(feature = "grpc")]` or other optional features is easy to miss during reviews and default test runs. Always re-verify known edge cases and error-handling fixes with `--all-features` enabled across every transport binding.
 
 ## WebSocket Server Pitfalls
 

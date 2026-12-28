@@ -12,7 +12,7 @@ use crate::store::claim::steering_tests::{claimed, every_case, fresh};
 #[cfg(feature = "sqlite")]
 mod sqlite {
     use super::*;
-    use crate::store::TaskStore;
+    use crate::store::TaskRepository;
 
     fn url() -> (String, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("a2a-steering-{}.db", uuid::Uuid::new_v4()));
@@ -32,9 +32,7 @@ mod sqlite {
         let (url, path) = url();
         let plain = crate::store::SqliteTaskStore::new(&url).await.unwrap();
         every_case(plain.turn_claims().unwrap()).await;
-        let tenants = crate::store::TenantAwareSqliteTaskStore::new(&url)
-            .await
-            .unwrap();
+        let tenants = crate::store::SqliteTaskStore::new(&url).await.unwrap();
         let claims = tenants.turn_claims().unwrap();
         assert!(
             claims.steering_signals().is_none(),
@@ -158,7 +156,7 @@ mod sqlite {
 #[cfg(feature = "postgres")]
 mod postgres {
     use super::*;
-    use crate::store::TaskStore;
+    use crate::store::TaskRepository;
 
     fn url() -> String {
         std::env::var("A2A_TEST_POSTGRES_URL").expect("A2A_TEST_POSTGRES_URL")
@@ -224,9 +222,7 @@ mod postgres {
     async fn postgres_hands_steering_over() {
         let plain = crate::store::PostgresTaskStore::new(&url()).await.unwrap();
         every_case(plain.turn_claims().unwrap()).await;
-        let tenants = crate::store::TenantAwarePostgresTaskStore::new(&url())
-            .await
-            .unwrap();
+        let tenants = crate::store::PostgresTaskStore::new(&url()).await.unwrap();
         every_case(tenants.turn_claims().unwrap()).await;
     }
 

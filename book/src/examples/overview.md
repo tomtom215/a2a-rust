@@ -65,17 +65,19 @@ the exact command.
      runs 100 end-to-end tests and the method × binding sweep and prints a
      pass/fail report.
 
-## Telemetry in every example
+## Telemetry in examples
 
-Every example binary that runs A2A code starts the SDK's `Telemetry` from the
-`OTEL_*` environment: with `OTEL_EXPORTER_OTLP_ENDPOINT` set it exports
-traces, metrics and logs over OTLP, and without it nothing is built, so a
-plain `cargo run` needs no collector. `OTEL_TRACES_EXPORTER=console` (and the
-metrics and logs equivalents) prints the signal instead. Because `Telemetry`
-and the OTLP exporter stack are gated behind the opt-in `otlp` feature on
-`a2a-protocol-sdk` (kept out of default features so minimal builds stay lean),
-each example enables `features = ["otlp"]` in its own `Cargo.toml` — copy that
-feature if you adopt the same startup pattern.
+Production and harness-backed examples (`deploy-agent`, `echo-agent`,
+`agent-team`, and the multi-agent/LLM examples) start the SDK's `Telemetry`
+from the `OTEL_*` environment: with `OTEL_EXPORTER_OTLP_ENDPOINT` set they
+export traces, metrics and logs over OTLP, and without it nothing is built, so
+a plain `cargo run` needs no collector. `OTEL_TRACES_EXPORTER=console` (and
+the metrics and logs equivalents) prints the signal instead. Because
+`Telemetry` and the OTLP exporter stack are gated behind the opt-in `otlp`
+feature on `a2a-protocol-sdk` (kept out of default features so minimal builds
+stay lean), `hello-agent` stays on default features with no telemetry
+boilerplate while those examples opt into `features = ["otlp"]` in their
+`Cargo.toml` — copy that feature when you adopt the same startup pattern.
 [`examples/README.md`](https://github.com/tomtom215/a2a-rust/blob/main/examples/README.md)
 describes every example from the repository's side.
 

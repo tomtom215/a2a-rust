@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The gate's two bounds added in 0.16.0: per partition (audit NEW-f-2) and
-//! per resolved address (audit NEW-d-3).
+//! The gate's two bounds added in 0.16.0: per partition and per resolved
+//! address.
 //!
 //! The clock is paused, as in `tests.rs`; a latched sender holds its permit
 //! until the test releases it, so "at once" is exact, not a timing guess.
@@ -117,7 +117,7 @@ async fn settle() {
 /// One caller fills its share of the gate with webhooks that never answer;
 /// another caller's delivery still runs at once. Before the partition bound
 /// the first caller held every overall permit and the second waited for one
-/// of its tarpits to give up (audit NEW-f-2).
+/// of its tarpits to give up.
 #[tokio::test(start_paused = true)]
 async fn one_partition_cannot_hold_every_overall_permit() {
     let sender = Arc::new(Latched::default());
@@ -172,7 +172,7 @@ async fn a_partition_over_its_share_waits_and_runs_when_one_of_its_own_ends() {
 
 /// A wildcard record: many names, one address. Before the address bound each
 /// name was its own destination and a victim took `push_max_in_flight`
-/// connections; now it takes `push_max_in_flight_per_host` (audit NEW-d-3).
+/// connections; now it takes `push_max_in_flight_per_host`.
 #[tokio::test(start_paused = true)]
 async fn names_that_resolve_to_one_address_share_its_bound() {
     let sender = Latched::resolving_to("203.0.113.9");

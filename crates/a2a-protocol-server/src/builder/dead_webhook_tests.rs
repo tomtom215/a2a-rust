@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The handler's push sender applies the dead-webhook policy (audit D-05):
-//! the builder wraps whatever sender it was given, a custom one included, and
-//! leaves it alone when both rules are off.
+//! The handler's push sender applies the dead-webhook policy: the builder
+//! wraps whatever sender it was given, a custom one included, and leaves it
+//! alone when both rules are off.
 
 use std::future::Future;
 use std::pin::Pin;

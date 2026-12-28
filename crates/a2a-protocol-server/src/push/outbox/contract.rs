@@ -160,11 +160,11 @@ pub async fn each_release_counts_an_attempt(outbox: &dyn PushOutbox) {
     }
 }
 
-/// Past the bound, recording drops the oldest row that is neither claimed
-/// nor ends a turn; with none, the new row unless it ends a turn, which is
-/// kept past the bound. This is the best-effort shedding of the profiles
-/// other than `DurableProduction`, which records with no bound
-/// ([`no_bound_drops_nothing`], R-004).
+/// Past the bound, recording drops the oldest row that is neither claimed nor
+/// ends a turn; with none, the new row unless it ends a turn, which is kept
+/// past the bound. This is the best-effort shedding of the profiles other
+/// than `DurableProduction`, which records with no bound
+/// ([`no_bound_drops_nothing`]).
 pub async fn the_bound_drops_what_the_lanes_drop(outbox: &dyn PushOutbox) {
     let w1 = delivery("", "a", TaskState::Working);
     let w2 = delivery("", "a", TaskState::Working);
@@ -193,7 +193,7 @@ pub async fn the_bound_drops_what_the_lanes_drop(outbox: &dyn PushOutbox) {
 /// With no bound (`usize::MAX`, as the lanes record under
 /// `DurableProduction`, where every row is a delivery owed) nothing is
 /// dropped, by recording or by reserving: not an older row, claimed or not,
-/// and not the new one, whether it ends a turn or not (R-004).
+/// and not the new one, whether it ends a turn or not.
 pub async fn no_bound_drops_nothing(outbox: &dyn PushOutbox) {
     let w1 = delivery("", "a", TaskState::Working);
     let w1_id = w1.delivery_id.clone();

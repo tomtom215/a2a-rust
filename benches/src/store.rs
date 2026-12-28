@@ -11,7 +11,7 @@ use a2a_protocol_types::params::ListTasksParams;
 use a2a_protocol_types::responses::TaskListResponse;
 use a2a_protocol_types::task::{Task, TaskId};
 
-use a2a_protocol_server::store::TaskStore;
+use a2a_protocol_server::store::{TaskRepository, TaskStore};
 
 /// A [`TaskStore`] that keeps nothing and returns nothing.
 ///
@@ -22,7 +22,7 @@ use a2a_protocol_server::store::TaskStore;
 /// always misses — so it belongs in benchmarks and nowhere else.
 pub struct DiscardTaskStore;
 
-impl TaskStore for DiscardTaskStore {
+impl TaskRepository for DiscardTaskStore {
     fn save<'a>(
         &'a self,
         _task: &'a Task,
@@ -60,3 +60,5 @@ impl TaskStore for DiscardTaskStore {
         Box::pin(async { Ok(()) })
     }
 }
+
+impl TaskStore for DiscardTaskStore {}

@@ -47,8 +47,15 @@ pub async fn purge(
     policy: &RetentionPolicy,
 ) -> Result<PurgeReport, sqlx::Error> {
     let labels = terminal_state_labels();
-    // `$2::interval` is evaluated against the database clock, not the
+    let in_clause = labels
+        .iter()
+        .map(|s| format!("'{s}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // `$1::interval` is evaluated against the database clock, not the
     // application's, for the same reason the SQLite side uses `strftime`.
+    // Inlining the static terminal state literals lets PostgreSQL match the
+    // partial retention index `idx_[tenant_]tasks_retention`.
     let interval = format!("{} seconds", policy.terminal_max_age.as_secs());
     let batch = i64::from(policy.effective_batch_size());
 
@@ -62,9 +69,9 @@ pub async fn purge(
     let sql = format!(
         "DELETE FROM {table} WHERE ctid IN ( \
              SELECT ctid FROM {table} \
-              WHERE state = ANY($1) \
-                AND updated_at < now() - $2::interval \
-              LIMIT $3 \
+              WHERE state IN ({in_clause}) \
+                AND updated_at < now() - $1::interval \
+              LIMIT $2 \
                 FOR UPDATE SKIP LOCKED \
          )"
     );
@@ -75,10 +82,9 @@ pub async fn purge(
             report.complete = false;
             break;
         }
-        // `table` is `&'static str`; the cut-off and batch are binds.
+        // `table` and `in_clause` are static enum/table literals; the cut-off and batch are binds.
         let deleted = crate::store::pg_retry::retry(&crate::metrics::NoopMetrics, || {
             sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-                .bind(&labels)
                 .bind(&interval)
                 .bind(batch)
                 .execute(pool)

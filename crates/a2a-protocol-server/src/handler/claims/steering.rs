@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Steering messages across replicas (ADR 0036): handing one to the replica
-//! that holds a task's claim, and moving what other replicas handed this one
-//! into the inboxes of the turns it runs.
+//! Steering messages across replicas: handing one to the replica that holds a
+//! task's claim, and moving what other replicas handed this one into the
+//! inboxes of the turns it runs.
 //!
 //! The sender's replica stores the message for the claim
 //! ([`TurnClaimStore::hand_steering`]); the claim's holder looks at what is
@@ -32,6 +32,16 @@ use crate::store::tenant::TenantContext;
 /// The most messages one look at the store reads, over every claim held.
 const PEEK_LIMIT: usize = 256;
 
+#[cfg(feature = "encryption")]
+const SEALED_STEERING_PREFIX: &str = "a2a-sealed:v1:";
+
+#[cfg(feature = "encryption")]
+fn steering_aad(partition: &str, task_id: &str) -> Vec<u8> {
+    serde_json::json!(["a2a-steering/v1", partition, task_id])
+        .to_string()
+        .into_bytes()
+}
+
 /// What a handler that takes steering does about its claims' stores.
 pub struct SteeringSync {
     /// Whether to listen for the store's signal that a message arrived,
@@ -39,6 +49,9 @@ pub struct SteeringSync {
     pub listen: bool,
     /// Where `received` and `unread` are counted.
     pub metrics: Arc<dyn Metrics>,
+    /// Optional AEAD cipher opening sealed steering messages read from the store.
+    #[cfg(feature = "encryption")]
+    pub cipher: Option<Arc<dyn crate::store::encrypted::AeadCipher>>,
 }
 
 impl RequestHandler {
@@ -57,27 +70,68 @@ impl RequestHandler {
         let Some(claims) = &self.turn_claims else {
             return Ok(Handed::Unsupported);
         };
-        let message = serde_json::to_string(steered)?;
+        let partition = TenantContext::partition();
+        let message = self
+            .encode_steering_payload(&partition, &task_id.0, steered)
+            .await?;
         Ok(claims
             .store
-            .hand_steering(
-                &TenantContext::partition(),
-                &task_id.0,
-                &message,
-                config.inbox_capacity(),
-            )
+            .hand_steering(&partition, &task_id.0, &message, config.inbox_capacity())
             .await?)
+    }
+
+    #[cfg_attr(
+        not(feature = "encryption"),
+        allow(
+            clippy::unused_async,
+            clippy::unused_async_trait_impl,
+            clippy::unused_self
+        )
+    )]
+    async fn encode_steering_payload(
+        &self,
+        partition: &str,
+        task_id: &str,
+        steered: &Steered,
+    ) -> ServerResult<String> {
+        #[cfg(feature = "encryption")]
+        if let Some(cipher) = &self.steering_cipher {
+            use base64::Engine as _;
+            let mut raw = zeroize::Zeroizing::new(serde_json::to_vec(steered)?);
+            let aad = steering_aad(partition, task_id);
+            let sealed = cipher.seal(std::mem::take(&mut *raw), &aad).await?;
+            return Ok(format!(
+                "{SEALED_STEERING_PREFIX}{}",
+                base64::engine::general_purpose::STANDARD.encode(sealed)
+            ));
+        }
+        let _ = (partition, task_id);
+        Ok(serde_json::to_string(steered)?)
     }
 }
 
+/// One held turn's inbox together with the `(partition, task_id)` key needed to
+/// authenticate sealed steering messages.
+struct HeldInbox {
+    token: String,
+    partition: String,
+    task_id: String,
+    inbox: Arc<Inbox>,
+}
+
 impl TurnClaims {
-    /// The claims whose turn has an inbox on this replica: token and inbox.
-    fn inboxes(&self) -> Vec<(String, Arc<Inbox>)> {
+    /// The claims whose turn has an inbox on this replica.
+    fn inboxes(&self) -> Vec<HeldInbox> {
         self.held()
             .iter()
             .filter_map(|(token, held)| {
                 let inbox = held.turn.as_ref()?.inbox()?;
-                Some((token.clone(), Arc::clone(inbox)))
+                Some(HeldInbox {
+                    token: token.clone(),
+                    partition: held.partition.clone(),
+                    task_id: held.task_id.0.clone(),
+                    inbox: Arc::clone(inbox),
+                })
             })
             .collect()
     }
@@ -96,7 +150,7 @@ impl TurnClaims {
         if inboxes.is_empty() {
             return;
         }
-        let tokens: Vec<String> = inboxes.iter().map(|(token, _)| token.clone()).collect();
+        let tokens: Vec<String> = inboxes.iter().map(|h| h.token.clone()).collect();
         let pending = match self
             .store
             .peek_steering(&self.owner, &tokens, PEEK_LIMIT)
@@ -114,15 +168,16 @@ impl TurnClaims {
             if full.contains(&item.token) {
                 continue;
             }
-            let Some((_, inbox)) = inboxes.iter().find(|(token, _)| *token == item.token) else {
+            let Some(held) = inboxes.iter().find(|h| h.token == item.token) else {
                 continue;
             };
-            match serde_json::from_str::<Steered>(&item.message) {
+            match decode_steering_payload(sync, &held.partition, &held.task_id, &item.message).await
+            {
                 Err(_e) => {
-                    trace_warn!(error = %_e, "a stored steering message is not one; dropped");
+                    trace_warn!(error = %_e, "a stored steering message could not be decoded; dropped");
                     done.push(item.seq);
                 }
-                Ok(steered) => match inbox.try_push(steered) {
+                Ok(steered) => match held.inbox.try_push(steered) {
                     Ok(()) => {
                         sync.metrics.on_steering(outcome::RECEIVED);
                         done.push(item.seq);
@@ -143,6 +198,35 @@ impl TurnClaims {
             trace_warn!(error = %_e, "delivered steering messages not deleted from the store");
         }
     }
+}
+
+#[cfg_attr(not(feature = "encryption"), allow(clippy::unused_async))]
+async fn decode_steering_payload(
+    sync: &SteeringSync,
+    partition: &str,
+    task_id: &str,
+    raw: &str,
+) -> Result<Steered, String> {
+    #[cfg(feature = "encryption")]
+    if let Some(cipher) = &sync.cipher {
+        use base64::Engine as _;
+        let encoded = raw.strip_prefix(SEALED_STEERING_PREFIX).ok_or_else(|| {
+            "unsealed steering payload refused when cipher is configured".to_owned()
+        })?;
+        let sealed = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|e| format!("invalid sealed steering base64: {e}"))?;
+        let aad = steering_aad(partition, task_id);
+        let plaintext = zeroize::Zeroizing::new(
+            cipher
+                .open(sealed, &aad)
+                .await
+                .map_err(|e| format!("steering decryption failed: {e}"))?,
+        );
+        return serde_json::from_slice(&plaintext).map_err(|e| e.to_string());
+    }
+    let _ = (sync, partition, task_id);
+    serde_json::from_str::<Steered>(raw).map_err(|e| e.to_string())
 }
 
 /// Looks at the store for steering messages every `every`, and when the

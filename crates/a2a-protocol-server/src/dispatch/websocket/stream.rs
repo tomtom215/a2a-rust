@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A streaming call's events, one frame each, and the end of the call with
-//! them: the call's span and `rpc.server.call.duration` cover the stream
-//! (`rpc_span::stream`). Moved out of `websocket.rs`, which is over the
-//! 500-line limit.
+//! Streaming WebSocket event forwarding and span/metric lifecycle
+//! (`rpc_span::stream`).
 
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 

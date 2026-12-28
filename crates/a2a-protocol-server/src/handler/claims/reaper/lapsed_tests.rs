@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! One look of the reaper over a parked task whose lease lapsed (COR-08),
-//! against in-memory stores: what it ends, what it leaves, what it releases,
-//! and what an idle look costs the lease store.
+//! One look of the reaper over a parked task whose lease lapsed, against
+//! in-memory stores: what it ends, what it leaves, what it releases, and what
+//! an idle look costs the lease store.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -22,7 +22,9 @@ use crate::executor::AgentExecutor;
 use crate::request_context::RequestContext;
 use crate::store::claim::{InMemoryTurnClaims, TurnClaimStore};
 use crate::store::lease::{LapsedLease, LapsedLeases, now_unix_ms};
-use crate::store::{InMemoryLeaseStore, InMemoryTaskStore, LeaseStore, TaskStore};
+use crate::store::{
+    EventLog, InMemoryLeaseStore, InMemoryTaskStore, LeaseStore, TaskRepository, TaskStore,
+};
 use crate::streaming::EventQueueWriter;
 
 /// What the executor's `cancel` hook does.
@@ -33,12 +35,6 @@ enum Hook {
     Hangs,
     /// Never returns the first time, returns after that.
     HangsOnce,
-    /// Returns after this long.
-    #[cfg_attr(
-        not(any(feature = "sqlite", feature = "postgres")),
-        allow(dead_code, reason = "used by the persistent-store tests")
-    )]
-    Sleeps(Duration),
 }
 
 /// Counts the `cancel` hooks it is asked to run.
@@ -78,10 +74,6 @@ impl AgentExecutor for Executor {
         match (self.hook, before) {
             (Hook::Fails, _) => Box::pin(async { Err(A2aError::internal("will not")) }),
             (Hook::Hangs, _) | (Hook::HangsOnce, 0) => Box::pin(std::future::pending()),
-            (Hook::Sleeps(d), _) => Box::pin(async move {
-                tokio::time::sleep(d).await;
-                Ok(())
-            }),
             (Hook::Returns | Hook::HangsOnce, _) => Box::pin(async { Ok(()) }),
         }
     }
@@ -112,7 +104,7 @@ struct Counting {
     renewed_after: std::sync::Mutex<Option<bool>>,
     /// Each listed key is granted again, at the deadline listed, as soon as
     /// the list is read: a grant the pass cannot tell from the lapsed one by
-    /// its deadline (a clock that stepped back, R-032).
+    /// its deadline (a clock that stepped back).
     regrant_after_list: std::sync::atomic::AtomicBool,
 }
 
@@ -481,7 +473,5 @@ async fn an_idle_look_asks_the_lease_store_once() {
 mod claim;
 mod commit;
 mod halted;
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-mod persistent;
 mod stale;
 mod walk;

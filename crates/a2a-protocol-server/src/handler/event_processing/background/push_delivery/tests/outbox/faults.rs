@@ -238,11 +238,10 @@ impl PushOutbox for RefusesFirst {
     }
 }
 
-/// Under `DurableProduction` (X3-9) a lane's delivery the outbox refused is
-/// not left to the one attempt from memory: it is recorded again, under the
-/// id it was sent from memory with, once the outbox takes rows, and the
-/// worker delivers it from there. Before, nothing recorded it: the outbox
-/// never held the row.
+/// Under `DurableProduction` a lane's delivery the outbox refused is not left
+/// to the one attempt from memory: it is recorded again, under the id it was
+/// sent from memory with, once the outbox takes rows, and the worker delivers
+/// it from there. Before, nothing recorded it: the outbox never held the row.
 #[tokio::test(start_paused = true)]
 async fn a_refused_delivery_is_recorded_again_under_its_id_when_kept() {
     let mut s = setup(&["http://a.example.com/h"]).await;
@@ -341,8 +340,8 @@ async fn a_kept_delivery_does_not_hold_the_lane_past_shutdown() {
     .expect("the lane is idle after shutdown");
 }
 
-/// Kept lanes over an outbox whose quota no event fits (X4-4), refusing
-/// `transient` records first as a database that is down does.
+/// Kept lanes over an outbox whose quota no event fits, refusing `transient`
+/// records first as a database that is down does.
 fn oversized(s: &Setup, transient: usize) -> (PushLanes, Arc<RefusesFirst>) {
     let outbox = Arc::new(RefusesFirst {
         inner: Arc::new(InMemoryPushOutbox::new().with_quota(crate::push::OutboxQuota::new(1, 1))),
@@ -364,9 +363,9 @@ fn oversized(s: &Setup, transient: usize) -> (PushLanes, Arc<RefusesFirst>) {
     (lanes, outbox)
 }
 
-/// Deliveries the outbox refuses for good (X4-4) are sent once from memory
-/// and not recorded again, even on lanes that keep what was refused: no room
-/// will be made for them, so asking again only holds the lane.
+/// Deliveries the outbox refuses for good are sent once from memory and not
+/// recorded again, even on lanes that keep what was refused: no room will be
+/// made for them, so asking again only holds the lane.
 #[tokio::test(start_paused = true)]
 async fn an_oversized_delivery_is_not_recorded_again_when_kept() {
     let mut s = setup(&["http://a.example.com/h"]).await;

@@ -11,6 +11,9 @@ edition.workspace      = true
 rust-version.workspace = true
 license.workspace      = true
 
+[features]
+compat-v0 = ["a2a-protocol-types/compat-v0", "a2a-protocol-server/compat-v0"]
+
 [dependencies]
 a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
 # `otlp`: the SDK's `Telemetry`, which exports each
@@ -27,3 +30,6 @@ hyper          = { workspace = true }
 hyper-util     = { workspace = true, features = ["server", "server-auto"] }
 http-body-util = { workspace = true }
 tonic          = { workspace = true }
+
+# Non-library workspace member; opts out of [workspace.lints] panic denials.
+[lints]

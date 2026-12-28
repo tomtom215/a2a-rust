@@ -1,18 +1,79 @@
 # Quick Start
 
-Two examples, in order. `hello-agent` is the smallest complete agent, one screen of code — start there. `echo-agent` is the full tour: every A2A method over every binding.
+Build and run a working A2A agent from crates.io in under two minutes — no repository clone required.
 
-## The Smallest Agent
+## 1. Create a New Project
 
 ```bash
-git clone https://github.com/tomtom215/a2a-rust.git
-cd a2a-rust
-cargo run -p hello-agent
+cargo new hello-a2a
+cd hello-a2a
 ```
 
-It listens on `http://127.0.0.1:3000`. Send it a message:
+Add `a2a-protocol-sdk` and a minimal `tokio` runtime to `Cargo.toml`:
+
+```toml
+[dependencies]
+a2a-protocol-sdk = "0.17"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+```
+
+*(Everything below compiles on `a2a-protocol-sdk`'s default features alone — no extra feature flags, external `protoc`, or telemetry boilerplate.)*
+
+## 2. Write the Agent
+
+Replace `src/main.rs` with:
+
+```rust,no_run
+use std::sync::Arc;
+
+use a2a_protocol_sdk::prelude::*;
+
+struct HelloAgent;
+
+agent_executor!(HelloAgent, |ctx, queue| async {
+    let who = ctx.message.text().unwrap_or("world");
+    EventEmitter::new(ctx, queue)
+        .complete_with_text(format!("Hello, {who}!"))
+        .await
+});
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // What clients discover at /.well-known/agent-card.json. An A2A server
+    // must publish one, so build() refuses a handler without it.
+    let card = AgentCard::new("hello-agent", "1.0.0", AgentInterface::jsonrpc("http://127.0.0.1:3000"))
+        .with_description("Greets whoever sends it a message")
+        .with_skill(
+            AgentSkill::new("hello", "Hello", "Greets whoever sends it a message")
+                .with_tags(["greeting"]),
+        );
+    let handler = Arc::new(
+        RequestHandlerBuilder::new(HelloAgent)
+            .with_agent_card(card)
+            .build()?,
+    );
+    Server::bind("127.0.0.1:3000")
+        .await?
+        .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
+        .await
+        .into_result()?;
+    Ok(())
+}
+```
+
+## 3. Run and Send a Message
+
+Start the agent:
 
 ```bash
+cargo run
+```
+
+In a second terminal, fetch its Agent Card and send a message:
+
+```bash
+curl http://127.0.0.1:3000/.well-known/agent-card.json
+
 curl -X POST http://127.0.0.1:3000 \
   -H 'content-type: application/json' \
   -H 'A2A-Version: 1.0' \
@@ -32,66 +93,28 @@ The `A2A-Version: 1.0` header is required — the server refuses requests that
 omit it with `VERSION_NOT_SUPPORTED`, rather than guessing which spec revision
 you meant.
 
-That is the agent, condensed from `examples/hello-agent/src/main.rs`. The full example builds its card in a separate `card()` function and enables the opt-in `otlp` feature in `examples/hello-agent/Cargo.toml` so `Telemetry::builder()` is available in `prelude::*` (starting OpenTelemetry from `OTEL_*`, exporting nothing unless an OTLP endpoint is set, and flushing on `SIGTERM` or Ctrl-C). The condensed version below compiles with `a2a-protocol-sdk`'s default features alone. [Hello Agent](../examples/hello-agent.md) walks through the full example:
-
-```rust,no_run
-use a2a_protocol_sdk::prelude::*;
-
-struct HelloAgent;
-
-agent_executor!(HelloAgent, |ctx, queue| async {
-    let who = ctx.message.text().unwrap_or("world");
-    EventEmitter::new(ctx, queue)
-        .complete_with_text(format!("Hello, {who}!"))
-        .await
-});
-
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
-    // What clients discover at /.well-known/agent-card.json. An A2A server
-    // must publish one, so build() refuses a handler without it.
-    let card = AgentCard::new("hello-agent", "0.0.0", AgentInterface::jsonrpc("http://127.0.0.1:3000"))
-        .with_description("Greets whoever sends it a message")
-        .with_skill(
-            AgentSkill::new("hello", "Hello", "Greets whoever sends it a message")
-                .with_tags(["greeting"]),
-        );
-    let handler = std::sync::Arc::new(
-        RequestHandlerBuilder::new(HelloAgent)
-            .with_agent_card(card)
-            .build()
-            .expect("build handler"),
-    );
-    Server::bind("127.0.0.1:3000")
-        .await?
-        .serve_with_shutdown(JsonRpcDispatcher::new(handler), shutdown_signal())
-        .await
-        // A server that refused to start returns at once, saying why.
-        .into_result()?;
-    Ok(())
-}
-```
-
-Three things carry the weight:
+Three helpers carry the weight:
 
 - **`agent_executor!`** writes the `AgentExecutor` impl for you. The trait
   returns `Pin<Box<dyn Future>>` for object safety; the macro hides that.
 - **`EventEmitter`** caches `task_id` and `context_id` off the context, turning
   each event into a one-liner instead of a struct literal.
-  `complete_with_text` is the whole answer of a one-shot agent: the result
-  artifact (under a fresh UUID), then the terminal `Completed` status, in the
-  order the protocol needs.
+  `complete_with_text` emits the result artifact (under a fresh UUID) followed
+  by the terminal `Completed` status in the order the protocol requires.
 - **`ctx.message.text()`** returns the first text part, skipping any file or
   URL parts before it. No `PartContent` match needed for the common case.
 
-`a2a-protocol-sdk` and `tokio` are the only dependencies — everything in the condensed agent above except the `#[tokio::main]` runtime comes from `prelude::*` on default features (add `features = ["otlp"]` on `a2a-protocol-sdk`, as `examples/hello-agent/Cargo.toml` does, if you also want `Telemetry` in `prelude::*`).
+See [Hello Agent](../examples/hello-agent.md) for a line-by-line walkthrough.
 
-## Running the Echo Agent
+## Optional: Full-Surface Demo from the Repository
 
-`echo-agent` goes the other direction: it serves all four bindings, drives all
-eleven methods over each, and prints the resulting coverage matrix.
+If you want to watch all eleven A2A methods run across all four bindings
+(JSON-RPC, HTTP+JSON, gRPC, and WebSocket) in one command, clone the repository
+and run `echo-agent`:
 
 ```bash
+git clone --depth 1 https://github.com/tomtom215/a2a-rust.git
+cd a2a-rust
 cargo run -p echo-agent
 ```
 

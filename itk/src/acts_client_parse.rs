@@ -27,13 +27,25 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
-use a2a_protocol_client::ClientBuilder;
+use a2a_protocol_client::{ClientBuilder, ClientError};
 use a2a_protocol_types::message::{Message, MessageId, Part, PartContent};
-use a2a_protocol_types::params::{MessageSendParams, TaskQueryParams};
+use a2a_protocol_types::params::{MessageSendParams, StreamRequest, TaskQueryParams};
 
-/// Reads the `{operation, wire_payload}` request from the message's data
-/// part.
-pub(crate) fn request(message: &Message) -> Result<(String, Value), String> {
+/// Parsed input to `tck-client-parse`: either a single `wire_payload` or a
+/// sequence of streaming frames (`wire_stream`).
+pub(crate) enum ParseRequest {
+    Unary {
+        operation: String,
+        wire_payload: Value,
+    },
+    Stream {
+        operation: String,
+        wire_stream: Vec<Value>,
+    },
+}
+
+/// Reads `{operation, wire_payload | wire_stream}` from the message's data part.
+pub(crate) fn request(message: &Message) -> Result<ParseRequest, String> {
     let data = message
         .parts
         .iter()
@@ -41,27 +53,57 @@ pub(crate) fn request(message: &Message) -> Result<(String, Value), String> {
             PartContent::Data(v) => Some(v),
             _ => None,
         })
-        .ok_or("tck-client-parse needs a data part with {operation, wire_payload}")?;
+        .ok_or("tck-client-parse needs a data part with {operation, wire_payload|wire_stream}")?;
     let operation = data
         .get("operation")
         .and_then(Value::as_str)
         .ok_or("tck-client-parse: `operation` is missing")?
         .to_owned();
+    if let Some(stream) = data.get("wire_stream") {
+        let items = stream
+            .as_array()
+            .ok_or("tck-client-parse: `wire_stream` must be an array")?
+            .clone();
+        return Ok(ParseRequest::Stream {
+            operation,
+            wire_stream: items,
+        });
+    }
     let payload = data
         .get("wire_payload")
         .cloned()
         .ok_or("tck-client-parse: `wire_payload` is missing")?;
-    Ok((operation, payload))
+    Ok(ParseRequest::Unary {
+        operation,
+        wire_payload: payload,
+    })
 }
 
-/// Runs `operation` through this SDK's client against a fixture that serves
-/// `payload`, and returns what the client parsed, as JSON.
-pub(crate) async fn parse(operation: &str, payload: Value) -> Result<Value, String> {
-    let (addr, fixture) = serve(payload).await?;
-    let base = format!("http://{addr}");
-    let result = drive(operation, &base).await;
-    fixture.abort();
-    result
+/// Runs `req` through this SDK's client against a loopback fixture serving the
+/// canned wire payload/stream, and returns what the client parsed, as JSON.
+pub(crate) async fn parse(req: ParseRequest) -> Result<Value, String> {
+    match req {
+        ParseRequest::Unary {
+            operation,
+            wire_payload,
+        } => {
+            let (addr, fixture) = serve_unary(wire_payload).await?;
+            let base = format!("http://{addr}");
+            let result = drive_unary(&operation, &base).await;
+            fixture.abort();
+            result
+        }
+        ParseRequest::Stream {
+            operation,
+            wire_stream,
+        } => {
+            let (addr, fixture) = serve_stream(wire_stream).await?;
+            let base = format!("http://{addr}");
+            let result = drive_stream(&operation, &base).await;
+            fixture.abort();
+            result
+        }
+    }
 }
 
 fn reserialize(e: serde_json::Error) -> String {
@@ -84,7 +126,7 @@ fn surfaced(
     }
 }
 
-async fn drive(operation: &str, base: &str) -> Result<Value, String> {
+async fn drive_unary(operation: &str, base: &str) -> Result<Value, String> {
     match operation {
         "get_agent_card" => {
             let card = a2a_protocol_client::discovery::resolve_agent_card(base)
@@ -127,6 +169,64 @@ async fn drive(operation: &str, base: &str) -> Result<Value, String> {
     }
 }
 
+async fn drain_events(mut stream: a2a_protocol_client::EventStream) -> Result<Value, String> {
+    let mut events = Vec::new();
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(ev) => {
+                events.push(serde_json::to_value(&ev).map_err(reserialize)?);
+            }
+            // Canned streaming fixtures (e.g. CLIENT-PARSE-009) may close EOF
+            // after a non-terminal event once all fixture frames are sent.
+            Err(ClientError::IncompleteStream { .. }) if !events.is_empty() => break,
+            Err(e) => return Err(format!("client refused the stream: {e}")),
+        }
+    }
+    Ok(json!({ "events": events }))
+}
+
+async fn drive_stream(operation: &str, base: &str) -> Result<Value, String> {
+    let client = ClientBuilder::new(base)
+        .with_protocol_version(a2a_protocol_types::ProtocolVersion::V1_1)
+        .build()
+        .map_err(|e| format!("client: {e}"))?;
+    match operation {
+        "send_streaming_message" => {
+            let message = Message::user(
+                MessageId::new("client-parse"),
+                vec![Part::text("client parse")],
+            );
+            let stream = client
+                .stream_message(MessageSendParams::new(message))
+                .await
+                .map_err(|e| format!("client refused the stream: {e}"))?;
+            drain_events(stream).await
+        }
+        "subscribe_to_task" => {
+            let stream = client
+                .subscribe_to_task("client-parse")
+                .await
+                .map_err(|e| format!("client refused the stream: {e}"))?;
+            drain_events(stream).await
+        }
+        "send_live_message" => {
+            let message = Message::user(
+                MessageId::new("client-parse"),
+                vec![Part::text("client parse")],
+            );
+            let session = client
+                .send_live_message(StreamRequest::request(MessageSendParams::new(message)))
+                .await
+                .map_err(|e| format!("client refused the live stream: {e}"))?;
+            let (_, stream) = session.split();
+            drain_events(stream).await
+        }
+        other => Err(format!(
+            "tck-client-parse: no streaming client call for {other}"
+        )),
+    }
+}
+
 /// The body the fixture sends for a request whose JSON-RPC id is `id`.
 fn answer(payload: &Value, id: &Value, is_card_path: bool) -> Value {
     if !is_card_path
@@ -145,9 +245,9 @@ fn answer(payload: &Value, id: &Value, is_card_path: bool) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": inner})
 }
 
-/// A loopback HTTP/1.1 listener answering every request from `payload`.
+/// A loopback HTTP/1.1 listener answering every unary request from `payload`.
 /// Aborting the returned handle stops it.
-async fn serve(payload: Value) -> Result<(SocketAddr, tokio::task::JoinHandle<()>), String> {
+async fn serve_unary(payload: Value) -> Result<(SocketAddr, tokio::task::JoinHandle<()>), String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("fixture bind: {e}"))?;
@@ -176,6 +276,46 @@ async fn serve(payload: Value) -> Result<(SocketAddr, tokio::task::JoinHandle<()
                     body.len()
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            });
+        }
+    });
+    Ok((addr, handle))
+}
+
+/// A loopback HTTP/1.1 SSE listener answering each streaming request with the
+/// frames in `frames`, re-issued under the caller's JSON-RPC request ID.
+async fn serve_stream(
+    frames: Vec<Value>,
+) -> Result<(SocketAddr, tokio::task::JoinHandle<()>), String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("fixture bind: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("fixture addr: {e}"))?;
+    let handle = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let frames = frames.clone();
+            tokio::spawn(async move {
+                let Some((_head, body)) = read_request(&mut stream).await else {
+                    return;
+                };
+                let id = serde_json::from_slice::<Value>(&body)
+                    .ok()
+                    .and_then(|v| v.get("id").cloned())
+                    .unwrap_or(Value::Null);
+                let mut sse = String::from(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                     Cache-Control: no-cache\r\nConnection: close\r\n\r\n",
+                );
+                for frame in &frames {
+                    let item = answer(frame, &id, false).to_string();
+                    sse.push_str("data: ");
+                    sse.push_str(&item);
+                    sse.push_str("\n\n");
+                }
+                let _ = stream.write_all(sse.as_bytes()).await;
                 let _ = stream.shutdown().await;
             });
         }
@@ -225,7 +365,7 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<(String, Vec
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, parse};
+    use super::{ParseRequest, answer, parse};
     use serde_json::json;
 
     #[test]
@@ -256,7 +396,12 @@ mod tests {
     async fn the_client_surfaces_a_golden_error_through_http() {
         let payload = json!({"jsonrpc": "2.0", "id": "req-004",
                              "error": {"code": -32001, "message": "Task not found"}});
-        let parsed = parse("get_task", payload).await.expect("surfaced");
+        let parsed = parse(ParseRequest::Unary {
+            operation: "get_task".to_owned(),
+            wire_payload: payload,
+        })
+        .await
+        .expect("surfaced");
         assert_eq!(parsed["error"]["code"], -32001);
         assert!(
             parsed["error"]["message"]
@@ -275,8 +420,70 @@ mod tests {
                 "status": {"state": "TASK_STATE_COMPLETED", "timestamp": "2025-05-25T20:00:00Z"}
             }
         });
-        let parsed = parse("get_task", payload).await.expect("parsed");
+        let parsed = parse(ParseRequest::Unary {
+            operation: "get_task".to_owned(),
+            wire_payload: payload,
+        })
+        .await
+        .expect("parsed");
         assert_eq!(parsed["id"], "task-1");
         assert_eq!(parsed["status"]["state"], "TASK_STATE_COMPLETED");
+    }
+
+    #[tokio::test]
+    async fn the_client_skips_unknown_stream_events_and_parses_stream_error() {
+        let frames = vec![
+            json!({
+                "jsonrpc": "2.0", "id": "req-011",
+                "result": {
+                    "task": {
+                        "id": "task-se-001", "contextId": "ctx-se-001",
+                        "status": {"state": "TASK_STATE_WORKING"},
+                        "generation": "2"
+                    }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": "req-011",
+                "result": {
+                    "futureEvent": {"taskId": "task-se-001", "detail": "future"}
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": "req-011",
+                "result": {
+                    "error": {
+                        "taskId": "task-se-001",
+                        "code": "INVALID_ARGUMENT",
+                        "message": "rejected",
+                        "referenceId": "msg-se-1"
+                    }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": "req-011",
+                "result": {
+                    "statusUpdate": {
+                        "taskId": "task-se-001", "contextId": "ctx-se-001",
+                        "status": {"state": "TASK_STATE_COMPLETED"},
+                        "generation": "3"
+                    }
+                }
+            }),
+        ];
+        let parsed = parse(ParseRequest::Stream {
+            operation: "send_live_message".to_owned(),
+            wire_stream: frames,
+        })
+        .await
+        .expect("parsed stream");
+        let events = parsed["events"].as_array().expect("events array");
+        assert_eq!(events.len(), 3, "{parsed}");
+        assert_eq!(events[1]["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(events[1]["error"]["referenceId"], "msg-se-1");
+        assert_eq!(
+            events[2]["statusUpdate"]["status"]["state"],
+            "TASK_STATE_COMPLETED"
+        );
     }
 }

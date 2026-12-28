@@ -195,7 +195,7 @@ fn an_input_required_task_says_the_bridge_cannot_continue_it() {
 fn non_text_parts_are_counted_rather_than_silently_dropped() {
     let mut task = task_in(TaskState::Completed, Some("text part"), None);
     if let Some(artifacts) = task.artifacts.as_mut() {
-        artifacts[0].parts.push(Part::raw("aGk="));
+        artifacts[0].parts.push(Part::raw(b"hi".as_slice()));
     }
     assert_eq!(mapping::dropped_part_count(&task), 1);
     let (blocks, _) = mapping::task_to_result(&task);

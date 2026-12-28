@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+
+//! Task store eviction (capacity + TTL), timestamp formatting, and executor
+//! timeout tests.
+
+use super::*;
+
+#[tokio::test]
+async fn task_store_eviction_on_write() {
+    let config = TaskStoreConfig::default()
+        .with_max_capacity(Some(2))
+        .with_task_ttl(None);
+    let store = InMemoryTaskStore::with_config(config);
+
+    // Write 3 tasks, first two completed
+    for i in 0..3 {
+        let task = Task::new(
+            TaskId::new(format!("task-{i}")),
+            ContextId::new("ctx"),
+            if i < 2 {
+                TaskStatus::new(TaskState::Completed)
+            } else {
+                TaskStatus::new(TaskState::Working)
+            },
+        );
+        a2a_protocol_server::TaskRepository::save(&store, &task)
+            .await
+            .unwrap();
+    }
+
+    // The oldest completed task should have been evicted
+    let list = a2a_protocol_server::TaskRepository::list(
+        &store,
+        &ListTasksParams::new().with_page_size(50),
+    )
+    .await
+    .unwrap();
+    assert_eq!(list.tasks.len(), 2, "should have evicted one task");
+}
+
+#[tokio::test]
+async fn utc_now_iso8601_format() {
+    let ts = a2a_protocol_types::utc_now_iso8601();
+    // Should be in format "YYYY-MM-DDTHH:MM:SS.mmmZ" (ms precision, §5.6.1)
+    assert_eq!(ts.len(), 24, "timestamp should be 24 chars: {ts}");
+    assert!(ts.ends_with('Z'), "timestamp must end with Z: {ts}");
+    assert!(ts.contains('T'), "timestamp must contain T: {ts}");
+    assert_eq!(&ts[4..5], "-", "char at index 4 must be '-': {ts}");
+    assert_eq!(&ts[7..8], "-", "char at index 7 must be '-': {ts}");
+    assert_eq!(&ts[13..14], ":", "char at index 13 must be ':': {ts}");
+    assert_eq!(&ts[16..17], ":", "char at index 16 must be ':': {ts}");
+    assert_eq!(&ts[19..20], ".", "char at index 19 must be '.': {ts}");
+}
+
+#[tokio::test]
+async fn task_store_background_eviction() {
+    let store = InMemoryTaskStore::with_config(
+        TaskStoreConfig::default()
+            .with_max_capacity(Some(100))
+            .with_task_ttl(Some(Duration::from_millis(1))),
+    );
+
+    // Insert a completed task
+    let task = Task::new(
+        TaskId::new("evict-me"),
+        ContextId::new("ctx"),
+        TaskStatus::new(TaskState::Completed),
+    );
+    a2a_protocol_server::TaskRepository::save(&store, &task)
+        .await
+        .unwrap();
+
+    // Wait for TTL to expire
+    tokio::time::sleep(Duration::from_millis(10)).await;
+
+    // Run background eviction
+    store.run_eviction().await;
+
+    // Task should be evicted
+    let result = a2a_protocol_server::TaskRepository::get(&store, &TaskId::new("evict-me"))
+        .await
+        .unwrap();
+    assert!(result.is_none(), "expired task should have been evicted");
+}
+
+#[tokio::test]
+async fn executor_timeout() {
+    let handler = RequestHandlerBuilder::new(SlowExecutor)
+        .without_agent_card()
+        .with_executor_timeout(Duration::from_millis(100))
+        .build()
+        .unwrap();
+
+    let result = handler
+        .on_send_message(make_send_params("timeout test"), false, None)
+        .await;
+    match result {
+        Ok(a2a_protocol_server::SendMessageResult::Response(SendMessageResponse::Task(task))) => {
+            assert_eq!(
+                task.status.state,
+                TaskState::Failed,
+                "should be failed due to timeout"
+            );
+        }
+        // The blocking caller gets the task back Failed, not an error.
+        other => panic!("expected the task, Failed, from a timeout; got {other:?}"),
+    }
+}

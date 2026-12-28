@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! A task's webhook list that cannot be read (audit D-04).
+//! A task's webhook list that cannot be read.
 //!
 //! Until 2026-10-31 both delivery paths returned without a word when
 //! `PushConfigStore::list` failed, so a database outage looked like a task
@@ -240,8 +240,8 @@ async fn a_task_with_no_webhooks_reports_nothing() {
 /// Under `DurableProduction` (`keep_unrecorded`) a lane's record whose
 /// configs cannot be read reads them again until they answer, and the event
 /// is then recorded and delivered from the outbox: the task may have
-/// webhooks, and they are owed (R-005). Until then the record gave up with
-/// nothing recorded, and the webhook was never told.
+/// webhooks, and they are owed. Until then the record gave up with nothing
+/// recorded, and the webhook was never told.
 #[tokio::test(start_paused = true)]
 async fn a_kept_record_whose_configs_cannot_be_read_reads_them_again() {
     let (sends, metrics) = (Arc::new(Sends::default()), Arc::new(Seen::default()));

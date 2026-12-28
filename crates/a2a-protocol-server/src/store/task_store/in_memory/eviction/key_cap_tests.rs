@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The idempotency index holds at most
-//! `TaskStoreConfig::max_idempotency_keys` keys (release audit F8).
+//! `TaskStoreConfig::max_idempotency_keys` keys.
 //!
 //! Its TTL bounds how long a key is kept, not how many there are: a client
 //! sending keyed messages as fast as it can added one entry per send for a
@@ -10,7 +10,7 @@
 //! expiring what it can, and never evicts a live one to make room.
 
 use super::super::InMemoryTaskStore;
-use crate::store::{IdempotencyClaim, TaskStore, TaskStoreConfig};
+use crate::store::{IdempotencyClaim, IdempotencyStore, TaskStoreConfig};
 use a2a_protocol_types::message::MessageId;
 use a2a_protocol_types::task::TaskId;
 use std::time::Duration;

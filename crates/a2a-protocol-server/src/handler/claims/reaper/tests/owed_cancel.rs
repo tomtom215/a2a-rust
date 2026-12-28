@@ -2,12 +2,12 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A `CancelTask` of a task no turn runs tells its log and webhooks that it
-//! ended (COR-02). When that announce fails, the ending is still owed, and
-//! something must say so: a claim row behind the terminal task, which the
-//! reaper's `finish_ended` finds once it is stale and completes (ENG07-D4,
-//! found by ENG-07's lifecycle trace, 2026-11-29). Until this change the
-//! failure was only logged, no claim row existed, and no later look found
-//! the task: its log never ended and its webhooks never heard.
+//! ended. When that announce fails, the ending is still owed, and something
+//! must say so: a claim row behind the terminal task, which the reaper's
+//! `finish_ended` finds once it is stale and completes (found by ENG-07's
+//! lifecycle trace). Until this change the failure was only logged, no claim
+//! row existed, and no later look found the task: its log never ended and its
+//! webhooks never heard.
 
 #![cfg(feature = "sqlite")]
 
@@ -128,13 +128,13 @@ async fn postgres_an_unattended_cancel_told_leaves_no_claim() {
 }
 
 /// The cancel stored `canceled` and then stopped before it announced, as a
-/// process killed there stops (the request dropped once its write landed):
-/// the ending must still be recorded as owed, and the reaper completes it.
-/// Until 2026-12-03 a failed read after the write stood in for the kill; a
-/// cancel now answers the status it wrote when that read fails (FUP-04). Until
-/// 2026-11-29 the record was taken after the write (ENG07-D4's first fix),
-/// and an error or a kill between the two left an ended task with nothing
-/// saying its ending was owed (the review of 2026-11-29).
+/// process killed there stops (the request dropped once its write landed): the
+/// ending must still be recorded as owed, and the reaper completes it. Until
+/// 2026-12-03 a failed read after the write stood in for the kill; a cancel
+/// now answers the status it wrote when that read fails. Until 2026-11-29 the
+/// record was taken after the write (ENG07-D4's first fix), and an error or a
+/// kill between the two left an ended task with nothing saying its ending was
+/// owed (the review of 2026-11-29).
 async fn a_cancel_that_fails_after_its_write_still_leaves_its_ending_owed_on(rig: Rig) {
     let handler = RequestHandlerBuilder::new(Cancelable)
         .without_agent_card()

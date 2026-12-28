@@ -4,13 +4,10 @@
 //! Reading a request's params on the HTTP+JSON binding, which happens
 //! before the handler — and so before the interceptor chain — sees the call.
 //!
-//! Until 2026-10-20 a request whose body was not JSON, whose body did not
-//! fit the method's params, or whose query held a value that did not parse,
-//! was answered `400` there and then, so a caller with no credential learned
-//! which field it got wrong where a well-formed request would have been
-//! refused `401` (`docs/handoff.md`, "Open engineering"; JSON-RPC was fixed
-//! the same way that day, `handler/unreadable.rs`). Such a request is now
-//! admitted first, and answered its `400` only when the chain admits it.
+//! Requests with malformed JSON bodies, invalid method parameters, or
+//! unparseable query values are admitted through the interceptor chain before
+//! returning `400`, ensuring unauthenticated callers receive `401` rather
+//! than field-validation errors.
 //!
 //! What still comes first is what decides how, or whether, to read the
 //! request at all: the body's size cap (`413`) and read timeout (`408`)
@@ -25,7 +22,6 @@ use std::convert::Infallible;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
-use hyper::body::Incoming;
 
 use super::RestDispatcher;
 use super::error_response::{
@@ -48,7 +44,7 @@ pub struct Unreadable {
 
 impl Unreadable {
     /// A body that is not JSON: a `400`, invalid params, with its
-    /// `INVALID_PARAMS` `ErrorInfo` (ADR 0049).
+    /// `INVALID_PARAMS` `ErrorInfo`.
     pub fn not_json(err: &serde_json::Error) -> Self {
         let error = ServerError::InvalidParams(err.to_string());
         Self {
@@ -131,20 +127,34 @@ impl RestDispatcher {
     // The `Err` is the finished response, sent as-is by the one caller of
     // each route; boxing it would only add an allocation on the error path.
     #[allow(clippy::result_large_err)]
-    pub(super) async fn read_params<T: PathBindable>(
+    pub(super) async fn read_params<T: PathBindable, B>(
         &self,
-        req: hyper::Request<Incoming>,
+        req: http::Request<B>,
         method: &str,
         tenant: Option<&str>,
         path_id: Option<&str>,
         headers: &HashMap<String, String>,
-    ) -> Result<T, HttpResponse> {
-        let body_bytes = read_body_limited(
+    ) -> Result<T, HttpResponse>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
+        let encoding =
+            crate::dispatch::compression::check_request_encoding(req.headers(), &self.config)
+                .map_err(|(status, msg)| error_json_response(status, &msg))?;
+        let raw_bytes = read_body_limited(
             req.into_body(),
             self.config.max_request_body_size,
             self.config.body_read_timeout,
         )
         .await
+        .map_err(|(status, msg)| error_json_response(status, &msg))?;
+        let body_bytes = crate::dispatch::compression::decompress_request_body(
+            raw_bytes,
+            encoding,
+            self.config.max_request_body_size,
+        )
         .map_err(|(status, msg)| error_json_response(status, &msg))?;
         let parsed = T::from_rest_body(&body_bytes, tenant, path_id);
         match parsed {
@@ -282,9 +292,16 @@ impl PathBindable for a2a_protocol_types::params::TaskIdParams {
         path_id: Option<&str>,
     ) -> Result<Self, Unreadable> {
         #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct TaskIdBody {
             #[serde(default)]
             tenant: Option<String>,
+            #[serde(
+                default,
+                alias = "last_seen_generation",
+                deserialize_with = "a2a_protocol_types::serde_helpers::deserialize_opt_proto_i64"
+            )]
+            last_seen_generation: Option<i64>,
         }
 
         let Some(id) = path_id else {
@@ -299,9 +316,30 @@ impl PathBindable for a2a_protocol_types::params::TaskIdParams {
             Ok(parsed) => {
                 let mut params = Self::new(id.to_owned());
                 params.tenant = tenant.map(str::to_owned).or(parsed.tenant);
+                params.last_seen_generation = parsed.last_seen_generation;
                 Ok(params)
             }
             Err(_) if tenant.is_some() => body_params_via_value(body, tenant, &[("id", id)]),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+impl PathBindable for a2a_protocol_types::params::StreamRequest {
+    fn from_rest_body(
+        body: &[u8],
+        tenant: Option<&str>,
+        _path_id: Option<&str>,
+    ) -> Result<Self, Unreadable> {
+        let slice = body_or_empty_object(body);
+        match params_from_slice::<Self>(slice) {
+            Ok(mut req) => {
+                if let Some(t) = tenant {
+                    req.tenant = Some(t.to_owned());
+                }
+                Ok(req)
+            }
+            Err(_) if tenant.is_some() => body_params_via_value(body, tenant, &[]),
             Err(err) => Err(err),
         }
     }

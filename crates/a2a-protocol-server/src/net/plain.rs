@@ -8,9 +8,9 @@
 //!
 //! Until 0.16.0 this build's push sender used a bare `HttpConnector` and read
 //! no proxy variable, so in a network whose only way out is a proxy every
-//! delivery failed (audit NEW-b-3). The TLS build's connector (`proxy`) does
-//! the same for `http://` and also tunnels `https://`, which this build
-//! refuses before connecting.
+//! delivery failed. The TLS build's connector (`proxy`) does the same for
+//! `http://` and also tunnels `https://`, which this build refuses before
+//! connecting.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -73,7 +73,6 @@ impl Write for PlainConn {
     // `AsyncWrite::poll_flush` of the stream, and tokio's (1.54.1,
     // `net/tcp/stream.rs`) is `// tcp flush is a no-op`, `Poll::Ready(Ok(()))`.
     // No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         self.project().inner.poll_flush(cx)
     }
@@ -123,12 +122,29 @@ impl Service<http::Uri> for PlainConnector {
     // Equivalent mutant: cargo-mutants replaces the body with
     // `Poll::from(Ok(()))`, and `Poll::from(t)` is `Poll::Ready(t)`, the value
     // written here. No test can distinguish the two (ADR 0006).
-    #[mutants::skip]
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }
 
     fn call(&mut self, dst: http::Uri) -> Self::Future {
+        if !dst
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
+        {
+            let scheme = dst.scheme_str().unwrap_or("<missing>");
+            let msg = if scheme.eq_ignore_ascii_case("https") {
+                "this build speaks HTTP only and cannot reach an https:// destination; \
+                 enable the `tls-rustls` feature"
+                    .to_owned()
+            } else {
+                format!("unsupported URI scheme `{scheme}` for plaintext HTTP connector")
+            };
+            return Box::pin(std::future::ready(Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                msg,
+            )
+            .into())));
+        }
         let mut tcp = self.tcp.clone();
         let (target, forwarded) = if let Some(proxy) = intercept(&self.rules, &dst) {
             (proxy.uri().clone(), true)

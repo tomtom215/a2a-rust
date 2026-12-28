@@ -129,28 +129,3 @@ fn every_setter_sets_its_field() {
     assert_eq!(cfg.overrides["a"].rate_limit_rps, Some(9));
     assert_eq!(cfg.overrides["b"].rate_limit_rps, Some(8));
 }
-
-/// The bare setters deprecated in 0.16.0 build what their `with_` names
-/// build. Their own test, their only caller in the workspace; removed with
-/// them, no earlier than 0.17.0 (ADR 0053).
-#[test]
-#[allow(deprecated)]
-fn the_bare_builder_setters_are_the_with_setters() {
-    let old = TenantLimits::builder()
-        .max_concurrent_tasks(7)
-        .executor_timeout(Duration::from_secs(9))
-        .event_queue_capacity(11)
-        .rate_limit_rps(13)
-        .build();
-    let new = TenantLimits::builder()
-        .with_max_concurrent_tasks(7)
-        .with_executor_timeout(Duration::from_secs(9))
-        .with_event_queue_capacity(11)
-        .with_rate_limit_rps(13)
-        .build();
-    assert_eq!(old.max_concurrent_tasks, Some(7));
-    assert_eq!(old.executor_timeout, Some(Duration::from_secs(9)));
-    assert_eq!(old.event_queue_capacity, Some(11));
-    assert_eq!(old.rate_limit_rps, Some(13));
-    assert_eq!(format!("{old:?}"), format!("{new:?}"));
-}

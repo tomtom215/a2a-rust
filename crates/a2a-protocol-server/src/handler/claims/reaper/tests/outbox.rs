@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! With a push outbox the reaper records the ending it makes, rather than
-//! sending it from its own loop (ADR 0037, audit H14).
+//! sending it from its own loop.
 //!
 //! Recorded, the ending queues behind the rows another event of the same task
 //! still has reserved, so a webhook sees it after the events the dead replica
@@ -12,6 +12,7 @@
 
 #![cfg(feature = "sqlite")]
 
+use crate::store::{EventLog as _, TaskRepository as _};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -64,7 +65,7 @@ struct ParksAppend {
     parked: tokio::sync::Notify,
 }
 
-impl TaskStore for ParksAppend {
+impl crate::store::TaskRepository for ParksAppend {
     fn save<'a>(&'a self, t: &'a a2a_protocol_types::task::Task) -> F<'a, ()> {
         self.inner.save(t)
     }
@@ -113,9 +114,9 @@ impl TaskStore for ParksAppend {
     fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
+}
+
+impl crate::store::EventLog for ParksAppend {
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         if self.park.swap(false, std::sync::atomic::Ordering::SeqCst) {
             return Box::pin(async move {
@@ -136,6 +137,18 @@ impl TaskStore for ParksAppend {
         limit: usize,
     ) -> F<'a, Vec<RecordedEvent>> {
         self.inner.read_events(id, after, limit)
+    }
+    fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> F<'a, Option<u64>> {
+        self.inner.earliest_event_seq(id)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> F<'a, u64> {
+        self.inner.trim_event_log(id, below)
+    }
+}
+
+impl TaskStore for ParksAppend {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        Some(self)
     }
 }
 
@@ -208,7 +221,10 @@ fn claim_timing(state: TaskState) -> (Duration, Duration) {
 async fn rig_with(state: TaskState, position: Option<u64>) -> Rig {
     let (url, path) = sqlite_url();
     let sqlite = Arc::new(SqliteTaskStore::new(&url).await.unwrap());
-    let age = sqlite_age(sqlx::SqlitePool::connect(&url).await.unwrap(), "tasks");
+    let age = sqlite_age(
+        sqlx::SqlitePool::connect(&url).await.unwrap(),
+        "tenant_tasks",
+    );
     let claims_store = sqlite.turn_claims().expect("SQL stores claim turns");
     let store = Arc::new(ParksAppend {
         inner: sqlite,

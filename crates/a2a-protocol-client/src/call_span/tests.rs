@@ -267,7 +267,7 @@ fn each_binding_reports_the_status_it_was_answered_with() {
     let not_found = || E::Protocol(a2a_protocol_types::error::A2aError::task_not_found("t"));
     let status = |system: Option<&str>, error: &E| {
         let s = Status::failed(system, error);
-        (s.code, s.error)
+        (s.code.map(str::to_owned), s.error.map(str::to_owned))
     };
     let both = |v: &str| (Some(v.to_owned()), Some(v.to_owned()));
     assert_eq!(status(Some("jsonrpc"), &not_found()), both("-32001"));
@@ -306,7 +306,45 @@ fn each_binding_reports_the_status_it_was_answered_with() {
         (None, None),
     ] {
         let s = Status::ok(system);
-        assert_eq!((s.code.as_deref(), s.error), (ok, None), "{system:?}");
+        assert_eq!((s.code, s.error), (ok, None), "{system:?}");
+    }
+}
+
+/// Non-standard peer HTTP statuses are bucketed to `4xx` / `5xx` / `other` so
+/// quirky or hostile servers returning arbitrary 3-digit codes cannot explode
+/// `rpc.client.call.duration` metric cardinality.
+#[cfg(feature = "tracing")]
+#[test]
+fn non_standard_http_statuses_are_bucketed_for_cardinality_safety() {
+    use crate::error::ClientError as E;
+    for (code, expected) in [
+        (400, "400"),
+        (404, "404"),
+        (429, "429"),
+        (500, "500"),
+        (503, "503"),
+        (418, "4xx"),
+        (444, "4xx"),
+        (499, "4xx"),
+        (520, "5xx"),
+        (599, "5xx"),
+        (299, "other"),
+        (600, "other"),
+        (999, "other"),
+    ] {
+        let err = E::UnexpectedStatus {
+            status: code,
+            body: String::new(),
+            retry_after: None,
+        };
+        assert_eq!(error_type(&err), expected, "error_type for HTTP {code}");
+        let status = Status::failed(Some("a2a_http_json"), &err);
+        assert_eq!(
+            status.code,
+            Some(expected),
+            "rpc.status_code for HTTP {code}"
+        );
+        assert_eq!(status.error, Some(expected), "error.type for HTTP {code}");
     }
 }
 

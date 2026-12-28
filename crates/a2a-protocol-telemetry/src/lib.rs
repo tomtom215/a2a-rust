@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! One entry point for traces, metrics and logs (ADR 0013, option 5).
+//! One entry point for traces, metrics and logs.
 //!
 //! [`Telemetry::init`] reads the `OTEL_*` environment, builds an OTLP
 //! exporter per signal on the transport it names, installs the tracer and
@@ -34,8 +34,9 @@
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![warn(clippy::all, clippy::pedantic, clippy::nursery)]
+#![warn(clippy::all, clippy::pedantic)]
 #![allow(clippy::module_name_repetitions)]
+#![cfg_attr(test, allow(clippy::too_many_lines, clippy::unreachable))]
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
@@ -137,8 +138,8 @@ fn is_self_target(target: &str) -> bool {
 /// answers, 4.1 s to that one with `OTEL_EXPORTER_OTLP_TIMEOUT=2000`.
 ///
 /// `#[must_use]`: `Telemetry::init()?;` alone on a line drops the guard at
-/// once, which shuts every exporter down before anything is recorded (audit
-/// G-14). Keep it for as long as the process should export.
+/// once, which shuts every exporter down before anything is recorded. Keep it
+/// for as long as the process should export.
 #[derive(Debug)]
 #[must_use = "dropping `Telemetry` shuts every exporter down; keep it until the process exits"]
 pub struct Telemetry {
@@ -155,10 +156,10 @@ pub struct Telemetry {
     /// Each signal's count of lost exports since the last report
     /// (`counting.rs`).
     failures: Vec<(Signal, Arc<AtomicU64>)>,
-    /// The same, never reset, for `a2a.telemetry.export.failed` (audit C-13).
+    /// The same, never reset, for `a2a.telemetry.export.failed`.
     failed_totals: Vec<(Signal, Arc<AtomicU64>)>,
     /// `OTEL_SDK_DISABLED` was set: nothing is built or exported. The printing
-    /// layer is still installed (audit C-07).
+    /// layer is still installed.
     disabled: bool,
     /// Whether `install_subscriber` logs [`describe`](Self::describe).
     startup_summary: bool,
@@ -279,7 +280,7 @@ impl Telemetry {
     /// metrics in the Prometheus text format, for the application to serve at
     /// `/metrics` on its own port, behind its own authentication; with
     /// [`TelemetryBuilder::without_prometheus_listener`] it is the only way
-    /// out (audit C-16, ADR 0038 §3). `None` when that exporter is not chosen.
+    /// out. `None` when that exporter is not chosen.
     #[cfg(feature = "prometheus")]
     #[must_use]
     pub fn prometheus(&self) -> Option<prometheus::PrometheusScrape> {

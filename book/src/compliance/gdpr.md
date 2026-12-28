@@ -6,12 +6,10 @@ and the SDK is software you run, not a party to anything. The GDPR's
 obligations are yours. This page says what the SDK
 gives you toward each, with the code that does it, and where it stops.
 
-> **Not legal advice, and not a claim of compliance.** The page follows the
-> [control map](https://github.com/tomtom215/a2a-rust/blob/main/docs/compliance/control-map.md)'s
-> 22 GDPR rows (Regulation (EU) 2016/679, article text read in the Official
-> Journal edition on 2026-10-21). Of those, 2 are *supported*, 7 are *partial*
-> and 13 are *yours by nature*. Each row cites the test that proves the SDK's
-> part and says what is left.
+> **Not legal advice, and not a claim of compliance.** This page summarizes the
+> technical mechanisms the SDK offers toward Regulation (EU) 2016/679 (GDPR)
+> obligations and where the SDK's responsibility ends. Confirm legal scope and
+> duties with your own counsel.
 
 ## Where personal data can sit
 
@@ -39,7 +37,7 @@ gives you toward each, with the code that does it, and where it stops.
 | Accountability (Art. 5(2), 24(1)) | With `audit`: every call, run and task event, each approval, halt, erasure and legal hold, each with who did it | Partial | A purge or `erase_caller` run on a concrete store is on record only if you then call `record_erasure` on the audit log |
 | Access and portability (Art. 15, 20) | A caller lists and reads exactly its own tasks and webhooks; you export a tenant's audit chain | Partial | Nothing gathers what the server holds about one person |
 | Accuracy and rectification (Art. 5(1)(d), 16) | A stored part that was altered fails the read; inaccurate data can be erased | Partial | Nothing corrects a stored task: the protocol has no edit method, and the event log keeps the events as first written |
-| Restriction and objection (Art. 18, 21) | An interceptor can refuse a caller; tokens can be revoked; `RequestHandler::halt` stops a single job (`HaltScope::root`), a tenant, or the whole server — in-process or via the opt-in authenticated `/admin/v1/halts` control plane (`a2a halt`); a legal hold keeps an audit chain from purge | Partial | No store can mark one person's data as restricted. A refusal is built per caller, and halts act on a job root, a tenant, or the whole server rather than on one data subject across jobs |
+| Restriction and objection (Art. 18, 21) | An interceptor can refuse a caller; tokens can be revoked; `RequestHandler::halt` stops a single job (`HaltScope::root`), a tenant, or the whole server — in-process or via the opt-in authenticated `/admin/v1/halts` control plane (`a2a-rust-cli halt`); a legal hold keeps an audit chain from purge | Partial | No store can mark one person's data as restricted. A refusal is built per caller, and halts act on a job root, a tenant, or the whole server rather than on one data subject across jobs |
 
 The rows below are yours, and the SDK offers a mechanism or evidence toward
 each:
@@ -52,7 +50,7 @@ each:
   parts, which `EncryptedTaskStore` seals, not in `metadata`.
 - **Notices to people** (Art. 12 to 14). The agent card describes an agent to
   other software. It is not a privacy notice.
-- **Automated decisions** (Art. 22). The [approval gate](../deployment/oversight.md)
+- **Automated decisions** (Art. 22). The [approval gate](./oversight.md)
   puts an authenticated approver between an agent and an action, and a quorum of
   more than one can be required. Which decisions need it is your judgement, and the gate
   cannot make an executor ask.
@@ -67,7 +65,7 @@ each:
   33 to 35). The audit trail logs operations, not the record Art. 30 describes.
   The [Security](../deployment/security.md) chapter and this map are inputs to
   your assessment, not substitutes for it. The audit chain, verified with
-  `AuditLog::verify` or offline with `a2a audit verify`, shows an edited,
+  `AuditLog::verify` or offline with `a2a-rust-cli audit verify`, shows an edited,
   deleted or reordered record, but nothing raises an alert.
 - **Backup and testing** (Art. 32(1)(c), (d)). The SDK has no backup of its own.
   The SDK's own measures are tested on every pull request (fuzzing, mutation
@@ -97,10 +95,10 @@ present:
 
 ```rust,no_run
 use std::sync::Arc;
-use a2a_protocol_server::audit::{AuditLog, AuditPrivacy, InMemoryAuditStore};
+use a2a_audit::{AuditLog, AuditPrivacy, InMemoryAuditStore};
 use a2a_protocol_server::profile::{ExternalControl, Profile};
 use a2a_protocol_server::push::HttpPushSender;
-use a2a_protocol_server::store::TenantAwareInMemoryTaskStore;
+use a2a_protocol_server::store::InMemoryTaskStore;
 use a2a_protocol_server::store::encrypted::{Aes256GcmCipher, EncryptedTaskStore};
 use a2a_protocol_server::{BearerTokenAuthInterceptor, RequestHandlerBuilder};
 # struct MyAgent;
@@ -115,7 +113,7 @@ let log = AuditLog::new(Arc::new(InMemoryAuditStore::new()))
 
 let task_cipher = Aes256GcmCipher::new("tasks-2026-10", kms_key("tasks"))?;
 let task_store = EncryptedTaskStore::new(
-    TenantAwareInMemoryTaskStore::new(),
+    InMemoryTaskStore::new(),
     task_cipher.into_arc(),
 );
 
@@ -165,7 +163,7 @@ Each leaves a trail if you ask it to. The audited task store writes
 purge or an `erase_caller` and what it returned; `place_hold` and
 `release_hold` write `hold.placed` and `hold.released` with who did it; and
 `erase_subject` is recorded before the key is destroyed, so a failure part way
-is still on record. [Audit Trail](../deployment/audit.md#retention-and-legal-holds)
+is still on record. [Audit Trail](./audit.md#retention-and-legal-holds)
 has the retention floor, the legal holds and the erasure of a person in
 detail, and [Multi-Tenancy](../deployment/multi-tenancy.md) covers erasing a
 caller.
@@ -211,7 +209,6 @@ The map states these limits; plan around them.
   switch them on.
 - [Security](../deployment/security.md#data-at-rest): what encryption at rest
   protects and what it leaves readable.
-- [Task & Config Stores](../building-agents/stores/retention.md):
+- [Task & Config Stores](../building-agents/stores/multi-tenant.md#retention-erasure-and-audit):
   the retention and erasure calls on each store.
-- The [GDPR section of the control map](https://github.com/tomtom215/a2a-rust/blob/main/docs/compliance/control-map.md)
-  has all 22 rows, with the tests that prove them.
+- [Audit Trail](./audit.md): hash-chained records, subject privacy, and legal holds.

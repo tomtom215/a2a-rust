@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! The tenant a call was resolved to, carried out of the handler to where the
-//! call's metric is recorded (audit H11).
+//! call's metric is recorded.
 //!
 //! The handler opens its `TenantContext` scope inside the call's future, and
 //! the call is recorded when that future has ended, outside the scope; so

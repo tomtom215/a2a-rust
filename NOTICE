@@ -4,48 +4,55 @@ Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 This product is licensed under the Apache License, Version 2.0. See the
 LICENSE file for the full license text.
 
-This is the canonical, Apache-form NOTICE file. It exists to satisfy
-Apache-2.0 §4(d) and to give the project's own copyright and third-party
-attributions one fixed, top-level location; the full account of authorship
-and provenance — including the project's AI-assisted development history
-and DCO certification — is in PROVENANCE.md, and the license posture of
-every dependency is enforced by `deny.toml` (`cargo deny check`).
+This is the canonical Apache-2.0 NOTICE file (§4(d)) collecting the project's
+copyright notice and third-party material attributions. Authorship provenance
+and DCO certification are recorded in PROVENANCE.md; compiled Rust crate
+licenses are enforced against the SPDX allowlist in `deny.toml`.
 
 ------------------------------------------------------------------------------
 Third-party material incorporated into this repository
 ------------------------------------------------------------------------------
 
-The files below originate outside this project. Each remains under its
-original Apache-2.0 license; none is covered by the copyright notice above.
-See PROVENANCE.md for the fuller account of each.
+The files below originate outside this project and remain under their original
+licenses; none is covered by the copyright notice above.
 
-* proto/a2a_v1/a2a.proto, docs/implementation/a2a.proto, and the per-crate
-  copies under crates/*/proto/
-  - The A2A v1.0 specification's protobuf schema.
-  - Source: https://github.com/a2aproject/A2A
-  - Kept byte-identical to upstream; enforced by a repository test.
+* Official A2A Protocol Specification Protobuf Schemas
+  - Paths: proto/a2a_v1/a2a.proto, crates/a2a-protocol-types/proto/a2a_v1/a2a.proto,
+    and proto/a2a_v03/a2a.proto
+  - License: Apache-2.0
+  - Source: https://github.com/a2aproject/A2A (The A2A Project / Linux Foundation)
 
-* proto/a2a_v1/google/api/*.proto
-  - Minimal vendored stubs from the Google APIs protobuf definitions.
+* Google APIs Protobuf Annotation Stubs
+  - Paths: proto/a2a_v1/google/api/*.proto and
+    crates/a2a-protocol-types/proto/a2a_v1/google/api/*.proto
+  - License: Apache-2.0
   - Source: https://github.com/googleapis/googleapis
 
-* itk/protos/instruction.proto
-  - Vendored verbatim from the A2A Integration Testing Kit.
+* A2A Integration Testing Kit (ITK) Instruction Schema
+  - Path: itk/protos/instruction.proto
+  - License: Apache-2.0
   - Source: https://github.com/a2aproject/a2a-itk
 
-* The validate_agent_card ruleset reimplemented in
-  itk/interop/inspector_card_check.py
-  - Derived from a2a-inspector's backend/validators.py.
-  - Source: https://github.com/a2aproject/a2a-inspector
+* Chart.js v4.5.1 (including bundled @kurkle/color v0.3.2)
+  - Path: book/static/vendor/chart.umd.min.js
+  - Copyright (c) 2025 Chart.js Contributors
+  - License: MIT
+  - Source: https://www.chartjs.org
 
-* scripts/cargo-mutants/27.1.0-result-aliases-and-boxed-futures.patch
-  - A modification of cargo-mutants 27.1.0, used only to build the
-    mutation-testing tool CI runs; not part of any published crate.
-  - Licensed MIT, as cargo-mutants is. Its context and removed lines are
-    Copyright 2021-2024 Martin Pool; see scripts/cargo-mutants/README.md.
-  - Source: https://github.com/sourcefrog/cargo-mutants
+* Space Grotesk Font
+  - Path: book/static/fonts/SpaceGrotesk.woff2
+  - Copyright 2020 Florian Karsten
+  - License: SIL Open Font License 1.1 (OFL-1.1)
+  - Source: https://github.com/floriankarsten/space-grotesk
 
-This repository's compiled dependency graph (crates.io packages pulled in by
-Cargo.toml/Cargo.lock) is not reproduced here — each carries its own license
-metadata, resolvable via `cargo license` or `cargo deny check licenses`, and
-is restricted at build time to the SPDX allowlist in `deny.toml`.
+* JetBrains Mono Font
+  - Paths: book/static/fonts/JetBrainsMono.woff2 and
+    book/static/fonts/JetBrainsMono-Bold.woff2
+  - Copyright 2020 JetBrains s.r.o.
+  - License: SIL Open Font License 1.1 (OFL-1.1)
+  - Source: https://github.com/JetBrains/JetBrainsMono
+
+This repository's compiled Rust dependency graph (crates.io packages resolved
+by Cargo.toml / Cargo.lock) is not reproduced here; each package carries its
+own license metadata verified via `cargo deny check licenses` and recorded in
+release CycloneDX SBOMs.

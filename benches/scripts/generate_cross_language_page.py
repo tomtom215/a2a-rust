@@ -279,7 +279,7 @@ def main() -> int:
     w("written for this benchmark:")
     w("")
     w("- this SDK: `examples/echo-agent`")
-    w("- official SDK: `itk/agents/python-sdk/agent.py`, on `a2a-sdk`")
+    w("- official SDK: `benches/scripts/cross_language_python_agent.py`, on `a2a-sdk`")
     w("")
     w("| Parameter | Value |")
     w("|---|---|")

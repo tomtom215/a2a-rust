@@ -46,4 +46,14 @@ fn a_websocket_url_is_matched_as_its_http_equivalent() {
         intercept(&rules, &http_equivalent(&uri("ws://a.example/"))).is_none(),
         "only HTTPS_PROXY set: a plaintext ws:// goes direct"
     );
+    // Uppercase and mixed-case WebSocket schemes must map identically.
+    assert_eq!(
+        http_equivalent(&uri("WS://a.example:81/x")),
+        uri("http://a.example:81/x")
+    );
+    assert_eq!(
+        http_equivalent(&uri("WSS://a.example/")),
+        uri("https://a.example/")
+    );
+    assert!(intercept(&rules, &http_equivalent(&uri("WSS://a.example/"))).is_some());
 }

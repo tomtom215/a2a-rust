@@ -1,0 +1,10 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 32, 'nodeSpacing': 18}}}%%
+flowchart LR
+    audit["audit"] --> auditcrate["a2a-audit"]
+    audit --> extaudit["extensions: audit"] --> signing["types: signing"]
+    skills["skills"] --> skillscrate["a2a-skills"]
+    skills --> tl["tool-loop"] --> tlcrate["a2a-tool-loop"]
+    sqlite["sqlite"] --> sqlstores["SQLite stores (server, swarm, audit, tool-loop)"]
+    postgres["postgres"] --> pgstores["PostgreSQL stores (server, swarm, audit, tool-loop)"]

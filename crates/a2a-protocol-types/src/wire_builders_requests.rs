@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Constructors and builders for the request parameters and the paged
-//! responses, which are `#[non_exhaustive]` (audit G-10, the 26 wire structs).
+//! responses, which are `#[non_exhaustive]` (the 26 wire structs).
 //!
 //! `new` takes the fields the protocol requires; a `with_*` method sets each
 //! optional one. Each leaves every field it is not given at the value a struct
@@ -17,11 +17,12 @@ use serde_json::Value;
 
 use crate::params::{
     CancelTaskParams, DeletePushConfigParams, GetExtendedAgentCardParams, GetPushConfigParams,
-    ListPushConfigsParams, ListTasksParams, SendMessageConfiguration, TaskIdParams,
+    ListPushConfigsParams, ListTasksParams, MessageSendParams, SendMessageConfiguration,
+    StreamRequest, StreamRequestPayload, TaskIdParams,
 };
 use crate::push::TaskPushNotificationConfig;
 use crate::responses::{ListPushConfigsResponse, TaskListResponse};
-use crate::task::TaskState;
+use crate::task::{TaskState, TaskView};
 
 impl SendMessageConfiguration {
     /// The default configuration: plain text accepted, no history limit, no
@@ -59,6 +60,20 @@ impl SendMessageConfiguration {
     #[must_use]
     pub const fn with_return_immediately(mut self, return_immediately: bool) -> Self {
         self.return_immediately = Some(return_immediately);
+        self
+    }
+
+    /// Sets the expected task generation for optimistic concurrency control.
+    #[must_use]
+    pub const fn with_if_generation_match(mut self, generation: i64) -> Self {
+        self.if_generation_match = Some(generation);
+        self
+    }
+
+    /// Controls which fields to return when the response includes a [`Task`](crate::task::Task).
+    #[must_use]
+    pub const fn with_task_view(mut self, view: TaskView) -> Self {
+        self.task_view = Some(view);
         self
     }
 }
@@ -123,6 +138,13 @@ impl ListTasksParams {
     #[must_use]
     pub const fn with_include_artifacts(mut self, include: bool) -> Self {
         self.include_artifacts = Some(include);
+        self
+    }
+
+    /// Controls which fields to return on each [`Task`](crate::task::Task).
+    #[must_use]
+    pub const fn with_view(mut self, view: TaskView) -> Self {
+        self.view = Some(view);
         self
     }
 }
@@ -191,6 +213,33 @@ impl DeletePushConfigParams {
     }
 }
 
+impl StreamRequest {
+    /// Creates a [`StreamRequest`] carrying a [`MessageSendParams`] payload.
+    #[must_use]
+    pub fn request(request: MessageSendParams) -> Self {
+        Self {
+            tenant: request.tenant.clone(),
+            payload: Some(StreamRequestPayload::Request(Box::new(request))),
+        }
+    }
+
+    /// Creates a [`StreamRequest`] carrying a [`TaskIdParams`] subscribe payload.
+    #[must_use]
+    pub fn subscribe(subscribe: TaskIdParams) -> Self {
+        Self {
+            tenant: subscribe.tenant.clone(),
+            payload: Some(StreamRequestPayload::Subscribe(subscribe)),
+        }
+    }
+
+    /// Scopes the stream request to `tenant`.
+    #[must_use]
+    pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
+        self.tenant = Some(tenant.into());
+        self
+    }
+}
+
 impl TaskIdParams {
     /// Parameters for a request that names only task `id` (subscribe, for one).
     #[must_use]
@@ -198,6 +247,7 @@ impl TaskIdParams {
         Self {
             tenant: None,
             id: id.into(),
+            last_seen_generation: None,
         }
     }
 
@@ -205,6 +255,13 @@ impl TaskIdParams {
     #[must_use]
     pub fn with_tenant(mut self, tenant: impl Into<String>) -> Self {
         self.tenant = Some(tenant.into());
+        self
+    }
+
+    /// Requests resuming the task event stream after `generation`.
+    #[must_use]
+    pub const fn with_last_seen_generation(mut self, generation: i64) -> Self {
+        self.last_seen_generation = Some(generation);
         self
     }
 }

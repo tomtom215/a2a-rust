@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A send dropped at any await after its task is saved leaves nothing
-//! non-terminal (found by the readiness-bar churn run, 2026-11-12).
+//! non-terminal (found by the readiness-bar churn run).
 //!
 //! hyper drops a request's future when its client goes away. After the task row
 //! is saved and the commit returns, the send read the queue map (an await that
@@ -108,7 +108,7 @@ async fn a_committed_send_does_not_wait_on_the_queue_map_before_it_has_a_consume
 }
 
 /// A blocking send dropped as soon as it has committed and handed its events to
-/// the task that stores them: the task still ends (N27).
+/// the task that stores them: the task still ends.
 #[tokio::test(flavor = "current_thread")]
 async fn a_blocking_send_dropped_after_its_commit_still_ends_its_task() {
     let handler = RequestHandlerBuilder::new(Completes)
@@ -149,7 +149,7 @@ impl WritesThenStalls {
 type Fut<'a, T> =
     Pin<Box<dyn Future<Output = a2a_protocol_types::error::A2aResult<T>> + Send + 'a>>;
 
-impl crate::store::TaskStore for WritesThenStalls {
+impl crate::store::TaskRepository for WritesThenStalls {
     fn save<'a>(&'a self, task: &'a a2a_protocol_types::task::Task) -> Fut<'a, ()> {
         Box::pin(async move {
             self.inner.save(task).await?;
@@ -190,6 +190,8 @@ impl crate::store::TaskStore for WritesThenStalls {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for WritesThenStalls {}
 
 /// A send dropped after its new task's row is written and before the save
 /// returns leaves no row.

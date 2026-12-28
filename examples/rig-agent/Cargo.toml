@@ -7,9 +7,14 @@ version     = "0.0.0"
 description = "Wraps a real rig-core agent (OpenAI-compatible provider) behind the A2A protocol; works with hosted OpenAI or any local OpenAI-compatible server via OPENAI_BASE_URL"
 publish     = false
 
-edition.workspace    = true
-rust-version.workspace = true
-license.workspace    = true
+edition      = "2024"
+rust-version = "1.94"
+license      = "Apache-2.0"
+
+# Standalone: kept outside the root workspace so `rig-core` (and its transitive
+# `reqwest` dependency tree) does not unify into workspace builds.
+[workspace]
+resolver = "3"
 
 [dependencies]
 a2a-protocol-types  = { path = "../../crates/a2a-protocol-types" }
@@ -20,13 +25,13 @@ a2a-example-harness = { path = "../harness" }
 # the signal's own `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`).
 a2a-protocol-server = { path = "../../crates/a2a-protocol-server", features = ["websocket", "grpc", "otlp"] }
 
-serde_json     = { workspace = true }
-tokio          = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
-hyper          = { workspace = true }
-hyper-util     = { workspace = true, features = ["server", "server-auto"] }
-http-body-util = { workspace = true }
+serde_json     = { version = ">=1.0.157, <2" }
+tokio          = { version = ">=1.54.1, <2", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
+hyper          = { version = ">=1.4, <2", features = ["client", "server", "http1", "http2"] }
+hyper-util     = { version = ">=0.1.6, <0.2", features = ["client", "client-legacy", "http1", "http2", "tokio", "server", "server-auto"] }
+http-body-util = { version = ">=0.1, <0.2" }
 bytes          = "1"
-uuid           = { workspace = true }
+uuid           = { version = ">=1.8, <2", features = ["v4"] }
 
 # rig — LLM agent framework (https://github.com/0xPlaygrounds/rig)
 rig-core       = "0.42"
@@ -34,4 +39,11 @@ rig-core       = "0.42"
 [dev-dependencies]
 # `start_paused` for the slow-marker test, so it asserts on a virtual clock
 # instead of sleeping 400ms on every CI run.
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { version = ">=1.54.1, <2", features = ["test-util"] }
+
+[profile.ci]
+inherits      = "dev"
+opt-level     = 1
+debug         = 0
+lto           = false
+codegen-units = 256

@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! [`History`]: which call's error keeps the attempt whose outcome is
-//! unknown, and which is returned as it was (R6, 2026-11-27 review).
+//! unknown, and which is returned as it was.
 
 use super::{ClientError, History};
 
@@ -93,9 +93,9 @@ fn marked(status: u16) -> ClientError {
     }
 }
 
-/// R-012: a marked refusal on the last attempt does not hide an earlier
-/// attempt whose outcome is unknown, and the call's error does not prove
-/// the request was not accepted.
+/// A marked refusal on the last attempt does not hide an earlier attempt
+/// whose outcome is unknown, and the call's error does not prove the request
+/// was not accepted.
 #[test]
 fn a_marked_refusal_after_an_ambiguous_attempt_does_not_hide_it() {
     let mut history = History::new("SendMessage", crate::RefusalTrust::PeerMarked);
@@ -108,8 +108,8 @@ fn a_marked_refusal_after_an_ambiguous_attempt_does_not_hide_it() {
     assert!(!ended.proves_not_accepted());
 }
 
-/// R-012: under `RefusalTrust::LocalOnly` a marked refusal is itself an
-/// attempt whose outcome is unknown, so it is the one the call keeps.
+/// Under `RefusalTrust::LocalOnly` a marked refusal is itself an attempt
+/// whose outcome is unknown, so it is the one the call keeps.
 #[test]
 fn under_local_only_a_marked_refusal_is_kept_as_ambiguous() {
     let mut history = History::new("SendMessage", crate::RefusalTrust::LocalOnly);

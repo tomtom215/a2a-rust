@@ -3,7 +3,7 @@
 
 //! How the processor tells a task's ending that no queued event carried: to
 //! its webhooks first, durably, and then to its log; and what it leaves owed
-//! when it cannot (adversarial review N06, 2026-11-13).
+//! when it cannot.
 
 use a2a_protocol_types::error::A2aError;
 use a2a_protocol_types::events::{StreamResponse, TaskStatusUpdateEvent};
@@ -22,7 +22,7 @@ impl<'a> Processor<'a> {
     }
 
     /// Ends the task `failed` for `reason`, a cause the executor did not
-    /// report (a panic; an update the store did not take, X-10), unless it is
+    /// report (such as a panic or a store write rejection), unless it is
     /// already finished, here or by another writer. Anything but the store
     /// holding the status leaves the ending owed, so the turn's claim stays
     /// for the reaper.
@@ -59,7 +59,18 @@ impl<'a> Processor<'a> {
             // Saved: the webhooks hear what the store now holds, and the log
             // records it. Not before, and not when the save failed, or they
             // would be told of a state the task is not in (audit D-03).
-            Written::Stored => self.announce(ending).await,
+            Written::Stored => {
+                if let Some(notifier) = self.generation_notifier {
+                    notifier.notify(self.task_id);
+                }
+                crate::handler::event_processing::notify_generation_bus(
+                    self.event_bus,
+                    self.deps.task_store,
+                    self.task_id,
+                )
+                .await;
+                self.announce(ending).await;
+            }
             // Refused (another writer ended it, or took the turn over), or
             // not stored, or not known to be: `not_saved` says which.
             Written::NotStored(e) | Written::Unsettled(e) => self.not_saved(&e).await,
@@ -69,8 +80,7 @@ impl<'a> Processor<'a> {
     /// A `Failed` status [`fail_here`](Self::fail_here) wrote was not saved,
     /// or not known to be. Unless another writer ended the task or took the
     /// turn over, the task is left running with nothing to finish it: its
-    /// ending is owed, and the turn's claim kept for the reaper (until
-    /// 2026-12-03 a panicked turn's claim was released here).
+    /// ending is owed, and the turn's claim kept for the reaper.
     async fn not_saved(&mut self, e: &A2aError) {
         if let Some(conflict) = TerminalStateConflict::from_error(e) {
             self.supersede(&conflict, None, false).await;
@@ -95,7 +105,7 @@ impl<'a> Processor<'a> {
     /// Tells the task's webhooks how it ended, unless this processor already
     /// did, and records the ending in its log past what the run has seen.
     /// Whatever is left untold (a recording that is not durable, a failed
-    /// append) is left owed, so the turn's claim stays for the reaper (N06).
+    /// append) is left owed, so the turn's claim stays for the reaper.
     pub(super) async fn announce(&mut self, ending: Ending<'_>) {
         let told = if self.pushed_terminal {
             ending.told_webhooks().await
@@ -136,7 +146,7 @@ impl<'a> Processor<'a> {
 
     /// Records the ending's deliveries in the outbox: whether the outbox took
     /// them at all (`false`: there is none, and the caller pushes the event
-    /// itself), and whether they are durable, or none was owed (N06).
+    /// itself), and whether they are durable, or none was owed.
     pub(super) async fn record_ending(&self, event: &StreamResponse) -> (bool, bool) {
         self.deps
             .push

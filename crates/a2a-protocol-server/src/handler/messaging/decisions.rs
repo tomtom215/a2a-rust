@@ -13,7 +13,27 @@ use std::time::Instant;
 
 use super::super::CancellationEntry;
 use super::super::helpers::truncate_history;
-use a2a_protocol_types::task::Task;
+use a2a_protocol_types::task::{Task, TaskView};
+
+/// A2A §3.2.2: compare against each authoritative read of a continuation,
+/// including a fresh read after the context lock was released.
+pub(super) fn check_generation(
+    task: &Task,
+    expected: Option<i64>,
+) -> crate::error::ServerResult<()> {
+    if let Some(expected) = expected
+        && task.generation_value() != expected
+    {
+        return Err(crate::error::ServerError::Protocol(
+            a2a_protocol_types::error::A2aError::task_generation_mismatch(
+                &task.id,
+                expected,
+                task.generation_value(),
+            ),
+        ));
+    }
+    Ok(())
+}
 
 /// Shapes the history carried by a *send response* (or streaming snapshot)
 /// per `SendMessageConfiguration.historyLength`.
@@ -30,6 +50,21 @@ pub(super) fn shape_response_history(task: &mut Task, history_length: Option<u32
     // requested length rather than a call with a default: absent and `Some(0)`
     // both yield `None` here, but only the latter reaches `truncate_history`.
     task.history = history_length.and_then(|n| truncate_history(history, n));
+}
+
+/// Applies `SendMessageConfiguration.taskView` and `historyLength` to a
+/// returned `Task`. When `task_view == Some(TaskView::Summary)`, strips
+/// `artifacts`, `history`, and `timeline`.
+pub(super) fn shape_response_task(
+    task: &mut Task,
+    history_length: Option<u32>,
+    task_view: Option<TaskView>,
+) {
+    if task_view == Some(TaskView::Summary) {
+        task.apply_view(TaskView::Summary);
+    } else {
+        shape_response_history(task, history_length);
+    }
 }
 
 /// Returns the JSON-serialized byte length of a value without allocating a `String`.

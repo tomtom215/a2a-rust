@@ -3,6 +3,7 @@
 
 //! `CancelTask`'s refusals and its ordinary success.
 
+use crate::store::TaskRepository as _;
 use a2a_protocol_types::params::CancelTaskParams;
 use a2a_protocol_types::task::{ContextId, Task, TaskId, TaskState, TaskStatus};
 
@@ -194,7 +195,7 @@ type Fut<'a, T> = std::pin::Pin<
 /// window between the handler's re-read and its write, held open.
 struct StaleReads(crate::store::InMemoryTaskStore);
 
-impl crate::store::TaskStore for StaleReads {
+impl crate::store::TaskRepository for StaleReads {
     fn save<'a>(&'a self, t: &'a Task) -> Fut<'a, ()> {
         self.0.save(t)
     }
@@ -221,13 +222,14 @@ impl crate::store::TaskStore for StaleReads {
     }
 }
 
+impl crate::store::TaskStore for StaleReads {}
+
 /// A task that finished after the handler's last read must not be
 /// overwritten with `Canceled`. The store refuses the write, and the caller
 /// is answered `TaskNotCancelable` — the spec's error for a task that is
 /// already terminal — rather than a store error or a false success.
 #[tokio::test]
 async fn a_task_that_finished_after_the_re_read_is_not_cancelable() {
-    use crate::store::TaskStore as _;
     let inner = crate::store::InMemoryTaskStore::new();
     inner
         .save(&make_completed_task("t-late-finish"))

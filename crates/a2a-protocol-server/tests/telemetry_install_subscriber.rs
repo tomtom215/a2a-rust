@@ -14,6 +14,12 @@
 //! covers that case).
 
 #![cfg(feature = "otlp")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use a2a_protocol_server::otel::Telemetry;
 

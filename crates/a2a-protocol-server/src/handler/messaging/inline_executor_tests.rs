@@ -4,13 +4,12 @@
 //! On a single-worker runtime a blocking send runs its executor in the task
 //! that collects its events; with more workers the executor has its own.
 //!
-//! Both layouts must keep every property the two-task one had: shutdown
-//! still sees and waits for the executor, a panic still fails the task, the
-//! caller is answered at an interrupted state without waiting for the
-//! executor to return, and a client that goes away does not stop the
-//! collection (N27). `#[tokio::test]` runs on a current-thread runtime, one
-//! worker, so the tests below exercise the shared task unless they say
-//! otherwise.
+//! Both layouts must keep every property the two-task one had: shutdown still
+//! sees and waits for the executor, a panic still fails the task, the caller
+//! is answered at an interrupted state without waiting for the executor to
+//! return, and a client that goes away does not stop the collection.
+//! `#[tokio::test]` runs on a current-thread runtime, one worker, so the
+//! tests below exercise the shared task unless they say otherwise.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -288,7 +287,7 @@ struct LockedStore {
     lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-impl crate::store::TaskStore for LockedStore {
+impl crate::store::TaskRepository for LockedStore {
     fn save<'a>(&'a self, task: &'a a2a_protocol_types::task::Task) -> ExecFuture<'a> {
         Box::pin(async move {
             let _held = self.lock.lock().await;
@@ -330,6 +329,8 @@ impl crate::store::TaskStore for LockedStore {
         self.inner.delete(id)
     }
 }
+
+impl crate::store::TaskStore for LockedStore {}
 
 /// Holds `lock` while it writes `Working` and waits a moment, then lets it
 /// go and completes.

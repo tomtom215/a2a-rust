@@ -1,193 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Tom F.
+# Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# Automated dependency updates. Cargo and GitHub Actions are checked weekly
-# and batched into one PR each per ecosystem, so a week's worth of minor and
-# patch bumps arrives as a single review rather than a dozen. Major bumps
-# stay separate: they are the ones that need reading.
+# Automated dependency updates with a 7-day release cooldown (`cooldown:
+# default-days: 7`, security updates bypass cooldown automatically).
 #
-# A Dependabot PR runs the full CI, TCK, mutation and coverage gates like any
-# other. The DCO gate exempts Dependabot's commits by author identity — see
-# dco.yml and PROVENANCE.md §3.2 for why a version bump is not an authored
-# contribution.
+# Grouped across all four real Dependabot ecosystems in this repository:
+#   1. github-actions (all SHA-pinned workflow actions)
+#   2. cargo (root workspace + all 10 standalone Cargo.lock directories)
+#   3. docker (deploy-agent and ITK Dockerfiles, digest-pinned)
+#   4. docker-compose (observability stack compose images, digest-pinned;
+#      Dependabot's `docker` ecosystem only scans Dockerfiles, not compose files)
 #
-# Action versions in this repository are pinned to commit SHAs with a
-# trailing `# vX.Y.Z` comment; Dependabot updates both the SHA and the
-# comment together.
+# Dependabot commits are DCO-exempt by exact author identity (scripts/check_dco.sh,
+# PROVENANCE.md §3.2).
 
 version: 2
 updates:
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 5
-    groups:
-      cargo-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps"
-
-  # The SLIMRPC binding keeps its own lockfile outside the workspace.
-  - package-ecosystem: cargo
-    directory: /bindings/a2a-protocol-slimrpc
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      slimrpc-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(slimrpc)"
-
-  # Standalone examples, tooling, fuzzing, verification and benchmark harnesses
-  # each maintain their own Cargo.lock outside the root workspace.
-  - package-ecosystem: cargo
-    directory: /examples/deploy-agent
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      deploy-agent-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(deploy-agent)"
-
-  - package-ecosystem: cargo
-    directory: /examples/genai-agent
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      genai-agent-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(genai-agent)"
-
-  - package-ecosystem: cargo
-    directory: /examples/incident-response
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      incident-response-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(incident-response)"
-
-  - package-ecosystem: cargo
-    directory: /itk
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      itk-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(itk)"
-
-  - package-ecosystem: cargo
-    directory: /fuzz
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      fuzz-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(fuzz)"
-
-  - package-ecosystem: cargo
-    directory: /tools/a2a-codegen
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      codegen-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(codegen)"
-
-  - package-ecosystem: cargo
-    directory: /verification/loom-halt
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    groups:
-      loom-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(loom)"
-
-  - package-ecosystem: cargo
-    directory: /benches/sdk-comparison/harness/agent-a2a-rs
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 1
-    groups:
-      bench-a2a-rs-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(bench)"
-
-  - package-ecosystem: cargo
-    directory: /benches/sdk-comparison/harness/agent-a2a-rust
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 1
-    groups:
-      bench-a2a-rust-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(bench)"
-
-  - package-ecosystem: cargo
-    directory: /benches/sdk-comparison/harness/loadgen
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 1
-    groups:
-      bench-loadgen-minor-and-patch:
-        update-types: [minor, patch]
-    commit-message:
-      prefix: "deps(bench)"
-
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -195,6 +23,8 @@ updates:
       day: monday
       time: "04:00"
       timezone: Etc/UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       actions:
@@ -202,40 +32,51 @@ updates:
     commit-message:
       prefix: "ci"
 
-  # The deploy-agent image is published from the release workflow, so its two
-  # base images are pinned by digest and nothing else refreshes the digests:
-  # a glibc fix upstream never reached a build from this tree (audit
-  # NEW-a-l-4b). Dependabot updates the digest and the tag together.
-  - package-ecosystem: docker
-    directory: /examples/deploy-agent
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /examples/deploy-agent
+      - /examples/genai-agent
+      - /examples/incident-response
+      - /examples/mcp-agent
+      - /examples/mcp-bridge
+      - /examples/rig-agent
+      - /fuzz
+      - /itk
+      - /tools/a2a-codegen
+      - /verification/loom-halt
     schedule:
       interval: weekly
       day: monday
       time: "04:00"
       timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps"
+
+  - package-ecosystem: docker
+    directories:
+      - /examples/deploy-agent
+      - /itk
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
+    groups:
+      docker-images:
+        patterns: ["*"]
     commit-message:
       prefix: "deps(docker)"
 
-  # Keep ITK container base images (rust-alpine + alpine) current by digest.
-  - package-ecosystem: docker
-    directory: /itk
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    open-pull-requests-limit: 2
-    commit-message:
-      prefix: "deps(itk-docker)"
-
-  # The observability stack's images are pinned by tag and digest
-  # (deploy/observability/docker-compose.yml; the prod overlay names no
-  # image), so a re-pushed tag cannot change what runs, and nothing else
-  # refreshes them. Dependabot's docker-compose ecosystem updates the tag and
-  # the digest together. A Prometheus or Alertmanager bump must move the
-  # promtool/amtool pins in deploy/observability/scripts/install_tools.sh
-  # too; check_stack.py fails the PR until it does.
   - package-ecosystem: docker-compose
     directory: /deploy/observability
     schedule:
@@ -243,6 +84,8 @@ updates:
       day: monday
       time: "04:00"
       timezone: Etc/UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     groups:
       observability-images:

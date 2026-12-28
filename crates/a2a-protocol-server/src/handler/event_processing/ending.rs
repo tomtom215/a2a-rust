@@ -2,10 +2,9 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! Storing a task's ending, and telling its webhooks and its log that it
-//! ended: the claim reaper, a `CancelTask` of a task no turn is running
-//! (COR-02, register E-F25 and X-11), and a background processor's endings
-//! that no queued event carried (a panic, an update the store did not take, an
-//! ending another writer stored; ENG-07 step 4).
+//! ended: the claim reaper, a `CancelTask` of a task no turn is running, and
+//! a background processor's endings that no queued event carried (a panic, an
+//! update the store did not take, an ending another writer stored).
 
 use a2a_protocol_types::error::{A2aError, A2aResult};
 use a2a_protocol_types::events::StreamResponse;
@@ -32,7 +31,7 @@ pub struct EndingSinks<'a> {
 }
 
 /// What a write of a task's terminal status did, as far as its writer can
-/// tell (FUP-02).
+/// tell.
 #[derive(Debug)]
 pub enum Written {
     /// The status is stored: the write said so, or it returned an error and
@@ -54,9 +53,7 @@ pub enum Written {
 /// ending these paths write.
 ///
 /// The one decision `CancelTask`, `Reaper::fail` and the parked pass make
-/// after writing an ending. Until FUP-02 only `CancelTask` read back (R-008);
-/// the reaper's two paths released their claim on any error, and a write
-/// that had landed left a finished task whose ending no later look found.
+/// after writing an ending.
 pub async fn ending_written(store: &dyn TaskStore, ours: &Task, write: A2aResult<()>) -> Written {
     let Err(error) = write else {
         return Written::Stored;
@@ -78,9 +75,9 @@ pub async fn ending_written(store: &dyn TaskStore, ours: &Task, write: A2aResult
 }
 
 /// A task's ending whose deliveries are reserved before its status is
-/// written (ENG-07 step 4): the one order every path that writes an ending no
-/// queued event carries keeps: `CancelTask` of a task no turn runs, the
-/// reaper's passes, and the background processor's own `failed` ending.
+/// written: the one order every path that writes an ending no queued event
+/// carries keeps: `CancelTask` of a task no turn runs, the reaper's passes,
+/// and the background processor's own `failed` ending.
 ///
 /// 1. [`reserve`](Self::reserve): the ending's rows are put in the outbox,
 ///    unarmed, before the status is written.
@@ -96,10 +93,7 @@ pub async fn ending_written(store: &dyn TaskStore, ours: &Task, write: A2aResult
 /// - a stop between 1 and 2, or after a write whose outcome is unknown: the
 ///   rows' hold runs out and any replica's worker arms them if the task is
 ///   stored in the ending's terminal state (`ending_verdict`), and removes
-///   them otherwise. Until 2026-12-04 these paths recorded the deliveries
-///   only after the write, so a stop in between left an ended task whose
-///   webhooks were never told unless a claim was kept for the reaper, and
-///   without turn claims nothing kept one;
+///   them otherwise.;
 /// - a stop between 3's arming and its append: the log lacks the ending,
 ///   which the reaper completes where turn claims are kept;
 /// - no outbox, or one that keeps no reservations: nothing is reserved, and
@@ -121,14 +115,20 @@ pub struct Ending<'a> {
 impl<'a> Ending<'a> {
     /// Reserves the deliveries of `ours`'s status, the ending about to be
     /// written. An error when the outbox refused them because the server is
-    /// shutting down under `Profile::DurableProduction` (R-005): the status
-    /// must then not be written.
+    /// shutting down under `Profile::DurableProduction`: the status must then
+    /// not be written.
     pub async fn reserve(sinks: EndingSinks<'a>, ours: &Task) -> A2aResult<Self> {
-        let event = StreamResponse::StatusUpdate(TaskStatusUpdateEvent::new(
+        let mut status_ev = TaskStatusUpdateEvent::new(
             ours.id.clone(),
             ours.context_id.clone(),
             ours.status.clone(),
-        ));
+        );
+        status_ev.generation = ours.generation;
+        status_ev.timestamp = ours
+            .updated_at
+            .clone()
+            .or_else(|| ours.status.timestamp.clone());
+        let event = StreamResponse::StatusUpdate(status_ev);
         // Boxed, as each await below: an `Ending` lives across its caller's
         // awaits, and these futures would otherwise grow every caller's.
         let reserved = Box::pin(sinks.push_lanes.reserve_ending(&ours.id, &event)).await;
@@ -191,9 +191,9 @@ impl<'a> Ending<'a> {
         written
     }
 
-    /// The status is stored and no one else tells it: its deliveries are
-    /// made claimable and it is appended to the task's log. Whether it is now
-    /// durably told; when not, the log is left without it (N06).
+    /// The status is stored and no one else tells it: its deliveries are made
+    /// claimable and it is appended to the task's log. Whether it is now
+    /// durably told; when not, the log is left without it.
     pub async fn tell(self) -> bool {
         let Some(reserved) = self.reserved else {
             return Box::pin(announce_ending_after(
@@ -275,15 +275,13 @@ pub const NOT_RESERVED: &str = "this server is shutting down and could not reser
 /// between leaves the log without the ending, which the reaper finishes,
 /// rather than a log that has it and webhooks that were never told. So a
 /// recording that is not durable (the configs unread, the outbox refusing) is
-/// not followed by the log's append (adversarial review N06). Whether the
-/// ending is now durably told: recorded (or sent, without an outbox) and
-/// logged. A log append that failed leaves it owed, for the reaper.
+/// not followed by the log's append. Whether the ending is now durably told:
+/// recorded (or sent, without an outbox) and logged. A log append that failed
+/// leaves it owed, for the reaper.
 ///
 /// Without an outbox the ending is sent whether or not the append landed:
 /// nothing else records that the webhook is owed it, and the reaper telling
-/// it again makes delivery at least once, the outbox's contract too. Until
-/// 2026-12-04 an append that failed skipped the send here, while the
-/// processor's own announce sent it; one rule now serves both.
+/// it again makes delivery at least once, the outbox's contract too.
 pub async fn announce_ending(sinks: EndingSinks<'_>, id: &TaskId, event: &StreamResponse) -> bool {
     announce_ending_after(sinks, id, event, 0).await
 }

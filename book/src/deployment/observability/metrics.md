@@ -27,7 +27,7 @@ CHANGELOG.
 | [Task store](#task-store) | 1 | A store that names its database |
 | [The tool loop](#the-tool-loop) | 9 | `ToolLoop` (feature `tool-loop`) |
 | [Process and runtime](#process-and-runtime) | 8 (5 process + 3 Tokio runtime) | `Telemetry` when metrics are exported |
-| Telemetry pipeline health | 1 (`a2a.telemetry.export.failed`) | `Telemetry` when metrics are exported ([Debugging telemetry](./debugging.md#when-something-is-wrong)) |
+| Telemetry pipeline health | 1 (`a2a.telemetry.export.failed`) | `Telemetry` when metrics are exported ([Debugging telemetry](./alerts.md#when-something-is-wrong)) |
 
 ## Server calls and handler
 
@@ -105,14 +105,13 @@ The OpenTelemetry semantic conventions' instrument, recorded once per inbound
 call on every binding, with their attributes:
 
 * `rpc.system.name`: `jsonrpc` (over HTTP or WebSocket), `a2a_http_json`,
-  `grpc`, or `slimrpc` for `a2a-protocol-slimrpc`.
+  `grpc`, or a custom binding's `CustomBinding` name.
 * `rpc.method`: the fully qualified method (`lf.a2a.v1.A2AService/SendMessage`),
   `_OTHER` for one the server does not serve, or absent when the request was
   refused before it named one.
 * `rpc.status_code`: the status the binding answered with — the JSON-RPC error
   code (`-32001`), the HTTP status (`404`), or the gRPC status name
-  (`NOT_FOUND`; gRPC and SLIMRPC, which uses gRPC's status codes, also report
-  `OK`).
+  (`NOT_FOUND`; gRPC also reports `OK`).
 * `error.type`, only when the call failed: that status, or `cancelled` for a
   call whose peer went away first.
 
@@ -152,7 +151,7 @@ custom `Metrics` as `on_rpc_call`.
 `a2a.server.request.duration` times the same calls by A2A method, with the
 same buckets. OpenTelemetry names a duration histogram `.duration`, so a
 dashboard built for the conventions finds it (it was `a2a.server.latency`
-until 0.15; see the [upgrade guide](../../reference/upgrading/0.14-to-0.15/telemetry.md#a2aserverlatency-is-gone-units-are-ucum)).
+until 0.15; see the [upgrade guide](../../reference/upgrading/0.14-to-0.15.md#telemetry-dashboards-and-alerts)).
 
 `requests`, `responses` and `errors` are separate on purpose. A request ends in
 exactly one of the other two — a call answered with an error counts in
@@ -205,8 +204,7 @@ at once, so there is no `skipped` outcome (the `push_outcome::SKIPPED` constant
 remains for code that matches on it, and is never reported).
 
 The `pool` instruments are reported by the servers this crate runs —
-`Server::serve_with_shutdown` (and the deprecated `serve` and `serve_with_addr`,
-which run on it). A connection is *active*
+`Server::serve_with_shutdown`. A connection is *active*
 while a request on it is in flight, including a response still streaming,
 and *idle* while it is open with none; `closed` counts connections that ended
 in an error or timeout. The gRPC and WebSocket dispatchers' own listeners,
@@ -460,7 +458,7 @@ because the exporter suffixes only units it can translate. The derived rows
 were added after those measurements.
 
 Alongside them the exporter emits `target_info`, a gauge carrying the
-resource ([Resource attributes](./resource.md#what-they-become-in-prometheus)).
+resource ([Resource attributes](./telemetry.md#what-they-become-in-prometheus)).
 
 ## The `Metrics` trait
 

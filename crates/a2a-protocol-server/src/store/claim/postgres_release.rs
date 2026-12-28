@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `PostgresTurnClaims::release_unless_ended` (ENG07-D7).
+//! `PostgresTurnClaims::release_unless_ended`.
 
 use a2a_protocol_types::error::A2aResult;
 
@@ -14,10 +14,6 @@ use super::{PostgresTurnClaims, failed, steering};
 /// or waits for this transaction, finds the claim gone, and is refused.
 const LOCK_CLAIM_SQL: &str =
     "SELECT scope, task_id FROM a2a_task_claims WHERE token = $1 FOR UPDATE";
-const TASK_ENDED_PLAIN_SQL: &str = "SELECT EXISTS (SELECT 1 FROM tasks
-    WHERE $1 = '' AND id = $2
-      AND state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
-                    'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'))";
 const TASK_ENDED_TENANT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM tenant_tasks
     WHERE tenant_id = $1 AND id = $2
       AND state IN ('TASK_STATE_COMPLETED', 'TASK_STATE_FAILED',
@@ -32,7 +28,6 @@ pub(super) async fn unless_ended(
         return Ok(ClaimRelease::Unsupported);
     };
     let ended_sql = match tasks {
-        ClaimedTasks::Plain => TASK_ENDED_PLAIN_SQL,
         ClaimedTasks::Tenant => TASK_ENDED_TENANT_SQL,
     };
     // Retried: a transaction that did not begin did nothing.

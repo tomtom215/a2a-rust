@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The checks `build()` makes before it moves anything out of the builder,
-//! each group a method, in the order `build()` calls them (ENG-09: `build()`
-//! was one function of about 650 lines and a cognitive complexity of 54, the
-//! highest in the most changed file; 2026-11-28). Moved as they were: what
-//! each refuses, and which refusal comes first, are unchanged.
+//! Validation checks run by `build()` before moving fields out of the
+//! builder, grouped by concern in the exact order `build()` executes them.
 
 use super::{CardSetting, RequestHandlerBuilder, TurnClaimsChoice};
 use crate::error::ServerResult;
@@ -80,10 +77,7 @@ impl RequestHandlerBuilder {
         // reads its capabilities from then on (§3.1.11).
         let (public_card, extended_card) = self.published_cards();
         for (which, card) in public_card.into_iter().chain(extended_card) {
-            if let Err(why) = card
-                .validate()
-                .and_then(|()| card.validate_security_schemes())
-            {
+            if let Err(why) = card.validate() {
                 return Err(crate::error::ServerError::Config(format!(
                     "the {which} is not valid: {why}"
                 )));
@@ -168,7 +162,6 @@ impl RequestHandlerBuilder {
         // requirements.
         self.check_local_and_durable()?;
         self.check_declarations_and_regulated()?;
-        #[cfg(feature = "audit")]
         if self
             .profiles
             .contains(&crate::profile::ProfileKind::Auditable)
@@ -180,6 +173,12 @@ impl RequestHandlerBuilder {
             .contains(&crate::profile::ProfileKind::Production)
         {
             self.check_production()?;
+        }
+        if self
+            .profiles
+            .contains(&crate::profile::ProfileKind::DelegatedFleet)
+        {
+            self.check_delegated_fleet()?;
         }
         if self
             .profiles

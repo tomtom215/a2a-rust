@@ -3,101 +3,49 @@
 
 # Crates
 
-The a2a-rust SDK is split into published crates with clear dependency boundaries (`a2a-protocol-discovery`, also in this directory, is not published).
-Use the umbrella crate (`a2a-protocol-sdk`) for full applications, or depend
-on individual crates when you only need a subset.
+The `a2a-rust` workspace contains **12 library crates**: **11 publishable crates** with clean dependency boundaries plus local-network `a2a-protocol-discovery` (`publish = false`). Use the umbrella crate (`a2a-protocol-sdk`) for full applications, or depend on individual crates when you only need a subset.
 
 ## Crate Map
 
 ```text
-a2a-protocol-sdk            ← umbrella re-export + prelude
-  ├── a2a-protocol-server    ← server framework (agents)
-  │     ├── a2a-protocol-net
-  │     └── a2a-protocol-types
-  ├── a2a-protocol-client    ← HTTP client (orchestrators)
-  │     ├── a2a-protocol-net  ← outbound HTTP the two share (proxy, TLS roots)
-  │     └── a2a-protocol-types
-  └── a2a-protocol-types     ← wire types (serde only, no I/O)
+a2a-protocol-sdk                ← umbrella re-export + prelude
+  ├── a2a-protocol-types        ← pure A2A wire types (serde only, no I/O)
+  ├── a2a-protocol-net          ← shared outbound proxy rules, ProxyConnector, rustls roots, SSRF
+  ├── a2a-protocol-extensions   ← optional a2a-rust.com control-plane wire schemas
+  ├── a2a-protocol-telemetry    ← standalone OTLP / Prometheus / Langfuse exporter (no server dep)
+  ├── a2a-protocol-client       ← async hyper/tonic/WS client, catalog, balancing, delegation, admin
+  ├── a2a-protocol-server       ← server framework, dispatchers, plugins, stores, auth, push, admin
+  ├── a2a-swarm                 ← distributed SQLite/PG lease/halt/delegation stores & conformance
+  ├── a2a-audit                 ← opt-in hash-chained audit trail, encrypted WAL, GDPR controller
+  ├── a2a-tool-loop             ← opt-in bounded LLM tool loop, OpenAI chat model, step journals
+  └── a2a-skills                ← opt-in Agent Skills catalog, frontmatter parser, confined reader
+
+a2a-protocol-discovery          ← local-network mDNS / DNS-SD (publish = false)
 ```
 
-## Overview
+`a2a-protocol-client` and `a2a-protocol-server` are siblings — neither depends on the other.
 
-| Crate | Published Name | Purpose | When to Use |
-|-------|---------------|---------|-------------|
-| [a2a-protocol-types](a2a-protocol-types/) | `a2a-protocol-types` | Pure A2A v1.0 data types -- serde only, no I/O. Includes `serde_helpers` module with `SerBuffer` (thread-local buffer reuse) and `deser_from_str`/`deser_from_slice` (borrowed deserialization) for optimized serialization paths. | You need typed protocol definitions without HTTP dependencies |
-| [a2a-protocol-net](a2a-protocol-net/) | `a2a-protocol-net` | The outbound-HTTP primitives the client and the server share: proxy rules, the proxy connector and the TLS root store | Rarely directly: the client and the server depend on it |
-| [a2a-protocol-client](a2a-protocol-client/) | `a2a-protocol-client` | Async HTTP client (hyper 1.x) with pluggable transports | Building orchestrators, gateways, or test harnesses |
-| [a2a-protocol-server](a2a-protocol-server/) | `a2a-protocol-server` | Server framework with dispatchers, stores, and streaming | Building A2A-compliant agents |
-| [a2a-protocol-sdk](a2a-protocol-sdk/) | `a2a-protocol-sdk` | Umbrella re-export + `prelude` module | Full applications that need client + server + types |
+## Workspace Library Crates
 
-## Quick Start
+| Crate | Published | Purpose | When to Use |
+|---|---|---|---|
+| [`a2a-protocol-types`](a2a-protocol-types/) | Yes | Pure A2A wire types, `ProtocolVersion`, optional `proto` / `signing` / `compat-v0` | You need protocol types without the HTTP stack |
+| [`a2a-protocol-net`](a2a-protocol-net/) | Yes (`0.17`) | Outbound HTTP proxy rules, fail-closed `ProxyConnector`, rustls roots, PQ TLS, SSRF guards | Shared networking foundation (typically via client/server) |
+| [`a2a-protocol-extensions`](a2a-protocol-extensions/) | Yes (`0.17`) | Optional `a2a-rust.com` control-plane schemas (idempotency, leases, budgets, halts, lineage, steering, provenance, approvals, admin, audit) | Integrating control-plane metadata without pulling full server/client crates |
+| [`a2a-protocol-telemetry`](a2a-protocol-telemetry/) | Yes (`0.17`) | Standalone OpenTelemetry OTLP / Prometheus / Langfuse exporter (`hyper` + `rustls`) | Exporting OTLP from client-only apps or CLIs without linking `a2a-protocol-server` |
+| [`a2a-protocol-client`](a2a-protocol-client/) | Yes | Async client (JSON-RPC, REST, WebSocket, gRPC), discovery, `AgentCatalog`, balancing, delegation, admin clients | Building orchestrators, gateways, CLIs, or test harnesses |
+| [`a2a-protocol-server`](a2a-protocol-server/) | Yes | Server framework: `RequestHandler`, dispatchers, plugins, multi-agent router, stores, auth, push, admin | Building A2A-compliant agents |
+| [`a2a-audit`](a2a-audit/) | Yes (`0.17`) | Tamper-evident hash-chained `AuditLog`, encrypted WAL, crypto-shredding, GDPR `CallerDataController`, `AuditPlugin` | Regulated/audited deployments requiring verifiable trails and GDPR workflows |
+| [`a2a-swarm`](a2a-swarm/) | Yes (`0.17`) | Durable SQLite/PostgreSQL lease, halt, and fenced delegation journal stores + kill-switch conformance | Multi-agent fleets needing durable leases, halts, and crash recovery |
+| [`a2a-tool-loop`](a2a-tool-loop/) | Yes (`0.17`) | Bounded LLM tool-calling loop, `OpenAiChatModel`, durable step journals, GenAI telemetry | Running tool-calling LLMs directly inside an `AgentExecutor` |
+| [`a2a-skills`](a2a-skills/) | Yes (`0.17`) | Agent Skills discovery, lenient frontmatter parsing, confined resource reading, tool-loop adapters | Loading `SKILL.md` catalogs safely without executing bundled scripts |
+| [`a2a-protocol-sdk`](a2a-protocol-sdk/) | Yes | Umbrella crate re-exporting core + feature-gated companion crates and `prelude` | Quick start or full-stack applications |
+| [`a2a-protocol-discovery`](a2a-protocol-discovery/) | No (`publish = false`) | Local-network mDNS / DNS-SD (`_a2a._tcp.local.`) announcement and discovery | LAN discovery in local development or private networks |
 
-**Full SDK (most users):**
+## Choosing Features
 
-```toml
-[dependencies]
-a2a-protocol-sdk = "0.17"
-```
-
-```rust
-use a2a_protocol_sdk::prelude::*;
-```
-
-**Types only (custom integrations):**
-
-```toml
-[dependencies]
-a2a-protocol-types = "0.17"
-```
-
-**Client only (orchestrators):**
-
-```toml
-[dependencies]
-a2a-protocol-client = "0.17"
-```
-
-**Server only (agents):**
-
-```toml
-[dependencies]
-a2a-protocol-server = "0.17"
-```
-
-## Feature Flags
-
-Features are defined on individual crates and forwarded by `a2a-protocol-sdk`:
-
-| Feature | Crate(s) | Purpose |
-|---------|----------|---------|
-| `signing` | types, client, server | Agent card signing and verification (JWS with ES256 or EdDSA/Ed25519) |
-| `tls-rustls` | client, server | HTTPS via rustls, no OpenSSL (default in client, server and sdk; on the server, HTTPS push delivery and TLS on `Server`'s own listener) |
-| `tracing` | client, server | Structured logging (compiled out when off; default in client, server and sdk; the cost of the default instrumentation with nothing installed is in `docs/readiness-bar.md`) |
-| `sqlite` | server | SQLite-backed task and push config stores |
-| `postgres` | server | PostgreSQL-backed stores |
-| `websocket` | client, server | WebSocket transport |
-| `grpc` | client, server | Protobuf-native gRPC (canonical `lf.a2a.v1.A2AService`) via tonic |
-| `grpc-tls` | client, server | gRPC over TLS. Client: tonic's rustls connector with the bundled Mozilla roots, or a pinned CA / client certificate. Server: TLS on its own gRPC listener via `GrpcDispatcher::with_tls` (server certificate and key, optional client CA for mutual TLS); the listener then speaks TLS only. Implies `grpc` |
-| `proto` | types | Canonical protobuf message types + JSON⇄proto conversion layer (enabled transitively by `grpc`) |
-| `audit` | server | Tamper-evident audit trail: hash-chained, checkpoint-signed records of every call, run, task event and cancel request, per tenant (ADR 0015; record types live in `a2a-protocol-extensions`) |
-| `otel` | client, server | On by default. Server: `OtelMetrics` and the spans' OpenTelemetry bridge. Client: each call's `traceparent` names the call's own span. The OpenTelemetry API only |
-| `otlp` | server | `Telemetry`, OTLP export of traces, metrics and logs over gRPC or HTTP/protobuf, with a Langfuse preset (backed by `a2a-protocol-telemetry`; opt-in) |
-| `otlp-json` | server | OTLP/HTTP with JSON bodies (`OtlpProtocol::HttpJson`); off by default everywhere (implies `otlp`) |
-| `otel-prometheus` | server | `OTEL_METRICS_EXPORTER=prometheus`: serve the metrics at `/metrics` for a Prometheus that scrapes; off by default everywhere (implies `otlp`) |
-| `axum` | server | Axum framework integration |
-| `tool-loop` | server | Tool calling inside a task: `tool_loop::ToolLoop`, `ToolLoopExecutor`, `OpenAiChatModel` (ADR 0022) |
-| `skills` | server | Agent Skills in the tool loop, scripts never run: `skills::SkillCatalog`, `ToolLoopExecutor::with_skills` (ADR 0035; implies `tool-loop`) |
-| `auth-jwt` | server | JWT bearer-token authentication (HS256/RS256/ES256, static or remote JWKS with OIDC discovery) via `ring`; the header/token interceptors (`ApiKeyAuthInterceptor`, `BearerTokenAuthInterceptor`) need no feature |
-| `encryption` | server | Encryption at rest for task content (`EncryptedTaskStore`): every part sealed with AES-256-GCM via `ring`, or a cipher of your own |
-| `conformance` | server | Harness that grades an `AgentExecutor` against the protocol invariants that hold for any agent — terminal states, legal transitions, cooperative cancellation, parking. Intended as a dev-dependency; pulls in no extra dependencies |
-| `testing` | client | A scripted hostile peer (`testing::ScriptedPeer`) that stalls, cuts off, mis-frames or refuses on each binding, for testing code that calls agents; not for production builds |
-| `webhook` | client | The push-notification webhook receiver (`webhook::WebhookReceiver`): token and `Authorization` checks, task-id check, duplicate suppression, optional rate limit (spec §4.3.3, §13.2); on by default |
-
-## Design Decisions
-
-See [ADR-0001: Workspace Crate Structure](../docs/adr/0001-workspace-crate-structure.md)
-for the rationale behind splitting into several published crates instead of a monolith.
+Every feature is defined on its owning crate and forwarded by `a2a-protocol-sdk`. See each crate's README or the [Installation & Feature Flags guide](https://a2a-rust.com/getting-started/installation.html) for the complete matrix, and [ADR-0001](../docs/adr/0001-workspace-crate-structure.md) for the workspace layering rationale.
 
 ## License
 
-Apache-2.0
+Apache-2.0 — see [LICENSE](../LICENSE).

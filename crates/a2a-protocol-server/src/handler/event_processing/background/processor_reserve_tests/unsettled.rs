@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What a processor holds between two events when a write fails (adversarial
-//! review R1 and R2, 2026-11-12): the reservations it could not settle, how
-//! many it will hold, and whether a terminal event whose write failed ends the
-//! executor.
+//! What a processor holds between two events when a write fails: the
+//! reservations it could not settle, how many it will hold, and whether a
+//! terminal event whose write failed ends the executor.
 //!
 //! The recovery is redundant on purpose: a worker settles a reservation from
 //! the store after its hold, and `close_out` settles what is left, so a
@@ -59,11 +58,11 @@ fn dropped(seq: u64) -> StreamEvent {
 /// An event whose reservation could not be released (the outbox is down) is
 /// held unsettled; the next event settles it first.
 ///
-/// Until X-10 (2026-12-03) these tests left reservations unsettled with store
-/// writes that failed and could not be read back. Such a failure now stops the
-/// run (`store_failure_tests`), so at most one is left that way; an event the
-/// fold dropped by rule, whose release fails, is what still accumulates while
-/// the run goes on, and it is what the cap bounds.
+/// Until X-10 these tests left reservations unsettled with store writes that
+/// failed and could not be read back. Such a failure now stops the run
+/// (`store_failure_tests`), so at most one is left that way; an event the fold
+/// dropped by rule, whose release fails, is what still accumulates while the
+/// run goes on, and it is what the cap bounds.
 #[tokio::test(start_paused = true)]
 async fn a_later_event_settles_the_reservation_an_earlier_one_left() {
     let rig = Rig::new(TaskState::Working).await;
@@ -117,8 +116,8 @@ async fn a_processor_holds_no_more_than_the_cap_of_unsettled_reservations() {
     );
 }
 
-/// Under `DurableProduction` the cap does not apply (R-005): an event past it
-/// is reserved for as every event is, since stored unreserved it would have no
+/// Under `DurableProduction` the cap does not apply: an event past it is
+/// reserved for as every event is, since stored unreserved it would have no
 /// row while the outbox takes nothing. What is held stays bounded by the
 /// turn's events.
 #[tokio::test(start_paused = true)]

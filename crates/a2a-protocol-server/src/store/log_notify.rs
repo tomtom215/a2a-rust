@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! 64-shard `LISTEN`/`NOTIFY` for the `PostgreSQL` task stores' event logs
-//! and terminal task transitions (audit E-F25 (b), ADR 0057, `F-012`).
+//! and terminal task transitions.
 //!
 //! Each task key hashes deterministically via 64-bit FNV-1a onto one of 64
 //! shard channels (`a2a_task_log_0` .. `a2a_task_log_63`). A replica lazily
@@ -26,7 +26,7 @@ pub use super::log_wake::{SHARD_COUNT, shard_for_key};
 /// `a2a_task_log_0` through `a2a_task_log_63`.
 pub const CHANNEL: &str = "a2a_task_log";
 
-/// Static table of the 64 sharded `LISTEN`/`NOTIFY` channel names (`F-012`).
+/// Static table of the 64 sharded `LISTEN`/`NOTIFY` channel names.
 const SHARD_CHANNELS: [&str; SHARD_COUNT] = [
     "a2a_task_log_0",
     "a2a_task_log_1",
@@ -258,12 +258,6 @@ pub fn channel_and_key(
 ) -> Option<(&'static str, String)> {
     let key = announcement(log, partition, task)?;
     Some((channel_for_key(&key), key))
-}
-
-/// A watch on `task` in `partition` for a store that has opted in (`log` is
-/// `Some`); see [`LogNotify::watch`].
-pub fn watch(log: Option<&Arc<LogNotify>>, partition: &str, task: &str) -> Option<LogWatch> {
-    log?.watch(partition, task)
 }
 
 /// The append statement for a store that announces `key`, or the plain one.

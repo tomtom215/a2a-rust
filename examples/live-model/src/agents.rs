@@ -32,13 +32,13 @@ use a2a_protocol_sdk::server::executor::AgentExecutor;
 use a2a_protocol_sdk::server::request_context::RequestContext;
 use a2a_protocol_sdk::server::serve::Server;
 use a2a_protocol_sdk::server::streaming::EventQueueWriter;
-use a2a_protocol_sdk::server::tool_loop::{
-    ANSWER_ARTIFACT_ID, ChatMessage, ChatRequest, OpenAiChatModel, ToolLoop, ToolLoopExecutor,
-    ToolModel,
-};
 use a2a_protocol_sdk::server::{
     BearerTokenAuthInterceptor, EventEmitter, GrpcConfig, GrpcDispatcher, RequestHandler,
     RequestHandlerBuilder, WebSocketDispatcher,
+};
+use a2a_protocol_sdk::tool_loop::{
+    ANSWER_ARTIFACT_ID, ChatMessage, ChatRequest, OpenAiChatModel, ToolLoop, ToolLoopExecutor,
+    ToolModel,
 };
 use a2a_protocol_sdk::types::error::{A2aError, A2aResult};
 use a2a_protocol_sdk::types::signing::Jwks;

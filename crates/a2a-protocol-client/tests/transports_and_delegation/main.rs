@@ -3,6 +3,13 @@
 
 //! Consolidated `transports_and_delegation` integration tests for `a2a-protocol-client`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
+
 #[path = "../common/mod.rs"]
 mod common;
 
@@ -15,10 +22,12 @@ mod content_end_to_end;
 mod content_verification;
 mod delegation_budget_tests;
 mod delegation_idempotency_tests;
+mod delegation_journal;
 mod delegation_lease_tests;
 mod delegation_lineage_tests;
 mod delegation_options_tests;
 mod delegation_outcome_tests;
+mod delegation_resume;
 mod delegation_steering_tests;
 mod delegation_tests;
 mod extended_card_signature;

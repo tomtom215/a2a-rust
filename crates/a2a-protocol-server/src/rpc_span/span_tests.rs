@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What the call's span and the executor's span record (ADR 0013,
-//! 2026-10-06): the draft A2A attributes and the agent span's output.
+//! What the call's span and the executor's span record: the draft A2A
+//! attributes and the agent span's output.
 //!
 //! The SDK's observability gate covers these end to end, but the incremental
 //! mutation gate runs this crate's tests only, and with only the gate's 16
@@ -356,8 +356,8 @@ fn reference_task_ids_are_exported_as_a_string_array() {
     );
 }
 
-/// The turn's job goes on the executor span (ADR 0034), the root and the
-/// depth as they are.
+/// The turn's job goes on the executor span, the root and the depth as they
+/// are.
 #[test]
 fn the_executor_span_records_the_turns_lineage() {
     use tracing_subscriber::layer::SubscriberExt as _;

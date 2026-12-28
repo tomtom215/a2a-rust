@@ -57,7 +57,7 @@ fn protocol_prefers_explicit_then_signal_then_general_then_http() {
     );
 }
 
-/// The names are matched without regard to case (audit C-08).
+/// The names are matched without regard to case.
 #[test]
 fn protocol_names_are_read_in_any_case() {
     for (value, want) in [

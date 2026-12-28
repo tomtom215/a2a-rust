@@ -10,7 +10,7 @@ and until 2026-10-10 it did not: it kept default-valued fields (an empty
 card carrying one verified here and nowhere that follows the spec.
 
 For each card below, this signs with the official `a2a-sdk` and verifies with
-`a2a card verify`, then signs with `a2a card sign` and verifies with the SDK.
+`a2a-rust-cli card verify`, then signs with `a2a-rust-cli card sign` and verifies with the SDK.
 Python is the only peer here, though not the only SDK that signs. a2a-go 2.5.0
 had no card signing and 2.6.0, which the ITK pins since 2026-10-12, has it
 (`a2acrypto`). @a2a-js/sdk has exported `generateAgentCardSignature` and
@@ -31,7 +31,7 @@ the run fails if it ever starts agreeing (the divergence was fixed upstream
 and the expectation must go) as much as if a realistic card disagrees.
 
 Usage:
-    python3 itk/interop/card_signature_interop.py --cli target/debug/a2a
+    python3 itk/interop/card_signature_interop.py --cli target/debug/a2a-rust-cli
 Needs `a2a-sdk[signing]` and `cryptography` importable. Exit 0 when every
 outcome matches its expectation, 1 otherwise.
 """

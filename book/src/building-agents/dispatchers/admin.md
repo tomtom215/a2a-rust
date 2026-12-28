@@ -216,7 +216,7 @@ a2a --tenant acme resume https://agent.internal:9090 --root job-42
 
 ## Where to go next
 
-- [Human Oversight](../../deployment/oversight.md) — Halt scopes, shared
+- [Human Oversight](../../compliance/oversight.md) — Halt scopes, shared
   `PostgresHaltStore`, approval gates, and quorum policies
 - [Operations Runbooks](../../deployment/operations.md) — Incident procedures
   for halting, inspecting leases, and resuming a fleet

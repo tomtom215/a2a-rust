@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Writes who stopped a task on its `Canceled` status (COR-04, E03 R3).
+//! Writes who stopped a task on its `Canceled` status.
 //!
 //! The server knows the cause from the turn ([`ExecutorTurn::cancel_cause`]):
 //! a `CancelTask`, an operator's halt, or a lease that lapsed. Every
@@ -31,7 +31,7 @@ pub fn stamp(event: &mut StreamResponse, cause: Option<CancelCause>) {
 /// A `Canceled` status, timestamped now, saying `cause`: what a cancel the
 /// server writes itself puts on the task (a `CancelTask` no turn runs, and the
 /// reaper's ending of a lapsed or halted task). One constructor, so the two
-/// cannot disagree on what a canceled task says (R-037).
+/// cannot disagree on what a canceled task says.
 pub fn canceled_status(task_id: &TaskId, context_id: &ContextId, cause: CancelCause) -> TaskStatus {
     let mut status = TaskStatus::with_timestamp(TaskState::Canceled);
     stamp_status(&mut status, task_id, context_id, Some(cause));

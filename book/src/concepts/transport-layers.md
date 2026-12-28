@@ -1,6 +1,6 @@
 # Transport Layers
 
-A2A defines three transport bindings, **JSON-RPC 2.0**, **REST** (`HTTP+JSON`) and **gRPC** (`grpc` feature flag). a2a-rust adds a fourth, **WebSocket** (`websocket` feature flag), as a custom binding under spec §12; a fifth, [SLIMRPC](../bindings/slimrpc.md), is a separate crate. All four are first-class citizens in a2a-rust — the server can serve multiple transports simultaneously, and `ClientBuilder::connect(url)` (or `ClientBuilder::from_card(&card)`) selects an interface from the agent card (`build()` constructs JSON-RPC or REST; gRPC needs `build_grpc`, and WebSocket a transport passed to `with_custom_transport`).
+A2A defines three transport bindings, **JSON-RPC 2.0**, **REST** (`HTTP+JSON`) and **gRPC** (`grpc` feature flag). a2a-rust adds a fourth, **WebSocket** (`websocket` feature flag), as a custom binding under spec §12 (the experimental [SLIMRPC](../bindings/slimrpc.md) crate has been retired). All four are first-class citizens in a2a-rust — the server can serve multiple transports simultaneously, and `ClientBuilder::connect(url)` (or `ClientBuilder::from_card(&card)`) selects an interface from the agent card (`build()` constructs JSON-RPC or REST; gRPC needs `build_grpc`, and WebSocket a transport passed to `with_custom_transport`).
 
 Every binding carries the same eleven operations and the same data model; they
 differ in how a request is framed, how a stream is delivered, and where the
@@ -17,7 +17,7 @@ their own. Setting a binding up is covered elsewhere: the server side in
 | The REST route table, tenant paths and content negotiation | [HTTP+JSON (REST)](./transport-layers/rest.md) |
 | WebSocket framing, connection-level headers and the client transport's limits | [WebSocket](./transport-layers/websocket.md) |
 | gRPC targets, client TLS and serving TLS | [gRPC](./transport-layers/grpc.md) |
-| The SLIM fabric | [SLIMRPC](../bindings/slimrpc.md) |
+| The SLIM fabric (retired) | [SLIMRPC](../bindings/slimrpc.md) |
 
 ## Bindings at a glance
 
@@ -27,10 +27,9 @@ their own. Setting a binding up is covered elsewhere: the server side in
 | HTTP+JSON (REST) | SSE on `POST` or `GET` | HTTP headers, per request | `Last-Event-ID` |
 | gRPC | gRPC server streaming over HTTP/2 | gRPC metadata, per call | No event ids on the stream; resubscribe |
 | WebSocket | Text frames, then `stream_complete` | Upgrade headers (auth, tenant, `A2A-Version`) + per-frame `params._meta` (`traceparent`/`tracestate`) | None; resubscribe |
-| SLIMRPC | SLIMRPC response stream | Session metadata, per call | No event ids on the stream; resubscribe |
 
-The metadata column is the one that changes behaviour. JSON-RPC, REST, gRPC,
-and SLIMRPC carry headers on every call, so tokens can rotate between calls
+The metadata column is the one that changes behaviour. JSON-RPC, REST, and gRPC
+carry headers on every call, so tokens can rotate between calls
 and each call's `traceparent` makes its server span a child of the caller's.
 A WebSocket frame has no HTTP header channel: the HTTP upgrade request's headers
 (used for authentication and tenant resolution, plus `A2A-Version`) are fixed at

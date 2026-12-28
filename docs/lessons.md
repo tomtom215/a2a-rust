@@ -7,7 +7,7 @@ What earlier sessions learned, and the release gotchas. Moved verbatim from `doc
 
 ## Release gotchas
 
-`RELEASING.md` is the procedure; these are what it cost to learn.
+`docs/releasing.md` is the procedure; these are what it cost to learn.
 
 - Regenerate the provenance manifest last, at the release commit:
   `release.yml` checks it against the tag.
@@ -15,7 +15,7 @@ What earlier sessions learned, and the release gotchas. Moved verbatim from `doc
   preparing the release; `benchmarks.yml`'s guard covers only the window
   after preparation.
 - The eight inter-crate version pins are not what `release.yml` checks; it
-  reads the first `version` line. `RELEASING.md` §1 has the loop over every
+  reads the first `version` line. `docs/releasing.md` covers every
   lockfile and `check_lockfiles.sh`.
 - The maintainer has allowed release preparation inside the content pull
   request, most recently for 0.15.0 (2026-10-25); the manifest-last rule

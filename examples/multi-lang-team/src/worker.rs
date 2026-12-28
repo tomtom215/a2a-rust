@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The Rust worker: the same echo agent the four `itk/agents/` workers are,
-//! written with this SDK.
+//! The Rust worker: a minimal A2A v1.0 echo agent written with this SDK.
 //!
 //! The coordinator in `main.rs` shows the *client* half of the SDK — building
 //! clients, fanning out, parsing replies. Until this module existed the
@@ -41,8 +40,7 @@ use a2a_protocol_types::task::TaskState;
 /// table dials this address, and a test asserts the two agree.
 pub const DEFAULT_ADDR: &str = "127.0.0.1:9104";
 
-/// The prefix every reply carries, in the `[<Language> Echo] ` form the
-/// `itk/agents/` workers use.
+/// The prefix every reply carries, in the `[<Language> Echo] ` form.
 pub const REPLY_PREFIX: &str = "[Rust Echo] ";
 
 /// The worker. It has no state: the reply depends only on the message.

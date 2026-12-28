@@ -163,7 +163,7 @@ fn a_card_is_held_to_the_publishing_rules() {
     let mut no_skills = card();
     no_skills.as_object_mut().unwrap().remove("skills");
     refused(check_card(&parse(no_skills)), "at least one skill");
-    // `validate_security_schemes` runs too, not only `validate`.
+    // Security scheme validation is unified into `AgentCard::validate`.
     let mut scheme = card();
     scheme["securitySchemes"] =
         serde_json::json!({"k": {"apiKeySecurityScheme": {"location": "header", "name": ""}}});

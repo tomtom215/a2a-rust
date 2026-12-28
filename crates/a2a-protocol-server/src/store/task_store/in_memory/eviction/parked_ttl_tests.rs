@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! `TaskStoreConfig::parked_task_ttl` (ADR 0056): a parked task that nobody
-//! answered for the TTL becomes evictable like a finished one, and not before.
+//! `TaskStoreConfig::parked_task_ttl`: a parked task that nobody answered for
+//! the TTL becomes evictable like a finished one, and not before.
 //!
 //! The clock is a parameter at every site that compares ages, so each bound is
 //! pinned at one nanosecond either side of it: `now` is a fixed instant far
@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use a2a_protocol_types::task::{TaskId, TaskState};
 
 use super::fixtures::{config, ids, task};
-use super::{EvictionPasses, InMemoryTaskStore, StoreData, TaskStoreConfig};
-use crate::store::TaskStore;
+use super::{EvictionPasses, PartitionStore as InMemoryTaskStore, StoreData, TaskStoreConfig};
+use crate::store::TaskRepository as _;
 use crate::store::task_store::TaskBudget;
 
 use TaskState::{AuthRequired, Completed, InputRequired, Working};

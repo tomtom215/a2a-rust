@@ -21,11 +21,11 @@ pub enum Fault {
     LaterTaskRead(usize),
     LogRead,
     Append,
-    /// The status write lands and its answer is an error: a reply lost
-    /// after the commit (R-008).
+    /// The status write lands and its answer is an error: a reply lost after
+    /// the commit.
     StatusWriteLost,
-    /// The status write lands, its answer is an error, and the next task
-    /// read fails: a writer that cannot tell whether it wrote (FUP-02).
+    /// The status write lands, its answer is an error, and the next task read
+    /// fails: a writer that cannot tell whether it wrote.
     StatusWriteLostUnread,
     /// The status write fails and does not land.
     StatusWriteFails,
@@ -44,8 +44,8 @@ pub enum Fault {
     /// Before the task read after this many more succeed, another writer's
     /// `Canceled` lands, and that writer stops before logging or announcing
     /// it: a replica that ended the task between the pass's selection of it
-    /// and its read under the claim, then died (FUP-02). With `then_append`,
-    /// the next log append fails once that has landed.
+    /// and its read under the claim, then died. With `then_append`, the next
+    /// log append fails once that has landed.
     EndedBeforeRead {
         reads: usize,
         then_append: bool,
@@ -60,8 +60,8 @@ pub struct Faulty {
     /// conditionally (`release_unless_ended`'s default), as the in-memory
     /// claims are: what a handler built after it is set takes.
     pub undecided_claims: AtomicBool,
-    /// The claim store's next `claim` fails: what a handler built after it
-    /// is set takes (R-008).
+    /// The claim store's next `claim` fails: what a handler built after it is
+    /// set takes.
     pub claim_fails: Arc<AtomicBool>,
 }
 
@@ -77,7 +77,7 @@ impl Faulty {
     }
 }
 
-impl TaskStore for Faulty {
+impl crate::store::TaskRepository for Faulty {
     fn save<'a>(&'a self, t: &'a Task) -> F<'a, ()> {
         self.inner.save(t)
     }
@@ -201,9 +201,6 @@ impl TaskStore for Faulty {
     fn delete<'a>(&'a self, id: &'a TaskId) -> F<'a, ()> {
         self.inner.delete(id)
     }
-    fn supports_event_log(&self) -> bool {
-        true
-    }
     fn turn_claims(&self) -> Option<Arc<dyn TurnClaimStore>> {
         let inner = self.inner.turn_claims()?;
         if self.undecided_claims.load(Ordering::SeqCst) {
@@ -217,18 +214,34 @@ impl TaskStore for Faulty {
         }
         Some(inner)
     }
+    fn parked_tasks<'a>(
+        &'a self,
+        after: Option<&'a crate::store::ParkedTask>,
+        limit: usize,
+    ) -> crate::store::ParkedPage<'a> {
+        self.inner.parked_tasks(after, limit)
+    }
+}
+
+impl crate::store::EventLog for Faulty {
     fn append_event<'a>(&'a self, id: &'a TaskId, seq: u64, e: &'a StreamResponse) -> F<'a, ()> {
         if self.trips(Fault::Append) {
             // Not "unavailable": `append_ending_after` does not wait it out.
             return Box::pin(async { Err(A2aError::invalid_params("the append was refused")) });
         }
-        self.inner.append_event(id, seq, e)
+        self.inner
+            .event_log()
+            .expect("event log")
+            .append_event(id, seq, e)
     }
     fn last_event_seq<'a>(&'a self, id: &'a TaskId) -> F<'a, u64> {
         if self.trips(Fault::LogRead) {
             return Box::pin(async { Err(down()) });
         }
-        self.inner.last_event_seq(id)
+        self.inner
+            .event_log()
+            .expect("event log")
+            .last_event_seq(id)
     }
     fn read_events<'a>(
         &'a self,
@@ -236,13 +249,27 @@ impl TaskStore for Faulty {
         after: u64,
         limit: usize,
     ) -> F<'a, Vec<RecordedEvent>> {
-        self.inner.read_events(id, after, limit)
+        self.inner
+            .event_log()
+            .expect("event log")
+            .read_events(id, after, limit)
     }
-    fn parked_tasks<'a>(
-        &'a self,
-        after: Option<&'a crate::store::ParkedTask>,
-        limit: usize,
-    ) -> crate::store::ParkedPage<'a> {
-        self.inner.parked_tasks(after, limit)
+    fn earliest_event_seq<'a>(&'a self, id: &'a TaskId) -> F<'a, Option<u64>> {
+        self.inner
+            .event_log()
+            .expect("event log")
+            .earliest_event_seq(id)
+    }
+    fn trim_event_log<'a>(&'a self, id: &'a TaskId, below: u64) -> F<'a, u64> {
+        self.inner
+            .event_log()
+            .expect("event log")
+            .trim_event_log(id, below)
+    }
+}
+
+impl TaskStore for Faulty {
+    fn event_log(&self) -> Option<&dyn crate::store::EventLog> {
+        Some(self)
     }
 }

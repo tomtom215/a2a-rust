@@ -99,7 +99,7 @@ verify() {
         refuse "'$tag' is signed by ${primary:-$fpr}, which is not in $dir/gpg-fingerprints.txt"
     fi
 
-    refuse "'$tag' is annotated but not signed. Sign it: git tag -s $tag -m \"Release $tag\" (RELEASING.md)"
+    refuse "'$tag' is annotated but not signed. Sign it: git tag -s $tag -m \"Release $tag\" (docs/releasing.md)"
 }
 
 # ── self-test ────────────────────────────────────────────────────────────────

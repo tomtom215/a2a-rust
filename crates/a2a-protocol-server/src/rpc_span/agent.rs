@@ -7,10 +7,10 @@
 //! The executor *is* the agent: its span covers one run of it, in this
 //! process. That is the conventions' "Invoke agent (internal)" span —
 //! `docs/gen-ai/gen-ai-agent-spans.md` in
-//! `open-telemetry/semantic-conventions-genai` at `4f85037` (2026-10-06):
-//! kind `INTERNAL`, named `invoke_agent {gen_ai.agent.name}`, with
-//! `gen_ai.operation.name` required and the agent's name, description and
-//! conversation conditionally required. All of it is `development`.
+//! `open-telemetry/semantic-conventions-genai` at `4f85037`: kind `INTERNAL`,
+//! named `invoke_agent {gen_ai.agent.name}`, with `gen_ai.operation.name`
+//! required and the agent's name, description and conversation conditionally
+//! required. All of it is `development`.
 //!
 //! This is distinct from the A2A conventions' rule that A2A instrumentation
 //! "SHOULD NOT report telemetry describing higher level `GenAI` agent
@@ -58,10 +58,9 @@ mod lineage;
 use super::content::{Budget, parts_json};
 
 /// The most bytes one message attribute's parts serialise to (plus
-/// `content::MARKER_SLACK`, 41 bytes, for a cut text's marker):
-/// every byte of each part's JSON is charged, not only its text and data
-/// (audit NEW-c-4).
-/// Langfuse's own default field limit is 2 MiB
+/// `content::MARKER_SLACK`, 41 bytes, for a cut text's marker): every byte of
+/// each part's JSON is charged, not only its text and data. Langfuse's own
+/// default field limit is 2 MiB
 /// (`LANGFUSE_OBSERVATION_FIELD_SIZE_LIMIT_BYTES`); a span attribute is held
 /// in memory until export, so this is far below it.
 #[cfg(feature = "tracing")]

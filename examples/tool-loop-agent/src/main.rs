@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_protocol_sdk::prelude::*;
-use a2a_protocol_sdk::server::tool_loop::{
+use a2a_protocol_sdk::tool_loop::{
     ANSWER_ARTIFACT_ID, OpenAiChatModel, TRACE_ARTIFACT_ID, ToolLoop, ToolLoopExecutor, ToolModel,
 };
 

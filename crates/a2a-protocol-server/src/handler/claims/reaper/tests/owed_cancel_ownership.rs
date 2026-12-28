@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Who owns an unattended `CancelTask`'s claim while it runs (FUP-03). The
-//! claim it takes before its hook records that the task's ending is owed;
-//! it is not proof that the cancel still owns the task when it writes. A
-//! hook can outlast the claim's time to live, and a claim the store did not
-//! renew can be taken by another owner meanwhile. The claim is renewed
-//! while the cancel holds it, as a turn's is, and the cancel's status write
-//! is fenced by it, so a stale canceller changes nothing a new owner holds.
+//! Who owns an unattended `CancelTask`'s claim while it runs. The claim it
+//! takes before its hook records that the task's ending is owed; it is not
+//! proof that the cancel still owns the task when it writes. A hook can
+//! outlast the claim's time to live, and a claim the store did not renew can
+//! be taken by another owner meanwhile. The claim is renewed while the cancel
+//! holds it, as a turn's is, and the cancel's status write is fenced by it,
+//! so a stale canceller changes nothing a new owner holds.
 
 #![cfg(feature = "sqlite")]
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Which endpoint a call goes to (ADR 0050 decisions 2 and 4).
+//! Which endpoint a call goes to.
 //!
 //! The fewest calls in flight wins; a tie goes to the endpoint chosen
 //! longest ago, so calls one after another go round the set in turn. The
@@ -53,7 +53,7 @@ pub fn choose(
 
 /// Chooses an endpoint of `set` other than `exclude`, using load-aware EWMA
 /// Power-of-Two-Choices (P2C) whenever any endpoint has reported ORCA
-/// `endpoint-load-metrics` (`F-016`), and falling back to deterministic
+/// `endpoint-load-metrics`, and falling back to deterministic
 /// fewest-in-flight / oldest-picked selection otherwise.
 pub fn choose_with_seed(
     set: &[Arc<Member>],
@@ -87,6 +87,11 @@ pub fn choose_with_seed(
 /// Load-aware EWMA Power-of-Two-Choices (P2C) selection: draws two distinct
 /// eligible candidates and routes to the one with lower composite
 /// `(ewma + base) * (1 + in_flight)` cost.
+///
+/// Uses stack storage for pools of up to 64 endpoints (zero per-RPC `Vec`
+/// allocations) and defaults unsampled cold replicas to the peer-set median
+/// EWMA (falling back to `0.5`) so newly joined replicas do not attract a
+/// cold-start thundering herd before their first load report arrives.
 fn choose_p2c_ewma(
     set: &[Arc<Member>],
     exclude: Option<&Arc<Member>>,
@@ -95,6 +100,196 @@ fn choose_p2c_ewma(
     now: Instant,
     seed: u64,
 ) -> Result<Choice, ClientError> {
+    if set.len() <= u64::BITS as usize {
+        choose_p2c_ewma_stack(set, exclude, back, name, now, seed)
+    } else {
+        choose_p2c_ewma_heap(set, exclude, back, name, now, seed)
+    }
+}
+
+/// Default utilization assigned to an unsampled cold replica when no peer in
+/// the set currently yields a finite EWMA reading.
+const DEFAULT_COLD_EWMA: f64 = 0.5;
+
+/// Computes the median of a non-empty sorted slice of finite `f64` values.
+fn median_sorted(values: &[f64]) -> f64 {
+    let len = values.len();
+    let mid = len / 2;
+    if len.is_multiple_of(2) {
+        f64::midpoint(values[mid - 1], values[mid])
+    } else {
+        values[mid]
+    }
+}
+
+/// Stack-allocated EWMA P2C selection for pools up to 64 endpoints (zero heap
+/// allocations on the hot path).
+fn choose_p2c_ewma_stack(
+    set: &[Arc<Member>],
+    exclude: Option<&Arc<Member>>,
+    back: usize,
+    name: &str,
+    now: Instant,
+    seed: u64,
+) -> Result<Choice, ClientError> {
+    let forced_mask = forced_ejected_mask(set, back, now);
+
+    // Compute peer-set median EWMA from sampled non-ejected peers first (or
+    // all sampled peers if only ejected peers have readings), on the stack.
+    let mut healthy_samples = [0.0f64; 64];
+    let mut healthy_len = 0usize;
+    let mut all_samples = [0.0f64; 64];
+    let mut all_len = 0usize;
+
+    let mut candidates = [0usize; 64];
+    let mut cand_len = 0usize;
+
+    for (idx, member) in set.iter().enumerate() {
+        let is_ejected = member.state.is_ejected(now);
+        if let Some(ewma) = member.state.ewma_load(now) {
+            all_samples[all_len] = ewma;
+            all_len += 1;
+            if !is_ejected {
+                healthy_samples[healthy_len] = ewma;
+                healthy_len += 1;
+            }
+        }
+        if exclude.is_some_and(|x| Arc::ptr_eq(member, x)) {
+            continue;
+        }
+        let is_forced = (forced_mask & (1u64 << idx)) != 0;
+        if is_forced || !is_ejected {
+            candidates[cand_len] = idx;
+            cand_len += 1;
+        }
+    }
+
+    let default_ewma = if healthy_len > 0 {
+        healthy_samples[..healthy_len].sort_unstable_by(f64::total_cmp);
+        median_sorted(&healthy_samples[..healthy_len])
+    } else if all_len > 0 {
+        all_samples[..all_len].sort_unstable_by(f64::total_cmp);
+        median_sorted(&all_samples[..all_len])
+    } else {
+        DEFAULT_COLD_EWMA
+    };
+
+    let mut rng = seed.wrapping_add(0xD1B5_4A32_D192_ED03);
+    while cand_len > 0 {
+        let pos = pick_p2c_stack_pos(
+            set,
+            &candidates[..cand_len],
+            forced_mask,
+            default_ewma,
+            now,
+            &mut rng,
+        );
+        let member_idx = candidates[pos];
+        cand_len -= 1;
+        candidates[pos] = candidates[cand_len];
+        let member = &set[member_idx];
+        if (forced_mask & (1u64 << member_idx)) != 0 {
+            return Ok(Choice {
+                member: Arc::clone(member),
+                ticket: Ticket::Forced,
+            });
+        }
+        if let Standing::Available(ticket) = member.state.standing(now) {
+            return Ok(Choice {
+                member: Arc::clone(member),
+                ticket,
+            });
+        }
+    }
+    Err(circuit_open(set, exclude, name, now))
+}
+
+/// Bitmask of the `back` ejected members whose ejection ends soonest (for
+/// `set.len() <= 64`, completely on the stack).
+fn forced_ejected_mask(set: &[Arc<Member>], back: usize, now: Instant) -> u64 {
+    if back == 0 {
+        return 0;
+    }
+    let mut ejected = [0usize; 64];
+    let mut len = 0usize;
+    for (idx, m) in set.iter().enumerate() {
+        if m.state.is_ejected(now) {
+            ejected[len] = idx;
+            len += 1;
+        }
+    }
+    ejected[..len]
+        .sort_unstable_by_key(|&idx| set[idx].state.ejected_until().unwrap_or(now).max(now));
+    let mut mask = 0u64;
+    for &idx in &ejected[..back.min(len)] {
+        mask |= 1u64 << idx;
+    }
+    mask
+}
+
+fn pick_p2c_stack_pos(
+    set: &[Arc<Member>],
+    candidates: &[usize],
+    forced_mask: u64,
+    default_ewma: f64,
+    now: Instant,
+    rng: &mut u64,
+) -> usize {
+    let len = candidates.len();
+    if len <= 1 {
+        return 0;
+    }
+    let (i, j) = if len == 2 {
+        (0, 1)
+    } else {
+        #[allow(clippy::cast_possible_truncation)]
+        let i = (splitmix64(rng) as usize) % len;
+        #[allow(clippy::cast_possible_truncation)]
+        let offset = 1 + ((splitmix64(rng) as usize) % (len - 1));
+        (i, (i + offset) % len)
+    };
+    let idx_i = candidates[i];
+    let idx_j = candidates[j];
+    let forced_i = (forced_mask & (1u64 << idx_i)) != 0;
+    let forced_j = (forced_mask & (1u64 << idx_j)) != 0;
+    if load_cost(&set[idx_i], forced_i, default_ewma, now)
+        <= load_cost(&set[idx_j], forced_j, default_ewma, now)
+    {
+        i
+    } else {
+        j
+    }
+}
+
+/// Heap-backed EWMA P2C fallback for pools larger than 64 endpoints.
+fn choose_p2c_ewma_heap(
+    set: &[Arc<Member>],
+    exclude: Option<&Arc<Member>>,
+    back: usize,
+    name: &str,
+    now: Instant,
+    seed: u64,
+) -> Result<Choice, ClientError> {
+    let mut healthy_samples = Vec::new();
+    let mut all_samples = Vec::new();
+    for m in set {
+        if let Some(ewma) = m.state.ewma_load(now) {
+            all_samples.push(ewma);
+            if !m.state.is_ejected(now) {
+                healthy_samples.push(ewma);
+            }
+        }
+    }
+    let default_ewma = if !healthy_samples.is_empty() {
+        healthy_samples.sort_unstable_by(f64::total_cmp);
+        median_sorted(&healthy_samples)
+    } else if !all_samples.is_empty() {
+        all_samples.sort_unstable_by(f64::total_cmp);
+        median_sorted(&all_samples)
+    } else {
+        DEFAULT_COLD_EWMA
+    };
+
     let others = |m: &&Arc<Member>| exclude.is_none_or(|x| !Arc::ptr_eq(m, x));
     let forced = forced_ejected(set, back, now);
     let mut candidates: Vec<(&Arc<Member>, bool)> = set
@@ -107,7 +302,7 @@ fn choose_p2c_ewma(
         .collect();
     let mut rng = seed.wrapping_add(0xD1B5_4A32_D192_ED03);
     while !candidates.is_empty() {
-        let pick = pick_p2c_index(&candidates, now, &mut rng);
+        let pick = pick_p2c_index(&candidates, default_ewma, now, &mut rng);
         let (member, is_forced) = candidates.swap_remove(pick);
         if is_forced {
             return Ok(Choice {
@@ -135,7 +330,12 @@ fn forced_ejected(set: &[Arc<Member>], back: usize, now: Instant) -> Vec<&Arc<Me
     ejected
 }
 
-fn pick_p2c_index(candidates: &[(&Arc<Member>, bool)], now: Instant, rng: &mut u64) -> usize {
+fn pick_p2c_index(
+    candidates: &[(&Arc<Member>, bool)],
+    default_ewma: f64,
+    now: Instant,
+    rng: &mut u64,
+) -> usize {
     let len = candidates.len();
     if len <= 1 {
         return 0;
@@ -149,8 +349,8 @@ fn pick_p2c_index(candidates: &[(&Arc<Member>, bool)], now: Instant, rng: &mut u
         let offset = 1 + ((splitmix64(rng) as usize) % (len - 1));
         (i, (i + offset) % len)
     };
-    if load_cost(candidates[i].0, candidates[i].1, now)
-        <= load_cost(candidates[j].0, candidates[j].1, now)
+    if load_cost(candidates[i].0, candidates[i].1, default_ewma, now)
+        <= load_cost(candidates[j].0, candidates[j].1, default_ewma, now)
     {
         i
     } else {
@@ -158,9 +358,14 @@ fn pick_p2c_index(candidates: &[(&Arc<Member>, bool)], now: Instant, rng: &mut u
     }
 }
 
-fn load_cost(member: &Member, is_forced: bool, now: Instant) -> (bool, u64, usize, u64) {
+fn load_cost(
+    member: &Member,
+    is_forced: bool,
+    default_ewma: f64,
+    now: Instant,
+) -> (bool, u64, usize, u64) {
     const BASE_LOAD: f64 = 0.05;
-    let ewma = member.state.ewma_load(now).unwrap_or(0.0);
+    let ewma = member.state.ewma_load(now).unwrap_or(default_ewma);
     let in_flight = member.state.in_flight();
     #[allow(clippy::cast_precision_loss)]
     let composite = (ewma + BASE_LOAD) * (1.0 + in_flight as f64);

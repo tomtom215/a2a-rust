@@ -12,9 +12,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use a2a_protocol_sdk::server::tool_loop::{
-    DuplicateTool, Tool, ToolError, ToolInvocation, ToolSet,
-};
+use a2a_protocol_sdk::tool_loop::{DuplicateTool, Tool, ToolError, ToolInvocation, ToolSet};
 use serde_json::{Value, json};
 
 /// One row of the inventory.

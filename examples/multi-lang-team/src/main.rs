@@ -23,13 +23,12 @@
 //!
 //! # Running
 //!
-//! 1. Start the worker agents (four from `itk/agents/`, one from this package):
+//! 1. Start one or more A2A v1.0 worker agents (the bundled Rust worker on
+//!    `:9104` plus any external Python/JS/Go/Java workers on `:9100`–`:9103`):
 //!    ```bash
-//!    cd itk/agents/python && python agent.py &
-//!    cd itk/agents/js-agent && node index.js &
-//!    cd itk/agents/go-agent && go run . &
-//!    cd itk/agents/java-agent && mvn compile exec:java &
 //!    cargo run -p multi-lang-team --bin rust-worker &
+//!    ( cd itk/interop/go-sdk-client && PORT=9102 go run ./cmd/server ) &
+//!    PORT=9100 python benches/scripts/cross_language_python_agent.py &
 //!    ```
 //!
 //! 2. Run this coordinator:
@@ -234,8 +233,8 @@ impl AgentExecutor for CoordinatorExecutor {
                 responses.push(
                     "[no worker agents reachable — nothing was delegated] \
                      The coordinator answered on its own. This is not a \
-                     cross-language round-trip; start the workers under \
-                     itk/agents/ to make it one."
+                     cross-language round-trip; start one or more workers on \
+                     127.0.0.1:9100-9104 to make it one."
                         .to_owned(),
                 );
             }
@@ -351,12 +350,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!();
         println!("No workers reachable — the coordinator will answer on its own and");
         println!("say so in its artifact. The A2A surface below is still fully");
-        println!("measured; cross-language delegation is NOT. Start the workers:");
-        println!("  Python: cd itk/agents/python    && python agent.py");
-        println!("  JS:     cd itk/agents/js-agent  && node index.js");
-        println!("  Go:     cd itk/agents/go-agent  && go run .");
-        println!("  Java:   cd itk/agents/java-agent && mvn compile exec:java");
+        println!("measured; cross-language delegation is NOT. Start workers on :9100-:9104:");
         println!("  Rust:   cargo run -p multi-lang-team --bin rust-worker");
+        println!("  Go:     (cd itk/interop/go-sdk-client && PORT=9102 go run ./cmd/server)");
+        println!("  Python: PORT=9100 python benches/scripts/cross_language_python_agent.py");
     }
     println!();
 

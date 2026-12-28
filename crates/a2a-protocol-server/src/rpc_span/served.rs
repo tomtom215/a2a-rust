@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What this module reads of the handler serving a call, declared here so
-//! that it names nothing of the handler's (ENG-07 step 6).
+//! that it names nothing of the handler's.
 
 use std::sync::Arc;
 

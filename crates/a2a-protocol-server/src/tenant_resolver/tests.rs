@@ -48,17 +48,6 @@ async fn bearer_resolver_names_the_token_by_its_digest_not_by_the_token() {
     assert_eq!(resolver.resolve(&lower).await, Some(tenant));
 }
 
-/// The deprecated constructor is the same resolver as the default.
-#[tokio::test]
-#[allow(deprecated)]
-async fn the_deprecated_constructor_is_the_default() {
-    let ctx = make_ctx().with_http_header("authorization", "Bearer tok_abc123");
-    assert_eq!(
-        BearerTokenTenantResolver::new().resolve(&ctx).await,
-        BearerTokenTenantResolver::default().resolve(&ctx).await
-    );
-}
-
 /// A mapper's answer is the tenant, as it returns it: only the default hashes.
 #[tokio::test]
 async fn a_mapper_is_not_hashed() {

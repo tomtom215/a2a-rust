@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The protocol checks the axum router makes before routing, and the record
-//! of each request it refuses there. Moved out of `axum_adapter.rs`, which is
-//! over the 500-line limit.
+//! Pre-routing protocol validation checks for the Axum router, and metrics
+//! recording for refused requests.
 
 use std::time::Instant;
 
@@ -14,36 +13,50 @@ use crate::rpc_span::{RpcSystem, record_if_refused, refused};
 
 /// The protocol checks `RestDispatcher` makes before routing, made here too.
 ///
-/// Until 2026-10-10 this router made neither: it served `A2A-Version: 2.0`
-/// (and an absent version) with 1.0 semantics, against §3.6.2's MUST to
-/// answer `VersionNotSupportedError`, and it accepted any request media type.
-/// Discovery and the probes stay versionless, exactly as on the REST
-/// dispatcher, so a client can read the card before it knows what to send.
+/// Enforces `A2A-Version` (SPEC §3.6.2) and request media-type validation on
+/// A2A routes. Discovery and probe endpoints stay versionless, matching
+/// `RestDispatcher`, so clients can fetch the Agent Card before negotiating a
+/// version.
 ///
 /// A request refused here, or by a route that matches no A2A method, is
-/// recorded in `rpc.server.call.duration` with the status it was answered,
-/// as `RestDispatcher` records its own (`rpc_span::refusal`); until
-/// 2026-10-20 neither was recorded.
+/// recorded in `rpc.server.call.duration` with the status it was answered, as
+/// `RestDispatcher` records its own (`rpc_span::refusal`).
 pub(super) async fn validate_a2a_request(
     State(state): State<A2aState>,
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let started = Instant::now();
-    let mut resp = match check_request(
-        &req,
-        state.config.require_version_header,
-        &state.config.supported_versions,
-    ) {
+    let mut resp = match check_request(&req, &state.config) {
         Err(resp) => refused(*resp),
         Ok(version) => {
+            #[cfg(feature = "compat-v0")]
+            if version == Some(a2a_protocol_types::ProtocolVersion::V0_3) {
+                // `A2aRouter`'s v0.3 REST routes live on `/v1/*` and bypass
+                // this middleware; any non-`/v1/*` path negotiated as `0.3`
+                // must not fall through to v1.0 Axum handlers.
+                let mut resp = refused(super::plain_error(404, "not found"));
+                super::super::stamp_response_version(
+                    resp.headers_mut(),
+                    a2a_protocol_types::ProtocolVersion::V0_3,
+                );
+                record_if_refused(&*state.handler, RpcSystem::HttpJson, started, &mut resp);
+                return resp;
+            }
             if let Some(v) = version {
                 req.extensions_mut().insert(v);
             }
-            let requested_ext = if matches!(
+            let requested_ext = if super::super::well_known::is_card_path(
                 req.uri().path(),
-                "/.well-known/agent-card.json" | "/health" | "/ready" | "/load"
-            ) {
+                &state.config.supported_versions,
+            ) || super::super::well_known::is_root_card_request(
+                req.method(),
+                req.uri().path(),
+            ) || req.uri().path()
+                == super::super::well_known::AI_CATALOG_PATH
+                || matches!(req.uri().path(), "/health" | "/ready" | "/load")
+                || super::super::AdminControlPlane::matches_path(req.uri().path())
+            {
                 None
             } else {
                 super::super::field_value(req.headers(), a2a_protocol_types::A2A_EXTENSIONS_HEADER)
@@ -68,12 +81,21 @@ pub(super) async fn validate_a2a_request(
 }
 
 /// Validates `req` before routing, returning the negotiated `ProtocolVersion`
-/// (`None` for versionless discovery/probe routes) or the refusal response.
+/// (`None` for versionless discovery/probe/admin routes) or the refusal response.
 fn check_request(
     req: &axum::extract::Request,
-    require_version: bool,
-    supported_versions: &[a2a_protocol_types::ProtocolVersion],
+    config: &super::super::DispatchConfig,
 ) -> Result<Option<a2a_protocol_types::ProtocolVersion>, Box<axum::response::Response>> {
+    let query_len = req.uri().query().map_or(0, str::len);
+    if query_len > config.max_query_string_length {
+        return Err(Box::new(super::plain_error(
+            414,
+            &format!(
+                "query string too long: {query_len} bytes exceeds {} byte limit",
+                config.max_query_string_length
+            ),
+        )));
+    }
     let path = req.uri().path();
     if super::super::rest::query::contains_path_traversal(path) {
         return Err(Box::new(super::plain_error(
@@ -81,10 +103,22 @@ fn check_request(
             "invalid path: path traversal not allowed",
         )));
     }
+    if let Err(err) = super::super::check_forwarded_headers(req.headers()) {
+        return Err(Box::new(handler_error_to_response(
+            &crate::error::ServerError::Protocol(err),
+        )));
+    }
+    // Admin routes run their own authentication and body bounds and do not
+    // require A2A data-plane version headers.
+    if super::super::AdminControlPlane::matches_path(path) {
+        return Ok(None);
+    }
     // The card's path is versionless for every method, so a method it does
     // not perform is its `405` with `Allow`, as on the other listeners, not a
     // version or media-type error.
-    let versionless = path == "/.well-known/agent-card.json"
+    let versionless = super::super::well_known::is_card_path(path, &config.supported_versions)
+        || path == super::super::well_known::AI_CATALOG_PATH
+        || super::super::well_known::is_root_card_request(req.method(), path)
         || matches!(
             *req.method(),
             axum::http::Method::GET | axum::http::Method::HEAD
@@ -98,11 +132,15 @@ fn check_request(
         )));
     }
     let version = super::super::requested_version(req.headers(), req.uri());
-    super::super::negotiate_version_header(version.as_deref(), require_version, supported_versions)
-        .map(Some)
-        .map_err(|err| {
-            Box::new(handler_error_to_response(
-                &crate::error::ServerError::Protocol(err),
-            ))
-        })
+    super::super::negotiate_version_header(
+        version.as_deref(),
+        config.require_version_header,
+        &config.supported_versions,
+    )
+    .map(Some)
+    .map_err(|err| {
+        Box::new(handler_error_to_response(
+            &crate::error::ServerError::Protocol(err),
+        ))
+    })
 }

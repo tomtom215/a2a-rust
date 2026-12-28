@@ -10,11 +10,10 @@
 pub const DELIVERED: &str = "delivered";
 /// The webhook was reached and refused it, or the sender errored.
 ///
-/// Also reported, once for the event and not once per config, when the
-/// task's webhook list could not be read (after the retry that a task
-/// write gets, `persistence_operation::PUSH_CONFIG_LIST`), so none of its
-/// webhooks was tried. Until 2026-10-31 that case reported nothing at all
-/// (audit D-04).
+/// Also reported, once for the event and not once per config, when the task's
+/// webhook list could not be read (after the retry that a task write gets,
+/// `persistence_operation::PUSH_CONFIG_LIST`), so none of its webhooks was
+/// tried.
 pub const FAILED: &str = "failed";
 /// The delivery did not complete within the configured timeout.
 pub const TIMEOUT: &str = "timeout";
@@ -44,36 +43,34 @@ pub const DROPPED: &str = "dropped";
 /// A webhook is suspended after
 /// [`HandlerLimits::push_suspend_after`](crate::limits::HandlerLimits::push_suspend_after)
 /// failed deliveries in a row, for
-/// [`push_suspend_for`](crate::limits::HandlerLimits::push_suspend_for) and
-/// longer after each failed probe. Counted once per skipped delivery, one
-/// per config. A delivery that ends a turn is attempted anyway, and
-/// counted as whatever it came to; a success ends the suspension (audit
-/// D-05).
+/// [`push_suspend_for`](crate::limits::HandlerLimits::push_suspend_for) and longer after
+/// each failed probe. Counted once per skipped delivery, one per config. A delivery that
+/// ends a turn is attempted anyway, and counted as whatever it came to; a success ends the
+/// suspension.
 pub const SUSPENDED: &str = "suspended";
 /// The webhook answered `410 Gone` and its config was removed.
 ///
 /// See [`HandlerLimits::push_remove_gone`](crate::limits::HandlerLimits::push_remove_gone).
-/// Counted for each delivery that learned it; a blocking send's batch
-/// reads its configs once, so its later events are counted too, and the
-/// config takes no delivery after that (audit D-05).
+/// Counted for each delivery that learned it; a blocking send's batch reads its configs
+/// once, so its later events are counted too, and the config takes no delivery after that.
 pub const GONE: &str = "gone";
 /// A delivery not attempted: it waited for a slot in the push gate for
 /// all of `push_delivery_timeout`.
 ///
 /// The gate is `HandlerLimits::push_max_in_flight`, `_per_partition` and
-/// `_per_host`. No request was made, so the webhook is not counted as failing
-/// (audit NEW-f-2). Until 0.16.0 the wait counted against the delivery's
-/// timeout and such a delivery was reported as [`TIMEOUT`].
+/// `_per_host`. No request was made, so the webhook is not counted as
+/// failing. Until 0.16.0 the wait counted against the delivery's timeout and
+/// such a delivery was reported as [`TIMEOUT`].
 pub const THROTTLED: &str = "throttled";
 /// A delivery dropped by the push outbox because it was older than
-/// `HandlerLimits::push_outbox_max_age` when it was next due (ADR 0037).
+/// `HandlerLimits::push_outbox_max_age` when it was next due.
 ///
 /// Its webhook did not take it in that time; the event is still in the
 /// task's log, for a receiver to read after the gap.
 pub const EXPIRED: &str = "expired";
 /// Deliveries the push outbox refused for good: their rows are larger than
-/// its quota allows even when it holds nothing (`OutboxQuota`, X4-4), so no
-/// room will be made for them.
+/// its quota allows even when it holds nothing (`OutboxQuota`), so no room
+/// will be made for them.
 ///
 /// Counted once per refused recording or reservation. Under
 /// `Profile::DurableProduction` the event is not stored and the task's run is
@@ -83,11 +80,10 @@ pub const OVERSIZED: &str = "oversized";
 /// The outbox worker settled a push reservation that a replica left behind.
 ///
 /// The replica reserved an event's rows and stopped before arming or
-/// releasing them, and the task store said whether the event was stored (ADR
-/// 0037, audit H14). Not a delivery: a count of crashes (or stalls past the
-/// hold) the outbox recovered from, so an alert can tell that replicas are
-/// dying mid-event. A reservation that two replicas settle at once is
-/// counted by each.
+/// releasing them, and the task store said whether the event was stored. Not
+/// a delivery: a count of crashes (or stalls past the hold) the outbox
+/// recovered from, so an alert can tell that replicas are dying mid-event. A
+/// reservation that two replicas settle at once is counted by each.
 pub const RESERVATION_SETTLED: &str = "reservation_settled";
 /// A push outbox row whose payload could not be decrypted or decoded was
 /// quarantined (dead-lettered) so subsequent deliveries for the same webhook
@@ -95,9 +91,9 @@ pub const RESERVATION_SETTLED: &str = "reservation_settled";
 pub const DEAD_LETTERED: &str = "dead_lettered";
 /// No longer reported.
 ///
-/// It counted configs the per-event delivery budget never reached; since
-/// 2026-10-11 every config is attempted (spec §4.3.3) and the budget sets
-/// concurrency instead, so nothing is skipped. Kept so code matching on
-/// the label still compiles; removing a public constant is a semver break
-/// (see RELEASING.md).
+/// Retained for backward compatibility with callers matching on this label
+/// constant (removing a public constant is a semver break; see
+/// `docs/releasing.md`). Every configured webhook is now attempted per SPEC
+/// §4.3.3, with the delivery budget governing concurrency rather than
+/// skipping webhooks.
 pub const SKIPPED: &str = "skipped";

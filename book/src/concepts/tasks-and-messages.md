@@ -219,17 +219,18 @@ Wire format: `{"text": "Hello, agent!"}`
 
 ```rust
 # use a2a_protocol_sdk::prelude::*;
-# let base64_encoded_string = "aGVsbG8=";
-// Inline bytes (base64-encoded)
-let part = Part::raw(base64_encoded_string);
+// Inline bytes (stored as `bytes::Bytes`; base64-encoded at the JSON boundary)
+let part = Part::raw(b"hello".as_slice());
+# assert_eq!(serde_json::to_value(&part).unwrap(), serde_json::json!({"raw": "aGVsbG8="}));
 ```
 
 Wire format: `{"raw": "aGVsbG8=", "filename": "doc.bin", "mediaType": "application/octet-stream"}`
 
-`Part::raw` does not check its argument. A server refuses a `raw` that is not
-base64 with `InvalidParams` naming the field; URL-safe and unpadded base64 are
-accepted and returned in standard padded form. The same check applies to the
-events an executor writes.
+`Part::raw` accepts raw bytes (`impl Into<bytes::Bytes>`) so binary transports
+like gRPC pass payloads without base64 roundtrips; use `Part::from_base64` when
+starting from a base64 string. Invalid base64 is rejected at the JSON
+deserialization boundary; URL-safe and unpadded base64 are accepted on JSON
+input and emitted in standard padded form.
 
 A `raw` part travels inside the task: it is kept in the task's row, in every
 event that carries it, and in every subscriber's buffer until it is sent. For
@@ -319,9 +320,10 @@ let artifact = Artifact::new(
     "result-1",
     vec![Part::text("The answer is 42")],
 );
-// `Artifact::new` panics in debug builds on empty parts; `validate()` is the
-// fallible check for an artifact built another way (a struct literal, or one
-// you deserialized). A server refuses an artifact with no parts.
+// `Artifact::new` panics in both debug and release builds on empty parts;
+// use `Artifact::try_new` for fallible construction or `validate()` for an
+// artifact built another way (a struct literal, or one you deserialized). A
+// server refuses an artifact with no parts.
 artifact.validate().expect("artifact should be valid");
 ```
 

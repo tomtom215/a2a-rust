@@ -29,12 +29,17 @@ impl JsonRpcDispatcher {
     /// body bytes are read; otherwise at most `min(max_request_body_size, 64 KiB)`
     /// bytes are read within 5 s so ordinary JSON-RPC requests and batches still
     /// echo their `id`s per JSON-RPC 2.0 §5.
-    pub(super) async fn refuse_headers(
+    pub(super) async fn refuse_headers<B>(
         &self,
         started: std::time::Instant,
-        req: hyper::Request<hyper::body::Incoming>,
+        req: http::Request<B>,
         err: &ServerError,
-    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+    ) -> http::Response<BoxBody<Bytes, Infallible>>
+    where
+        B: hyper::body::Body + Send + 'static,
+        B::Data: bytes::Buf + Send,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>> + std::fmt::Display,
+    {
         const MAX_REFUSED_BODY_ID_BYTES: usize = 64 * 1024;
         const MAX_REFUSED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
         let cap = self
@@ -65,8 +70,8 @@ impl JsonRpcDispatcher {
         self.refuse_with_ids(started, &body_bytes, err)
     }
 
-    /// Answers a request refused before it named a method, and records it
-    /// as a failed call (audit O11).
+    /// Answers a request refused before it named a method, and records it as
+    /// a failed call.
     pub(super) fn refuse(
         &self,
         started: std::time::Instant,
@@ -77,15 +82,13 @@ impl JsonRpcDispatcher {
     }
 
     /// [`refuse`](Self::refuse) for a request refused on its headers (its
-    /// `Content-Type` or `A2A-Version`), answered with the id of each
-    /// request `body` holds: JSON-RPC 2.0 §5 has the response id be the
-    /// request's, null only when it cannot be read, and a batch gets one
-    /// error per request. Until 2026-10-13 both were refused before the
-    /// body was read, so every such refusal answered null and a batch one
-    /// object. A batch beyond `max_batch_size` still gets one, as it would
+    /// `Content-Type` or `A2A-Version`), answered with the id of each request
+    /// `body` holds: JSON-RPC 2.0 §5 has the response id be the request's,
+    /// null only when it cannot be read, and a batch gets one error per
+    /// request. A batch beyond `max_batch_size` still gets one, as it would
     /// with a supported version: one answer per item would let a body of
     /// `{}`s buy a response 94 times its size. A notification is refused
-    /// without an answer (JSON-RPC 2.0 §4.1, audit register R21).
+    /// without an answer (JSON-RPC 2.0 §4.1).
     pub(super) fn refuse_with_ids(
         &self,
         started: std::time::Instant,
@@ -146,14 +149,25 @@ impl JsonRpcDispatcher {
     /// [`refuse`](Self::refuse) for a body that is JSON but not a valid
     /// Request object: JSON-RPC 2.0's Invalid Request (-32600), where
     /// [`refuse_unparsed`](Self::refuse_unparsed) is for a body that is not
-    /// JSON at all. Until 2026-09-25 every such body was answered -32700.
+    /// JSON at all.
     pub(super) fn refuse_invalid(
         &self,
         started: std::time::Instant,
         message: &str,
     ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
+        self.refuse_invalid_with_id(started, None, message)
+    }
+
+    /// [`refuse_invalid`](Self::refuse_invalid) echoing a valid string/number
+    /// `id` detected on the malformed Request object per JSON-RPC 2.0 §5.
+    pub(super) fn refuse_invalid_with_id(
+        &self,
+        started: std::time::Instant,
+        id: a2a_protocol_types::jsonrpc::JsonRpcId,
+        message: &str,
+    ) -> hyper::Response<BoxBody<Bytes, Infallible>> {
         self.record_unrouted(started, ErrorCode::InvalidRequest);
-        invalid_request_response(None, message)
+        invalid_request_response(id, message)
     }
 
     pub(super) fn record_unrouted(&self, started: std::time::Instant, code: ErrorCode) {

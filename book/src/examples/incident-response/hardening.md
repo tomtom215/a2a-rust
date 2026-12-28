@@ -56,10 +56,8 @@ to say what is asserted, such as
 | OTLP pipeline | `Telemetry` (metrics over OTLP/gRPC) | A pipeline that builds cleanly and never reaches the collector — checked by pointing it at a socket this example owns and requiring HTTP/2 bytes |
 | HTTPS push | `HttpPushSender::with_tls_config` | A sender that speaks HTTPS without verifying certificates — `with_tls_config` enforces HTTPS-only delivery by default (`https_only = true`, fail-closed), and the same self-signed cert must be accepted with a trust store naming it and rejected with the default one |
 
-Every check names the specific wrong answer in its failure message, and every
-one was proven able to fail by removing the capability it covers.
-`scripts/prove_gates_fail.sh` injects the tenant-resolver removal to keep the
-act's CI step honest.
+Every check names the specific wrong answer in its failure message, so a
+missing hardening control fails loudly rather than passing silently.
 
 ## Nothing passes by not running
 

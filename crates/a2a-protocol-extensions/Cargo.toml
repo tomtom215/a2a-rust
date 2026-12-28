@@ -19,14 +19,27 @@ categories             = ["api-bindings"]
 
 [features]
 default = []
-## Enable JWS signing & digest helpers for approval actions and content provenance.
-signing = ["a2a-protocol-types/signing", "dep:base64", "dep:ring"]
+## Select `aws-lc-rs` as the cryptographic backend.
+crypto-aws-lc-rs = ["dep:aws-lc-rs", "a2a-protocol-types/crypto-aws-lc-rs"]
+## Opt-in fallback selecting `ring` as the cryptographic backend for targets
+## where `aws-lc-rs` is unavailable.
+crypto-ring = ["dep:ring", "a2a-protocol-types/crypto-ring"]
+## Enable JWS signing & digest helpers for approval actions and content provenance
+## using the default `aws-lc-rs` backend.
+signing = ["a2a-protocol-types/signing", "dep:base64", "crypto-aws-lc-rs"]
+## Enable JWS signing & digest helpers using the opt-in `ring` backend with no
+## `aws-lc-rs` dependency.
+signing-ring = ["a2a-protocol-types/signing-ring", "dep:base64", "crypto-ring"]
 ## Tamper-evident audit records: the record schema, SHA-256 hash chains,
-## ES256/Ed25519-signed checkpoints and chain verification (ADR 0015).
+## signed checkpoints (classical and ML-DSA) and chain verification.
 audit = ["signing"]
+## Tamper-evident audit records using the opt-in `ring` backend with no
+## `aws-lc-rs` dependency.
+audit-ring = ["signing-ring"]
 
 [dependencies]
 a2a-protocol-types = { version = "0.17.0", path = "../a2a-protocol-types" }
+aws-lc-rs          = { version = "1.19", optional = true, default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
 base64             = { version = "0.23", optional = true }
 ring               = { version = "0.17.12", optional = true }
 serde              = { workspace = true }
@@ -39,3 +52,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dev-dependencies]
 base64 = "0.23"
 ring   = "0.17.12"
+
+[lints]
+workspace = true

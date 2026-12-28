@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! An executor served on a loopback port for a test (plan DVX-05, devex
-//! audit item 7).
+//! Serves an [`AgentExecutor`](crate::AgentExecutor) on an ephemeral loopback
+//! port for testing.
 //!
 //! The pattern it replaces, re-written in every example: bind a probe
 //! listener to learn a free port, drop it, build the card and the handler,

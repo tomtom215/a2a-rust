@@ -1,27 +1,40 @@
 %% SPDX-License-Identifier: Apache-2.0
 %% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 28, 'nodeSpacing': 20}}}%%
 flowchart TB
-    sdk["a2a-protocol-sdk<br/>re-exports + prelude<br/>default: tls-rustls, tracing,<br/>otel, webhook"]
-    slim["a2a-protocol-slimrpc<br/>SLIMRPC binding,<br/>outside the workspace"]
-    discovery["a2a-protocol-discovery<br/>local mDNS discovery<br/>default: tls-rustls"]
-    client["a2a-protocol-client<br/>calls agents<br/>default: tls-rustls, tracing,<br/>otel, webhook"]
-    server["a2a-protocol-server<br/>builds agents<br/>default: tracing, otel,<br/>tls-rustls"]
-    telemetry["a2a-protocol-telemetry<br/>OTLP exporter (opt-in)<br/>default: none"]
-    extensions["a2a-protocol-extensions<br/>control-plane extensions<br/>default: none"]
-    net["a2a-protocol-net<br/>outbound HTTP & TLS roots<br/>default: tls-rustls, tracing"]
-    types["a2a-protocol-types<br/>wire types, no I/O<br/>default: none"]
+    sdk["a2a-protocol-sdk<br/>umbrella + prelude"]
+    swarm["a2a-swarm<br/>leases, halts &amp; journals"]
+    toolloop["a2a-tool-loop<br/>LLM tool executor"]
+    skills["a2a-skills<br/>SKILL.md catalog"]
+    audit["a2a-audit<br/>hash-chained audit"]
+    discovery["a2a-protocol-discovery<br/>mDNS (unpublished)"]
+    client["a2a-protocol-client<br/>calls agents"]
+    server["a2a-protocol-server<br/>builds agents"]
+    telemetry["a2a-protocol-telemetry<br/>OTLP exporter"]
+    extensions["a2a-protocol-extensions<br/>control-plane ext."]
+    net["a2a-protocol-net<br/>HTTP &amp; TLS roots"]
+    types["a2a-protocol-types<br/>wire types, no I/O"]
+
+    sdk --> swarm
     sdk --> client
     sdk --> server
-    sdk --> extensions
-    slim --> client
-    slim --> server
+    sdk -.->|tool-loop| toolloop
+    sdk -.->|skills| skills
+    sdk -.->|audit| audit
+
+    swarm --> client
+    swarm --> server
+    toolloop --> server
+    toolloop -.->|audit| audit
+    skills -.->|tool-loop| toolloop
+    skills --> types
+    audit --> server
     discovery --> client
+
     client --> extensions
     client --> net
-    client --> types
     server --> extensions
     server --> net
-    server --> types
     server -.->|otlp| telemetry
     telemetry --> net
     extensions --> types

@@ -34,7 +34,7 @@ integration and soak suites (see
 | A halt (`halt` / `resume`) stops every replica | **Only with a halt store** | `with_halt_store(PostgresHaltStore)` writes and pushes it (ADR 0019, 0024); without one it holds in one process |
 | A delegated child stops when the agent that delegated it goes quiet | **Only with a lease store** | `with_lease_store(PostgresLeaseStore)` keeps the deadline where every replica reads it, so a renewal on any replica counts (ADR 0020) |
 
-The halt and lease rows are covered in [Human oversight](./oversight.md). For
+The halt and lease rows are covered in [Human oversight](../compliance/oversight.md). For
 remote fleet operations across replicas, mount the opt-in authenticated
 `/admin/v1/halts` and `/admin/v1/leases` HTTP/gRPC control plane
 (`AdminControlPlane`, `AdminDispatcher`, `AdminClient`, `AdminGrpcClient`) and
@@ -48,7 +48,7 @@ counter, and streaming latency, which is up to a poll late across replicas.
 **What is supported.** One replica, or several sharing a PostgreSQL database
 (or several processes on one host sharing a SQLite file), with **no session
 affinity**: each turn of a task claims it in the database, so two replicas
-never run one task at once ([Continuations and cancellation](./horizontal-scaling/turn-claims.md)). Before turn claims (2026-10-28) the
+never run one task at once ([Continuations and cancellation](./horizontal-scaling/turn-claims.md)). Before turn claims were added, the
 shared store did not do this, and the guidance was to route every turn of a task to one replica;
 affinity still saves a cross-replica stream its poll, but it is no longer what
 keeps tasks correct, and an upgrade from 0.15 does not need it either
@@ -70,7 +70,7 @@ keeps tasks correct, and an upgrade from 0.15 does not need it either
 | Understand how one task runs on one replica at a time, and how a cancel reaches it | [Continuations and cancellation](./horizontal-scaling/turn-claims.md) |
 | Know how it behaves under load, and stop the `tasks` table growing | [Sustained load and table growth](./horizontal-scaling/sustained-load.md) |
 | Spread client traffic with load-aware EWMA P2C routing (`BalancedTransport` reading `endpoint-load-metrics` / `LOAD_HEADER`) | [Behind a load balancer](../client/load-balancers.md) |
-| Halt, resume, or inspect leases remotely across a fleet (`AdminControlPlane`, `a2a halt` / `resume` / `leases`) | [Human oversight](./oversight.md) |
+| Halt, resume, or inspect leases remotely across a fleet (`AdminControlPlane`, `a2a halt` / `resume` / `leases`) | [Human oversight](../compliance/oversight.md) |
 | Upgrade a fleet from 0.16 to 0.17 | [Offline](#upgrading-a-fleet-to-017), below |
 | Replace 0.15 replicas with 0.16 | [Upgrading a fleet from 0.15 to 0.16](#upgrading-a-fleet-from-015-to-016), below |
 

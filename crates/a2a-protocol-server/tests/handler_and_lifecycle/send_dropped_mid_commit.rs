@@ -21,9 +21,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use a2a_protocol_extensions::idempotency::set_key;
-use a2a_protocol_server::push::TenantAwareInMemoryPushConfigStore;
 use a2a_protocol_server::push::{InMemoryPushConfigStore, PushConfigStore};
-use a2a_protocol_server::store::{TaskStore, TenantAwareInMemoryTaskStore, tenant::TenantContext};
+use a2a_protocol_server::store::{InMemoryTaskStore, TaskStore, tenant::TenantContext};
 use a2a_protocol_server::{
     EventEmitter, RequestHandler, RequestHandlerBuilder, SendMessageResult, agent_executor,
 };
@@ -207,12 +206,12 @@ async fn a_new_task_dropped_while_its_push_config_registers_is_rolled_back() {
 #[tokio::test]
 async fn a_dropped_send_under_a_tenant_releases_its_key_in_that_tenant() {
     let stalling = Arc::new(Stalling {
-        inner: TenantAwareInMemoryPushConfigStore::new(),
+        inner: InMemoryPushConfigStore::new(),
         armed: AtomicBool::new(false),
         entered: tokio::sync::Notify::new(),
         stalled: std::sync::Mutex::default(),
     });
-    let task_store: Arc<dyn TaskStore> = Arc::new(TenantAwareInMemoryTaskStore::new());
+    let task_store: Arc<dyn TaskStore> = Arc::new(InMemoryTaskStore::new());
     let handler = Arc::new(
         RequestHandlerBuilder::new(Completes)
             .without_agent_card()
@@ -238,7 +237,7 @@ struct GatedDelete {
     gate: tokio::sync::Semaphore,
 }
 
-impl TaskStore for GatedDelete {
+impl a2a_protocol_server::store::TaskRepository for GatedDelete {
     fn save<'a>(
         &'a self,
         task: &'a a2a_protocol_types::task::Task,
@@ -281,11 +280,14 @@ impl TaskStore for GatedDelete {
     }
 }
 
+impl a2a_protocol_server::store::TaskStore for GatedDelete {}
+
 fn into_context(mut params: MessageSendParams, id: &str) -> MessageSendParams {
-    params.message.context_id = Some(a2a_protocol_types::task::ContextId::new("ctx-race"));
-    params.message.id = a2a_protocol_types::MessageId::new(id);
+    params.message.as_mut().unwrap().context_id =
+        Some(a2a_protocol_types::task::ContextId::new("ctx-race"));
+    params.message.as_mut().unwrap().id = a2a_protocol_types::MessageId::new(id);
     // The GatedDelete store does not support idempotency keys.
-    params.message.metadata = None;
+    params.message.as_mut().unwrap().metadata = None;
     params
 }
 

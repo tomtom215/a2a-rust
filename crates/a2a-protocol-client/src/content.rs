@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Verifying the provenance signatures on what an agent sends back
-//! (ADR 0027).
+//! Verifying the provenance signatures on what an agent sends back.
 //!
 //! With keys set
 //! ([`ClientBuilder::with_content_keys`](crate::ClientBuilder::with_content_keys),
@@ -39,10 +38,12 @@ pub struct ContentKeys {
     #[cfg(feature = "signing")]
     require_signed: bool,
     /// What the agent's cards are verified against: the keys the public card
-    /// was verified with, which an extended card must verify against too
-    /// (adversarial review N10, 2026-11-13).
+    /// was verified with, which an extended card must verify against too.
     #[cfg(feature = "signing")]
     card: Option<std::sync::Arc<a2a_protocol_types::signing::Jwks>>,
+    /// Signature policy enforced on content provenance and extended cards.
+    #[cfg(feature = "signing")]
+    signature_policy: a2a_protocol_types::SignaturePolicy,
 }
 
 impl std::fmt::Debug for ContentKeys {
@@ -51,7 +52,8 @@ impl std::fmt::Debug for ContentKeys {
         #[cfg(feature = "signing")]
         d.field("keys", &self.keys.as_ref().map(|k| k.keys.len()))
             .field("require_signed", &self.require_signed)
-            .field("card_keys", &self.card.as_ref().map(|k| k.keys.len()));
+            .field("card_keys", &self.card.as_ref().map(|k| k.keys.len()))
+            .field("signature_policy", &self.signature_policy);
         d.finish()
     }
 }
@@ -73,6 +75,17 @@ impl ContentKeys {
         self
     }
 
+    /// Enforces `policy` when verifying content provenance and extended cards.
+    #[cfg(feature = "signing")]
+    #[must_use]
+    pub const fn with_signature_policy(
+        mut self,
+        policy: a2a_protocol_types::SignaturePolicy,
+    ) -> Self {
+        self.signature_policy = policy;
+        self
+    }
+
     /// Verifies an extended card, as received, before anything is read from
     /// it: against the keys the client's card was verified with, when it was;
     /// a card with no signature, or none that verifies, is refused. With no
@@ -84,8 +97,24 @@ impl ContentKeys {
         };
         crate::discovery::verify_card_signatures(
             raw,
-            &crate::discovery::CardFetchOptions::default().with_signature_keys((**keys).clone()),
+            &crate::discovery::CardFetchOptions::default()
+                .with_signature_keys((**keys).clone())
+                .with_signature_policy(self.signature_policy),
         )
+    }
+
+    /// Returns `true` when this client verifies extended agent card signatures
+    /// against a raw JSON payload before deserializing fields.
+    #[cfg_attr(not(feature = "signing"), allow(clippy::unused_self))]
+    pub(crate) const fn has_card_keys(&self) -> bool {
+        #[cfg(feature = "signing")]
+        {
+            self.card.is_some()
+        }
+        #[cfg(not(feature = "signing"))]
+        {
+            false
+        }
     }
 
     /// Refusing unsigned content as well.
@@ -107,6 +136,9 @@ impl ContentKeys {
             StreamResponse::ArtifactUpdate(update) => {
                 self.check(&update.artifact, "artifact", true)
             }
+            StreamResponse::MessageUpdate(update) => {
+                self.check(&update.message, "message update", false)
+            }
             StreamResponse::Task(task) => self.task(task),
             _ => Ok(()),
         }
@@ -122,6 +154,19 @@ impl ContentKeys {
         }
         for message in task.history.iter().flatten() {
             self.check(message, "history message", false)?;
+        }
+        for entry in task.timeline.iter().flatten() {
+            match entry.entry.as_ref() {
+                Some(a2a_protocol_types::task::TimelineEntryContent::Message(message)) => {
+                    self.check(message, "timeline message", false)?;
+                }
+                Some(a2a_protocol_types::task::TimelineEntryContent::Status(status)) => {
+                    if let Some(message) = &status.message {
+                        self.check(message, "timeline status message", false)?;
+                    }
+                }
+                None | Some(_) => {}
+            }
         }
         Ok(())
     }
@@ -147,7 +192,7 @@ impl ContentKeys {
         what: &str,
         required: bool,
     ) -> ClientResult<()> {
-        use a2a_protocol_extensions::provenance::{provenance_of, verify_content};
+        use a2a_protocol_extensions::provenance::{provenance_of, verify_content_with_policy};
 
         use crate::error::ClientError;
         let Some(keys) = &self.keys else {
@@ -165,7 +210,7 @@ impl ContentKeys {
                 Ok(())
             };
         }
-        verify_content(content, keys)
+        verify_content_with_policy(content, keys, self.signature_policy)
             .map(drop)
             .map_err(|e| ClientError::ContentNotVerified(format!("{what}: {}", e.message)))
     }

@@ -11,10 +11,10 @@ behind them, including the parts that are gaps rather than features.
 
 | Property | How |
 |---|---|
-| No `unsafe` code in the workspace libraries | All seven publishable crates (and all eight workspace library crates under `crates/`) set `#![forbid(unsafe_code)]`, so library code has no `unsafe` block to review, and one cannot be added without removing that attribute in a diff. (Three build scripts, behind the `proto` and `grpc` features, call `std::env::set_var` inside `unsafe` to point `PROTOC` at the vendored compiler; they run at build time only.) |
-| Panics in library code are a frozen, reviewed list | No `.unwrap()`, `panic!`, `unreachable!`, `todo!` or `unimplemented!` in runtime library code, and a frozen list of 5 runtime `.expect(` calls across four library files (plus three build scripts) tracked in `scripts/panic_paths_baseline.txt`. A CI ratchet (`scripts/check_panic_paths.py`) fails the build when any count changes, so adding or removing one is a reviewed change |
-| Undocumented public API cannot ship | `#![deny(missing_docs)]` |
-| Dependencies are audited | `cargo-deny` runs in CI over the workspace, and separately over the SLIMRPC binding's much larger tree |
+| No `unsafe` code in the workspace libraries | All twelve workspace library crates under `crates/` (plus `tools/a2a-cli`) enforce `#![forbid(unsafe_code)]`, so library code has no `unsafe` blocks. |
+| Typed errors on fallible paths | Untrusted network input, wire decoding, and transport errors return typed `Result` errors rather than panicking. |
+| Undocumented public API cannot ship | `#![deny(missing_docs)]` and `RUSTDOCFLAGS="-D warnings"` in CI |
+| Dependencies are audited | `cargo-deny` (`ci.yml`) and OSV-Scanner across all 11 tracked lockfiles (`security.yml`) gate every change |
 | Releases are attested | SLSA build provenance and a per-crate CycloneDX SBOM are produced by the release workflow |
 
 ## Authentication
@@ -72,7 +72,7 @@ client certificates gives mutual TLS on the HTTP bindings as it does on gRPC
 only; all require `grpc-tls`). The WebSocket listener
 does the same with `WebSocketDispatcher::with_tls` and `with_tls_pem`. The
 client certificate reaches the interceptors on every binding, and
-`MutualTlsAuthInterceptor` names the caller from it ([Authentication](../building-agents/authentication/mtls.md#the-client-certificate-names-the-caller)).
+`MutualTlsAuthInterceptor` names the caller from it ([Authentication](../building-agents/authentication/server.md#the-client-certificate-names-the-caller)).
 See [Production](./production.md) for the setup. A reverse proxy in front
 remains a fine choice when it already manages your certificates.
 
@@ -192,13 +192,12 @@ let store = EncryptedTaskStore::new(InMemoryTaskStore::new(), ring.into_arc());
 # Ok::<(), a2a_protocol_sdk::types::error::A2aError>(())
 ```
 
-`Aes256GcmCipher` is AES-256-GCM through `ring`, with a fresh random 96-bit
+`Aes256GcmCipher` is AES-256-GCM through `aws-lc-rs` (or opt-in `crypto-ring`), with a fresh random 96-bit
 nonce per value; one key seals and every key in the ring opens. NIST SP
 800-38D §8.3 bounds a key used with random nonces to 2^32 seals, counted
 across every process holding the key and every push config sealed with the
 ring. A write seals the parts it stores, so an artifact streamed in `n`
-chunks costs `n` seals on the shipped stores (about `n²/2` before
-2026-10-18). `seal_count()` reports this process's count, and a seal past
+chunks costs `n` seals on the shipped stores. `seal_count()` reports this process's count, and a seal past
 `with_seal_limit` (2^32 by default) fails. That count starts at zero in every
 process and after every restart, so with `R` replicas holding one key the
 default lets them seal `R` times the bound between them: set each one's
@@ -222,7 +221,7 @@ What it does not protect:
 * **The audit trail**, which keeps a digest of each event as written: a
   reader of the audit store can confirm a guess of a short event's content
   unless the audit log protects its records too (`AuditLog::with_privacy`;
-  see [Audit Trail](./audit.md)). For high-throughput multi-replica deployments
+  see [Audit Trail](../compliance/audit.md)). For high-throughput multi-replica deployments
   and crash-resilient required auditing, combine per-replica sharded streams
   (`AuditLog::with_replica_id`, verified via `verify_logical` and anchored with
   `merkle_checkpoint`) with a bounded checksummed disk WAL spool
@@ -244,7 +243,7 @@ time in proportion to its size.
   sealed part, a sealed push config, the audit log's wrapped keys, sealed
   values and keyed digests) and decrypts what the SDK wrote, checked in as
   `crates/a2a-protocol-server/tests/fixtures/crypto/rust_sealed.json`, with
-  Python's `cryptography`; `crates/a2a-protocol-server/tests/crypto_interop.rs`
+  Python's `cryptography`; `crates/a2a-protocol-sdk/tests/cross_crate/crypto_interop.rs`
   opens what that script sealed with its own nonces through the SDK's ordinary
   read paths. This shows the formats are standard AES-256-GCM, HKDF-SHA-256 and
   HMAC-SHA-256 over the stated associated data; it says nothing about nonce
@@ -252,14 +251,13 @@ time in proportion to its size.
 * **Against NIST.** `crates/a2a-protocol-server/tests/auth_and_security/crypto_nist_gcm.rs` runs
   37 AES-256-GCM cases from NIST CAVP (`gcmEncryptExtIV256.rsp`,
   `gcmDecrypt256.rsp`; 96-bit IV, 128-bit tag, six that must fail) through the
-  cipher's open path and the `ring` calls its seal makes.
+  cipher's open path and the cipher's seal calls.
 * **Fuzzing.** `sealed_ring_value`, `sealed_part`, `sealed_push_config` and
   `sealed_audit_value` (`fuzz/`) feed what a store holds to each reader:
   nothing may panic, nothing unsealed may open, and a sealed value changed
   in any way must be refused.
-* **Mutation testing** of the cipher, sealing and audit-privacy modules
-  (2026-10-21: 210 mutants, none missed once two equivalent spellings were
-  rewritten), alongside the weekly sweep of the whole crate.
+* **Mutation testing** covers the cipher, sealing, and audit-privacy modules
+  to verify assertion effectiveness against altered branches and checks.
 
 ## Input handling
 
@@ -349,14 +347,11 @@ Stated because a security page that lists only strengths is not one.
   Advisories](https://github.com/tomtom215/a2a-rust/security/advisories/new)
   instead, which keeps a report private without needing a key.
 * **Only `v0.15.0` and later release tags are signed.** Tags since `v0.8.0` are
-  annotated, and `release.yml` refuses a lightweight tag. Since 2026-10-08 it
-  also refuses a tag not signed by a key in `.github/release-signers/`, which
-  lists the maintainer's SSH key. `v0.15.0` (2026-10-25) is the first tag to
-  pass that gate; `scripts/verify_tag_signature.sh v0.15.0` checks it. Every
-  earlier tag is lightweight or annotated but unsigned, so `git tag -v`
-  verifies none of them. For a cryptographic link from a published version to
-  this repository, use the build provenance attestations (`gh attestation
-  verify`, step 3 of `RELEASING.md`), not the tag.
+  annotated, and `release.yml` refuses any lightweight tag or tag not signed by
+  a key in `.github/release-signers/` (`v0.15.0` onward; verify with
+  `scripts/verify_tag_signature.sh <tag>`). Earlier tags are unsigned; verify
+  published artifacts via SLSA build provenance attestations (`gh attestation
+  verify`, see `docs/releasing.md`).
 * **No rate limiting is applied unless you wire it.** `rate_limit_rps` is
   counted in an interceptor; setting the field does nothing unless a
   `RateLimitInterceptor` is installed and given the tenant configuration with
@@ -366,12 +361,7 @@ Stated because a security page that lists only strengths is not one.
   counter outage must refuse traffic rather than fall back to process-local
   counting. Failed credentials are throttled only with `AuthFailureThrottle`
   registered before the authenticator (see
-  [Authentication](../building-agents/authentication/throttling.md)).
-* **The SLIMRPC binding is out of scope for the published crates' audit
-  surface.** It pulls 387 transitive dependencies (normal edges, measured on 2026-10-25 at
-  the locked `agntcy-slim-rpc` 3.4.6) including a native C crypto build, which is why it
-  lives outside the workspace with its own lockfile and its own `cargo-deny`
-  run.
+  [Authentication](../building-agents/authentication/authorization.md#throttling-guessed-credentials)).
 
 ## Reporting a vulnerability
 

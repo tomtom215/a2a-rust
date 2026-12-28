@@ -3,7 +3,7 @@
 
 //! An event's push rows are in the outbox before the event is stored, so a
 //! process that stops at any point leaves rows another replica settles from
-//! the store (ADR 0037, audit H14).
+//! the store.
 //!
 //! "Stops" is a task aborted at a chosen point of the store write: the
 //! processor's future is dropped there, as a killed process drops it, and
@@ -25,7 +25,7 @@ use crate::limits::HandlerLimits;
 use crate::metrics::{Metrics, push_outcome};
 use crate::push::outbox::{InMemoryPushOutbox, PushOutbox};
 use crate::push::{InMemoryPushConfigStore, PushConfigStore, PushSender};
-use crate::store::TaskStore;
+use crate::store::{EventLog, TaskRepository, TaskStore};
 
 use super::super::reserve_testing::{Flaky, Outcomes, Seen, Sender, Stop, Stopping};
 

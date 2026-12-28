@@ -5,11 +5,9 @@ The project's primary integration test and SDK dogfood. Deploys five specialized
 **Source:** [`examples/agent-team/`](https://github.com/tomtom215/a2a-rust/tree/main/examples/agent-team)
 
 If this passes, every SDK feature listed below works in-process. It does not
-exercise PostgreSQL, JWT, tool calling, encryption or a real model. Run it
-when you are evaluating the SDK; read it when you want to see one way of
-testing a team of agents end to end. The
-[Dogfooding](../deployment/dogfooding.md) chapter tells the story behind it:
-why the suite exists, how it is laid out, and the bugs it found.
+exercise PostgreSQL, JWT, tool calling, encryption, or a real model. Run it
+when evaluating the SDK, or read it as a blueprint for end-to-end integration
+testing of a multi-agent system.
 
 ## What it shows
 
@@ -86,9 +84,8 @@ matrix gap or a feature area not built.
 ## What you'll see
 
 The run prints each agent's address, the test results, each agent's metrics,
-the push notifications received, the feature table and the sweep. The
-example's README records a bare run on 2026-10-15 ending in these lines,
-quoted from it:
+the push notifications received, the feature table, and the sweep. A full run
+ends with:
 
 ```text
 All 102 tests passed
@@ -96,10 +93,8 @@ Every claimed SDK feature was exercised
 44 exercised, 0 not applicable, 0 missing, of 44 cells
 ```
 
-The [Dogfooding](../deployment/dogfooding.md#running-the-agent-team) chapter
-shows the shape of the whole run. In the feature table each claim names the
-tests behind it, and its marker is computed from their outcomes, not written
-by hand:
+In the feature table each claim names the tests behind it, and its marker is
+computed directly from their outcomes:
 
 | Marker | Meaning |
 |---|---|
@@ -109,8 +104,7 @@ by hand:
 
 The table is checked in both directions: a claim with no test that ran, or a
 test that ran with no claim naming it, prints `CLAIM TABLE DRIFT` and exits
-`1`. Until 2026-08-11 the table was a hardcoded list that printed `[x]` for
-tests that had failed.
+`1`.
 
 ## Key code
 
@@ -145,8 +139,6 @@ for `OtelMetrics`):
 | 51-58 | Transport | WebSocket, gRPC, multi-tenancy |
 | 61-99 | Coverage gaps | Batch JSON-RPC, auth, dynamic cards, caching, backpressure, v1.0 wire format, OTel, Axum, SQLite, signing |
 
-For the full test matrix, see [Test Coverage Matrix](../deployment/dogfooding-tests.md).
-
 ## How it fits together
 
 <figure class="diagram">
@@ -160,9 +152,7 @@ pre-bind every agent's listener so the cards carry real addresses, build the
 cards, build the handlers with their interceptors and metrics, start the
 agents, run the 100 tests, run the 44-cell surface sweep, and print the
 results and the metrics summary. The sweep and its counter-tests come from
-the shared [example harness](./harness.md). The
-[Dogfooding](../deployment/dogfooding.md#the-agent-team-architecture) chapter
-has the capabilities each agent exercises.
+the shared [example harness](./harness.md).
 
 ## What it does not cover
 
@@ -174,5 +164,5 @@ For those:
 - [Resilient Agent](./resilient-agent.md): restarts, failures and two
   replicas over a shared PostgreSQL store.
 - [Live Model](./live-model.md): the SDK end to end against a real model.
-- [Bugs Found & Fixed](../deployment/dogfooding-bugs.md): what dogfooding
-  turned up.
+- [Testing Your Agent](../deployment/testing.md): executor conformance, unit,
+  and wire-format testing.

@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! What a terminal event tells the stream, the log, the webhooks and `GetTask`
-//! when the store's write of it fails (adversarial review R1, 2026-11-12).
+//! when the store's write of it fails.
 //!
 //! All four must describe one outcome: the task is stored in the terminal
 //! state, and then all four say so, or it is not, and none says it finished.

@@ -84,7 +84,10 @@ impl HttpClient for ExportHttpClient {
         let (mut parts, body) = request.into_parts();
         // A forward proxy (plain `http://` collector) is authenticated per
         // request; a `CONNECT` tunnel's login travelled in its own request.
-        if parts.uri.scheme_str() == Some("http")
+        if parts
+            .uri
+            .scheme_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("http"))
             && let Some(auth) = proxy::intercept(&self.rules, &parts.uri)
                 .as_ref()
                 .and_then(|p| p.basic_auth())

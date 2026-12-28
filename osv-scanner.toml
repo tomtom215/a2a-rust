@@ -1,40 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 #
-# osv-scanner reads this file for the lockfiles in this directory: the
+# osv-scanner reads this file for the lockfile in this directory: the
 # workspace's Cargo.lock. It scans the lockfile as text, so it also reports
 # packages the lockfile records but no build resolves — which cargo-deny,
 # reading the resolved graph, does not. Each entry below is one of those or a
 # mirror of a `deny.toml` ignore, with the evidence and a date on which the
-# entry stops applying and must be re-examined (`osv.yml`).
+# entry stops applying and must be re-examined (`security.yml`).
 #
-# One active waiver, RUSTSEC-2026-0543, since 2026-11-17: a lockfile package
-# no published crate resolves. Root `deny.toml` sets `unmaintained = "all"`
-# (AUD-P2-36) and mirrors this waiver explicitly for the workspace example
-# graph, in lockstep with `osv-scanner` reading `Cargo.lock` as text.
+# No active waivers in the root workspace lockfile.
 #
-# RUSTSEC-2026-0459 (libsqlite3-sys < 0.39.0) was waived from 2026-11-11 to
-# 2026-11-26: sqlx 0.9.1 allows libsqlite3-sys 0.40, which this lockfile now
-# holds, and a2a-protocol-server's `sqlite` feature floors it at 0.39.
-#
-# History: GHSA-qwgh-2vcv-g2f7 (block-buffer 0.10.4) was waived on 2026-10-29
-# and removed on 2026-11-11. OSV narrowed that advisory on 2026-10-30 to
-# block_buffer 0.11.0 up to, not including, 0.12.1, so 0.10.4 is outside it;
-# the lockfiles here hold 0.10.4 and 0.12.1, and osv-scanner 2.7.0 reported
-# the waiver as unused in all four files that carried it. The Miri check that
-# found the mechanism absent from 0.10.4 stands in the git history of this file.
-#
-# Before GHSA-qwgh-2vcv-g2f7, no active waivers since 2026-10-23. The last,
-# RUSTSEC-2023-0071 (`rsa`, Marvin timing side channel, no fixed release),
-# covered rsa 0.9.10, which the lockfile carried only for sqlx-mysql 0.8, a
-# driver no feature enables. With sqlx 0.9 (0.15.0) `rsa` is in none of the
-# repository's nine Cargo.lock files.
-
-# RUSTSEC-2026-0543 (`chrono` unmaintained: no fixed version, no affected
-# function). Locked here: 0.4.45, reached only by the examples through rmcp
-# 3.11.0 and schemars 1.2.3 (the latest, checked 2026-11-25); no published crate
-# depends on it. Upstream: chronotope/chrono#1768.
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0543"
-ignoreUntil = 2027-02-17
-reason = "chrono unmaintained (no fix, not a vulnerability); reached only by the examples through rmcp 3.11.0 and schemars 1.2.3, the latest (checked 2026-11-25); no published crate depends on it."
+# History:
+# - RUSTSEC-2026-0543 (`chrono` unmaintained) was waived here from 2026-11-17
+#   until `examples/rig-agent`, `examples/mcp-agent`, and `examples/mcp-bridge`
+#   moved to standalone manifests outside the root workspace; `chrono` is no
+#   longer present in root `Cargo.lock` (the standalone examples carry their
+#   own `osv-scanner.toml` waivers).
+# - RUSTSEC-2026-0459 (`libsqlite3-sys` < 0.39.0) was waived from 2026-11-11 to
+#   2026-11-26 until `sqlx` 0.9.1 allowed `libsqlite3-sys` 0.40.
+# - GHSA-qwgh-2vcv-g2f7 (`block-buffer` 0.10.4) was waived on 2026-10-29 and
+#   removed on 2026-11-11 after OSV narrowed the advisory to 0.11.0..<0.12.1.
+# - RUSTSEC-2023-0071 (`rsa`) was retired once `sqlx` 0.9 dropped `rsa`.

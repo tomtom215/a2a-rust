@@ -1,0 +1,9 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 28, 'nodeSpacing': 24}}}%%
+flowchart TB
+    grant["parent: budget.grant() reserves meters"] --> start["Delegation::start_budgeted sends budget + lease"]
+    start --> id["First event names child task id"]
+    id --> run(["Child running"])
+    run -->|"every ttl / 3"| renew["renew_lease"]
+    renew --> run

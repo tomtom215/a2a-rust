@@ -14,7 +14,7 @@ admin control plane (`AdminControlPlane` / `AdminDispatcher`, mountable on a
 dedicated internal listener or via `RestDispatcher::with_admin`,
 `CombinedDispatcher::with_admin`, or `GrpcDispatcher::with_admin`) along with
 matching client wrappers (`AdminClient`, `AdminGrpcClient`) and CLI
-subcommands (`a2a halt`, `a2a resume`, `a2a leases`). Erasure, access export,
+subcommands (`a2a-rust-cli halt`, `a2a-rust-cli resume`, `a2a-rust-cli leases`). Erasure, access export,
 retention, key rotation, and audit reconciliation remain library calls that you
 wire into your own protected jobs or internal routes so access control stays
 under your authority. Steps marked **(record it)** are calls made outside any
@@ -48,7 +48,7 @@ step journal by a run's recorded owner. Each is erased by its own call, and none
    push-config store. It removes the caller's partitions in every tenant: tasks, logged events, idempotency
    keys, webhooks. The SQL stores do it in one transaction. **(record it)**: `log.record_erasure(chain, by,
    Erased::Caller { caller, partitions, rows })` with what it returned
-   ([Audit Trail](./audit.md#erasure-of-tasks-is-on-record-too)).
+   ([Audit Trail](../compliance/audit.md#erasure-of-tasks-is-on-record-too)).
 4. **Step journal** (tool loop): `journal.runs_of(principal, Some(tenant))` to see what will go, then
    `journal.erase(principal, Some(tenant))`, for each tenant. A person named only inside a run's content is not
    found by it.
@@ -111,8 +111,8 @@ run from several replicas.
   it closes the calls a crash left open. Run it at startup and on a schedule; see
   [The audit store is unavailable](#the-audit-store-is-unavailable).
 
-[Retention, erasure and audit](../building-agents/stores/retention.md) and
-[Audit Trail](./audit.md#retention-and-legal-holds) have the details.
+[Retention, erasure and audit](../building-agents/stores/multi-tenant.md#retention-erasure-and-audit) and
+[Audit Trail](../compliance/audit.md#retention-and-legal-holds) have the details.
 
 ## Halt a tenant or a job
 
@@ -127,15 +127,15 @@ can manage halts and inspect leases over HTTP (`/admin/v1/halts`,
 
 ```bash
 # List active halts and leases (add --binding grpc for gRPC endpoints)
-a2a halt https://admin.internal:9090 --list
-a2a leases https://admin.internal:9090 --limit 100
+a2a-rust-cli halt https://admin.internal:9090 --list
+a2a-rust-cli leases https://admin.internal:9090 --limit 100
 
 # Halt a tenant, a single delegation root, or the whole fleet (omit --tenant/--root)
-a2a halt https://admin.internal:9090 --tenant acme --reason "investigating runaway loop"
-a2a halt https://admin.internal:9090 --tenant acme --root task-root-42 --reason "stuck job"
+a2a-rust-cli halt https://admin.internal:9090 --tenant acme --reason "investigating runaway loop"
+a2a-rust-cli halt https://admin.internal:9090 --tenant acme --root task-root-42 --reason "stuck job"
 
 # Lift the halt
-a2a resume https://admin.internal:9090 --tenant acme
+a2a-rust-cli resume https://admin.internal:9090 --tenant acme
 ```
 
 `AdminControlPlane::new` fails closed if its `ServerInterceptor` does not
@@ -153,7 +153,7 @@ before any body is buffered or handler state is touched.
    within one interval. Without a shared store a halt reaches only the process it was given to.
 4. To lift it: `handler.resume(scope, by)`.
 
-With the audit trail, both are `halt` records naming `by`. [Human Oversight](./oversight.md#halting) covers what a
+With the audit trail, both are `halt` records naming `by`. [Human Oversight](../compliance/oversight.md#halting) covers what a
 halt does to a running executor and to delegated sub-tasks. Before 0.16 is on every replica, give no root halts: see
 [Upgrade from 0.15 to 0.16](#upgrade-from-015-to-016).
 
@@ -179,14 +179,14 @@ keys made under it may exist; without it, `erase_subject` cannot find them and r
 
 **The checkpoint key:**
 
-1. Make the new key ([Audit Trail](./audit.md#the-checkpoint-key)) under a new `kid`.
+1. Make the new key ([Audit Trail](../compliance/audit.md#the-checkpoint-key)) under a new `kid`.
 2. Sign one last checkpoint under the old key (`log.checkpoint(chain)` for each
    chain, or `log.merkle_checkpoint(base_chain)` for each logical tenant when
    using per-replica sharded streams via `AuditLog::with_replica_id`), then
    restart with `with_signer(new_signer, every)`.
 3. Give the log the old public key: `.with_retired_key(old_public_key)`. Without it, `log.verify` (and `log.verify_logical`) reports the
    chain's earlier checkpoints as unverifiable, since each names the old `kid`.
-4. Give auditors both public keys: `a2a audit verify --keys` reads a JWK Set, which can hold both.
+4. Give auditors both public keys: `a2a-rust-cli audit verify --keys` reads a JWK Set, which can hold both.
 
 ## The audit store is unavailable
 
@@ -215,7 +215,7 @@ Then:
 4. Verify the chains: `log.verify(chain)` for single-chain deployments, or `log.verify_logical(base_chain)` for
    per-replica sharded deployments (`with_replica_id`).
 
-[Audit Trail](./audit.md#required-mode) explains the mode.
+[Audit Trail](../compliance/audit.md#required-mode) explains the mode.
 
 ## Restore from a backup
 
@@ -285,16 +285,10 @@ the step 3 backup and start 0.16; everything written after the backup is lost (t
 and audit records). A 0.16.0 binary opens a migrated database without refusing it, since it runs only migrations
 numbered above the recorded version, but 0.16 on 0.17's schema is not qualified. Tests replay 0.16's own lease and
 idempotency statements against the new columns (`store/lease/tests/generation_upgrade.rs`, rollback included, and
-`tests/idempotency_fingerprint.rs`). Steps 1 to 5 and the restore were also rehearsed once, on 2026-12-06, outside the
-test suite (at the initial 0.17 schema-10 cut, before Migrations 11–13 landed), with the 0.16.0 crates from crates.io
-and this release, on a SQLite file and on PostgreSQL 16: 0.16.0 wrote
-tasks (one of them parked), idempotency keys and a webhook ending it could not deliver; 0.17 under `DurableProduction`
-migrated the database to version 10, read the tasks back, answered each 0.16 key by its message id and left it without a
-fingerprint, bound a new key to its request, continued the parked task, delivered the owed ending under the delivery id
-0.16 had given it, and granted and released a fenced lease; the backup, restored, had 0.16's schema and row counts, and
-0.16.0 read its tasks back from it. 0.16 never ran on the migrated database. The rehearsal used plain stores with tasks
-shared across callers: tenant-aware and encrypted stores, isolated callers' leases, halt stores and audit chains were not
-in it. Its record is in [the pull request that prepared 0.17.0](https://github.com/tomtom215/a2a-rust/pull/244).
+`tests/idempotency_fingerprint.rs`). Steps 1 to 5 and backup restoration were
+rehearsed with SQLite and PostgreSQL 16 databases written by 0.16.0 using plain
+stores (tenant-aware and encrypted stores, isolated callers' leases, halt
+stores, and audit chains were not rehearsed).
 
 ## Upgrade from 0.15 to 0.16
 
@@ -313,7 +307,4 @@ in it. Its record is in [the pull request that prepared 0.17.0](https://github.c
 4. **Verify:** the profile report, each audit chain, and a read of known tasks.
 
 To roll back on SQLite, stop 0.16 and start 0.15 on the same files: 0.15 ignores the added table, opens the audit
-records 0.16 wrote (privacy-sealed ones included), appends to the chain, and the chain verifies. That was rehearsed with
-one program built against both versions
-([migration inventory](https://github.com/tomtom215/a2a-rust/blob/main/docs/audits/2026-11-13-adversarial-review/migration-inventory.md)
-§4). A rollback on PostgreSQL has not been rehearsed: restore the backup from step 1 instead.
+records 0.16 wrote (privacy-sealed ones included), appends to the chain, and the chain verifies. A rollback on PostgreSQL has not been rehearsed: restore the backup from step 1 instead.

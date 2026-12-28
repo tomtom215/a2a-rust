@@ -1,0 +1,12 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 26, 'nodeSpacing': 20}}}%%
+flowchart TB
+    K["Derive call idempotency key"] --> D{"Cached &amp;<br/>mutating?"}
+    D -->|yes| E["Return cached earlier result"]
+    D -->|no| X["Run tool (execute_tool span)"]
+    X --> Z["Return result/error to model;<br/>append trace line"]
+    E --> N{"Turns left?"}
+    Z --> N
+    N -->|yes| NEXT(["Next model turn (Phase 1)"])
+    N -->|no| F2(["Run ends: TurnLimit"])

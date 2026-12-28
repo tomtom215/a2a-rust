@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! COR-06: a start always keys its message, and takes a key it added off
-//! again only on the typed refusal of a server that cannot honour keys.
+//! A start always keys its message, and takes a key it added off again only
+//! on the typed refusal of a server that cannot honour keys.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -48,7 +48,7 @@ impl Transport for Answers {
             let p: MessageSendParams = serde_json::from_value(params).unwrap();
             let n = {
                 let mut sent = self.sent.lock().unwrap();
-                sent.push(p.message);
+                sent.push(p.message.unwrap());
                 (sent.len() - 1).min(self.answers.len() - 1)
             };
             self.answers[n].clone().map_err(ClientError::Protocol)?;
@@ -140,9 +140,9 @@ async fn the_callers_key_is_never_taken_off_and_any_other_refusal_is_final() {
     assert_eq!(sent.len(), 1);
 }
 
-/// R-012: under `RefusalTrust::LocalOnly` the typed refusal is the agent's
-/// word, so the start does not take its key off and send again: the
-/// refusal is returned, after one send.
+/// Under `RefusalTrust::LocalOnly` the typed refusal is the agent's word, so
+/// the start does not take its key off and send again: the refusal is
+/// returned, after one send.
 #[tokio::test]
 async fn under_local_only_a_refusal_of_the_key_is_final() {
     let (started, sent) = start_under(

@@ -135,8 +135,8 @@ async fn started(h: &RequestHandler, want: TaskState) -> String {
     t.id.0
 }
 
-/// COR-04: a `CancelTask` of a running task, and of a task parked between
-/// turns, says on the canceled status that a caller asked.
+/// A `CancelTask` of a running task, and of a task parked between turns, says
+/// on the canceled status that a caller asked.
 #[tokio::test]
 async fn a_cancel_task_says_a_caller_asked() {
     for (h, parked) in [
@@ -211,7 +211,7 @@ fn the_message_given_says_the_cause() {
 }
 
 /// Both cancels the server writes itself build their status here: `Canceled`,
-/// timestamped, with a message for the task that carries the cause (R-037).
+/// timestamped, with a message for the task that carries the cause.
 #[test]
 fn a_canceled_status_says_its_cause_on_a_message_for_its_task() {
     let status = canceled_status(&TaskId::new("t"), &ContextId::new("c"), CancelCause::Halted);

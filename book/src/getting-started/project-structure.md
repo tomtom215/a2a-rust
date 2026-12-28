@@ -1,6 +1,6 @@
 # Project Structure
 
-a2a-rust is organized into **eight workspace library crates** (seven publishable plus local-network `a2a-protocol-discovery`) and an out-of-workspace SLIMRPC binding, each with a focused responsibility. Understanding this structure helps you choose the smallest dependency set for your use case.
+a2a-rust is organized into **twelve workspace library crates** (eleven publishable plus local-network `a2a-protocol-discovery`), each with a focused responsibility. Understanding this structure helps you choose the smallest dependency set for your use case.
 
 ## Workspace Layout
 
@@ -14,20 +14,22 @@ a2a-rust/
 │   ├── a2a-protocol-extensions/    # Optional a2a-rust.com control-plane extensions (13+ modules)
 │   ├── a2a-protocol-net/           # Shared outbound HTTP proxy rules, ProxyConnector, rustls roots
 │   ├── a2a-protocol-telemetry/     # Standalone OTLP traces/metrics/logs exporter (hyper + rustls)
-│   ├── a2a-protocol-client/        # Client: transports, streaming, discovery, balancing, delegation, admin
-│   ├── a2a-protocol-server/        # Server: handler, dispatchers, stores, admin, audit, push, tool loop
-│   ├── a2a-protocol-sdk/           # Umbrella crate: re-exports (types, extensions, client, server) + prelude
+│   ├── a2a-protocol-client/        # Client: transports, streaming, discovery, catalog, balancing, delegation, admin
+│   ├── a2a-protocol-server/        # Server: handler, dispatchers, multi-agent router, plugin seam, stores, admin, push
+│   ├── a2a-audit/                  # Opt-in: tamper-evident hash-chain audit, disk WAL, privacy, GDPR controller, AuditPlugin
+│   ├── a2a-swarm/                  # Opt-in: distributed SQLite/PG lease/halt/delegation stores & kill-switch conformance
+│   ├── a2a-tool-loop/              # Opt-in: bounded model/tool loop, OpenAI chat client, step journals, GenAI telemetry
+│   ├── a2a-skills/                 # Opt-in: Agent Skills catalog, confined file reader, tool-loop skill activation
+│   ├── a2a-protocol-sdk/           # Umbrella crate: re-exports core + optional sibling crates + prelude
 │   └── a2a-protocol-discovery/     # Local-network mDNS / DNS-SD discovery (publish = false)
-├── bindings/
-│   └── a2a-protocol-slimrpc/       # SLIMRPC binding (outside the workspace, own lockfile)
 ├── examples/                       # Runnable examples (deploy-agent, genai-agent, incident-response are standalone manifests)
-├── tools/                          # a2a-cli (the `a2a` CLI; links client + telemetry, no server), a2a-codegen
+├── tools/                          # a2a-cli (`a2a-rust-cli` binary; links client + telemetry, no server), a2a-codegen
 ├── proto/                          # a2a_v1/a2a.proto, the specification's proto
 ├── book/                           # This book
 ├── book-tests/                     # Compiles the book's Rust blocks as doctests
 ├── benches/                        # Criterion benchmarks
-├── tck/                            # In-repo conformance runner (the official TCK is a2aproject/a2a-tck)
-├── itk/                            # Interoperability tests against the other SDKs
+├── tck/                            # Official TCK SUT (`tck/sut`), baseline, inspector script, gRPC fixtures
+├── itk/                            # Official `a2a-itk` current-mount agent and SDK interop scripts
 ├── fuzz/                           # Fuzz testing targets
 ├── deploy/observability/           # Local OpenTelemetry, Prometheus, and Grafana stack
 └── docs/                           # Architecture Decision Records (adr/), compliance records, reviews
@@ -75,7 +77,12 @@ names, which adds the hand-written methods ([ADR 0016](https://github.com/tomtom
 | `AdminControlPlane`, `AdminDispatcher` (`/admin/v1/halts`, `/admin/v1/leases`) | server | `dispatch/admin/` |
 | `RateLimitInterceptor`, `RateLimitFailureMode`, `PostgresRateLimitCounter`, `QuotaBackend`, `QuotaGuard` | server | `rate_limit/` |
 | `TaskStore` and its backends (in-memory, SQLite, PostgreSQL, encrypted) | server | `store/` |
-| `AuditLog`, `AuditStore`, `AuditWalSpool` (`audit`) | server | `audit/` |
+| `AuditLog`, `AuditStore`, `AuditWalSpool`, `AuditPlugin`, `CallerDataController` (`audit`) | `a2a-audit` | `lib.rs`, `gdpr.rs` |
+| `SqliteLeaseStore`, `PostgresLeaseStore`, `SqliteHaltStore`, `PostgresHaltStore`, `SqliteDelegationJournal`, `PostgresDelegationJournal` | `a2a-swarm` | `lib.rs` |
+| `ToolLoop`, `ToolLoopExecutor`, `OpenAiChatModel`, `StepJournal`, `AuditedPolicy` (`tool-loop`) | `a2a-tool-loop` | `lib.rs` |
+| `SkillCatalog`, `SkillsConfig`, `ToolLoopSkillsExt` (`skills`) | `a2a-skills` | `lib.rs` |
+| `Plugin`, `ContentInterceptor`, `StreamFilter`, `AgentRouter`, `MultiAgentDispatcher` | server | `plugin.rs`, `dispatch/agent_router.rs` |
+| `AgentCatalog`, `InMemoryAgentCatalog`, `JkuOriginPolicy`, `OriginPinnedJkuResolver`, `VerifiedAgentCatalog` | client | `catalog.rs` |
 | `PushConfigStore`, `PushSender`, `PushOutbox` | server | `push/` |
 | `Server`, `ServeConfig`, `shutdown_signal` | server | `serve/` |
 | `OtelMetrics` (and re-exported `Telemetry` under `otlp`) | server | `otel/` |
@@ -84,9 +91,9 @@ names, which adds the hand-written methods ([ADR 0016](https://github.com/tomtom
 ## Crate Dependencies
 
 <figure class="diagram">
-<a href="../images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk, a2a-protocol-slimrpc, and a2a-protocol-discovery over client, server, telemetry, extensions, net, and types, with each crate's default features."></a>
+<a href="../images/diagrams/gs-crate-map.light.svg"><img class="diagram-light" src="../images/diagrams/gs-crate-map.light.svg" alt="Crate dependency map showing a2a-protocol-sdk and opt-in crates (a2a-audit, a2a-swarm, a2a-tool-loop, a2a-skills, and unpublished a2a-protocol-discovery) layered over client, server, telemetry, extensions, net, and types."></a>
 <a href="../images/diagrams/gs-crate-map.dark.svg"><img class="diagram-dark" src="../images/diagrams/gs-crate-map.dark.svg" alt=""></a>
-<figcaption>Workspace crate layering, default features, and the out-of-workspace SLIMRPC binding.</figcaption>
+<figcaption>Workspace crate layering across all eleven publishable crates and unpublished local discovery.</figcaption>
 </figure>
 
 The SDK takes the client and server with `default-features = false` and forwards its own features to them. The dependency graph is intentionally shallow and modular:
@@ -99,7 +106,6 @@ The SDK takes the client and server with `default-features = false` and forwards
 - **`a2a-protocol-server`** depends on `a2a-protocol-types`, `a2a-protocol-extensions`, `a2a-protocol-net`, optional `a2a-protocol-telemetry` (`otlp`), and the same HTTP stack
 - **`a2a-protocol-sdk`** depends on `types`, `extensions`, `client`, and `server`, adding only the unified `prelude`
 - **`a2a-protocol-discovery`** (`publish = false`) depends on `a2a-protocol-types`, `a2a-protocol-client`, and `mdns-sd`
-- **`a2a-protocol-slimrpc`** lives outside the workspace with its own lockfile
 
 ## Choosing Your Dependency
 
@@ -126,7 +132,7 @@ This gives you:
 - Events: `StreamResponse`, `TaskStatusUpdateEvent`, `TaskArtifactUpdateEvent`
 - Agent card: `AgentCard`, `AgentInterface`, `AgentCapabilities`, `AgentSkill`
 - Params & responses: `MessageSendParams`, `TaskQueryParams`, `ListTasksParams`, `SendMessageResponse`, `TaskListResponse`
-- Errors & extensions: `A2aError`, `A2aResult`, `ClientError`, `ClientResult`, `ServerError`, `ServerResult`, `TaskFailureExt`
+- Errors & extensions: `A2aError`, `A2aResult`, `ValidationError`, `ClientError`, `ClientResult`, `ServerError`, `ServerResult`, `TaskFailureExt`
 - Client: `A2aClient`, `ClientBuilder`, `EventStream`, `RetryPolicy`, `RetryBudget`, `new_message_id`
 - Server: `AgentExecutor`, `RequestHandler`, `RequestHandlerBuilder`, `RequestContext`, `EventQueueWriter`, `EventEmitter`, `ArtifactChunk`, `Dispatcher`
 - Dispatchers: `JsonRpcDispatcher`, `RestDispatcher`, and `RestRouter` / `A2aRouter` (`axum` feature)
@@ -134,7 +140,7 @@ This gives you:
 - Discovery and auth: `resolve_agent_card`, `ApiKeyAuthInterceptor`, `BearerTokenAuthInterceptor`, `BearerAuthInterceptor`, `OAuth2ClientCredentials`, `StaticTokenProvider`, `TokenProvider`
 - Connection pooling & webhooks (default features): `HttpPool`, `HttpPoolBuilder` (`tls-rustls`), `WebhookReceiver`, `WebhookOutcome` (`webhook`)
 - Telemetry (opt-in `otlp` feature): `Telemetry`
-- Utilities: `Server`, `ServeConfig`, `shutdown_signal`, `RateLimitInterceptor`, `RateLimitConfig` (and the deprecated `serve` and `serve_with_addr`)
+- Utilities: `Server`, `ServeConfig`, `shutdown_signal`, `RateLimitInterceptor`, `RateLimitConfig`
 
 ## External Dependencies
 

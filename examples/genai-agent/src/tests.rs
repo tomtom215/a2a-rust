@@ -114,7 +114,7 @@ fn artifacts(events: &[StreamResponse]) -> Vec<(String, String)> {
 #[tokio::test]
 async fn a_message_with_no_text_part_is_refused() {
     let exec = executor(true);
-    let (result, events) = drive(&exec, &ctx_with(vec![Part::raw("aGk=")])).await;
+    let (result, events) = drive(&exec, &ctx_with(vec![Part::raw(b"hi".as_slice())])).await;
 
     let err = result.expect_err("a textless message must not succeed");
     assert_eq!(err.code, ErrorCode::InvalidParams);

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! Handing steering messages to the replica that holds a claim (ADR 0036),
-//! in each claim store: one set of cases (`every_case`), run here against the
-//! in-memory store and from `tests/steering_sql.rs` against SQLite (plain and
+//! Handing steering messages to the replica that holds a claim, in each claim
+//! store: one set of cases (`every_case`), run here against the in-memory
+//! store and from `tests/steering_sql.rs` against SQLite (plain and
 //! tenant-aware) and PostgreSQL (`#[ignore]`d without the database URL).
 //!
 //! This file holds no PostgreSQL test itself. Keep the name of the variable

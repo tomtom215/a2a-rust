@@ -85,8 +85,8 @@ fn what_says_the_origin_failed() {
     }
 }
 
-/// COR-05: a halted server is answering as its operator asked; its refusal
-/// does not count toward ejecting it, whichever binding carried it.
+/// A halted server is answering as its operator asked; its refusal does not
+/// count toward ejecting it, whichever binding carried it.
 #[test]
 fn a_halt_is_an_answer_not_a_failure() {
     let halted = ClientError::Protocol(a2a_protocol_types::A2aError::with_data(

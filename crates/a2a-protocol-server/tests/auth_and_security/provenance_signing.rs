@@ -381,7 +381,7 @@ async fn without_a_signer_nothing_is_signed() {
 async fn a_callers_agent_role_message_is_never_signed_as_the_agents() {
     let s = served(true);
     let mut params = send("park");
-    params.message.role = MessageRole::Agent;
+    params.message.as_mut().unwrap().role = MessageRole::Agent;
     params.configuration.as_mut().unwrap().history_length = Some(10);
     let Ok(SendMessageResult::Response(SendMessageResponse::Task(task))) =
         s.handler.on_send_message(params, false, None).await

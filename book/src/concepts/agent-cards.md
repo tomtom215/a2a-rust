@@ -61,7 +61,7 @@ single call. "Supports" means a binding the client implements, on an interface
 whose `protocolVersion` has major version 1:
 
 <figure class="diagram">
-<a href="../images/diagrams/con-card-discovery.light.svg"><img class="diagram-light" src="../images/diagrams/con-card-discovery.light.svg" alt="Flowchart: the client fetches the card from /.well-known/agent-card.json and checks it with validate and validate_security_schemes; an invalid card is refused with InvalidAgentResponse; otherwise from_card picks the first interface the client supports, build() skips an interface it cannot construct, calls are checked against the card's capabilities, and after an authenticated GetExtendedAgentCard the extended card's capabilities apply."></a>
+<a href="../images/diagrams/con-card-discovery.light.svg"><img class="diagram-light" src="../images/diagrams/con-card-discovery.light.svg" alt="Flowchart: the client fetches the card from /.well-known/agent-card.json and checks it with unified validate(); an invalid card is refused with InvalidAgentResponse; otherwise from_card picks the first interface the client supports, build() skips an interface it cannot construct, calls are checked against the card's capabilities, and after an authenticated GetExtendedAgentCard the extended card's capabilities apply."></a>
 <a href="../images/diagrams/con-card-discovery.dark.svg"><img class="diagram-dark" src="../images/diagrams/con-card-discovery.dark.svg" alt=""></a>
 <figcaption>Discovery on the client side.</figcaption>
 </figure>

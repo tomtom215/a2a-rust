@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! What `build()` adds for ADR 0050: the balanced transport, and the pool's
-//! per-origin state under a client that is not balanced.
+//! Balanced transport setup in `build()`: the balanced transport, and the
+//! pool's per-origin state under a client that is not balanced.
 
 use std::sync::Arc;
 
@@ -67,7 +67,6 @@ impl ClientBuilder {
     // has no `Default`) and `None` is what the body returns, since `self.pool`
     // is an `Option<Infallible>` and has no `Some` to map.
     #[cfg(not(feature = "tls-rustls"))]
-    #[mutants::skip]
     fn pool_origins(&self) -> Option<Arc<Origins>> {
         self.pool.map(|never| match never {})
     }
@@ -123,8 +122,13 @@ impl ClientBuilder {
             .preferred_binding
             .clone()
             .unwrap_or_else(|| BINDING_JSONRPC.into());
+        crate::builder::selection::validate_binding_protocol_version(
+            &binding,
+            self.config.protocol_version,
+        )?;
         let scheme = scheme_of(&self.endpoint);
         let config = self.config.clone();
+        let http2_keep_alive = self.http2_keep_alive;
         #[cfg(feature = "tls-rustls")]
         let pool = self.pool.clone();
         // `Option<Infallible>` is `Copy`.
@@ -148,17 +152,20 @@ impl ClientBuilder {
             let origin = origins.get(&key);
             let transport =
                 build_http_transport(&config, &binding, url, Some(Arc::clone(&origin)), || {
-                    endpoint_client(&config, pool.as_ref(), endpoint)
+                    endpoint_client(&config, pool.as_ref(), http2_keep_alive, endpoint)
                 })?;
             Ok((transport, origin))
         });
-        Ok(Box::new(BalancedTransport::new(
-            self.endpoint.clone(),
-            source,
-            factory,
-            policy,
-            self.peer_honours_idempotency,
-        )))
+        Ok(Box::new(
+            BalancedTransport::new(
+                self.endpoint.clone(),
+                source,
+                factory,
+                policy,
+                self.peer_honours_idempotency,
+            )
+            .with_supports_typed(!self.config.protocol_version.is_v0()),
+        ))
     }
 }
 
@@ -166,18 +173,20 @@ impl ClientBuilder {
 fn endpoint_client(
     config: &ClientConfig,
     pool: Option<&PoolHandle>,
+    http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     endpoint: &Endpoint,
 ) -> ClientResult<HttpClient> {
     let Some(addr) = endpoint.addr() else {
-        return http_client(config, pool, endpoint.url());
+        return http_client(config, pool, http2_keep_alive, endpoint.url());
     };
-    pinned_client(config, pool, endpoint.url(), addr)
+    pinned_client(config, pool, http2_keep_alive, endpoint.url(), addr)
 }
 
 #[cfg(feature = "tls-rustls")]
 fn pinned_client(
     config: &ClientConfig,
     pool: Option<&PoolHandle>,
+    http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     url: &str,
     addr: std::net::SocketAddr,
 ) -> ClientResult<HttpClient> {
@@ -205,9 +214,10 @@ fn pinned_client(
         TlsConfig::Custom(tls) => (**tls).clone(),
         _ => crate::tls::default_tls_config(),
     };
-    Ok(crate::tls::build_pinned_https_client(
+    Ok(crate::https_client::build_pinned_https_client_with_options(
         tls,
         config.connection_timeout,
+        http2_keep_alive,
         &(host, addr),
     ))
 }
@@ -217,10 +227,10 @@ fn pinned_client(
 // the one build that has it (`--no-default-features`, checked 2026-11-06) the
 // mutant does not compile (E0277: hyper-util's `Client` has no `Default`).
 #[cfg(not(feature = "tls-rustls"))]
-#[mutants::skip]
 fn pinned_client(
     _config: &ClientConfig,
     _pool: Option<&PoolHandle>,
+    _http2_keep_alive: Option<(std::time::Duration, std::time::Duration)>,
     url: &str,
     _addr: std::net::SocketAddr,
 ) -> ClientResult<HttpClient> {

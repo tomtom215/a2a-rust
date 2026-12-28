@@ -6,7 +6,7 @@
 # linked from its runbook_url): what it means and what to check first.
 # Thresholds are starting points: tune `for:` and the ratios to your traffic.
 # Each alert has promtool unit tests in ../tests/, which CI runs
-# (.github/workflows/observability.yml).
+# (.github/workflows/ci.yml `deploy-obs`).
 #
 # A ratio alert carries a traffic floor: one failure in two calls an hour is
 # 50% and nobody's problem. A job under the floor that fails every call does
@@ -257,3 +257,135 @@ groups:
             refused as its own mistake (a 404, TaskNotFound) is not counted.
             Split by kind on the client dashboard's Failures by kind panel.
           runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aclienterrorratiohigh"
+
+      - alert: A2ATelemetryExportFailing
+        expr: a2a:telemetry_export_failed:rate5m > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: OTLP {{ $labels.signal }} exports are failing"
+          description: >-
+            The agent's {{ $labels.signal }} exporter has dropped batches after
+            exhausting retries for 10 minutes. Telemetry for {{ $labels.signal }}
+            is being lost.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2atelemetryexportfailing"
+
+      - alert: A2AServerRefusalsHigh
+        expr: a2a:server_refusals:rate5m > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }}: {{ printf "%.2f" $value }} requests/s refused ({{ $labels.cause }})'
+          description: >-
+            Requests have been refused before any work more than 0.1 times a
+            second for 10 minutes due to {{ $labels.cause }}. Check capacity
+            limits or the backing store named by cause.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aserverrefusalshigh"
+
+      - alert: A2ALeaseUnresolved
+        expr: |
+          sum by (job) (increase(a2a_server_lease_events_total{event="unresolved"}[1h])) > 0
+            or
+          sum by (job) (a2a_server_lease_events_total{event="unresolved"} unless a2a_server_lease_events_total{event="unresolved"} offset 1h) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: unresolved task lease(s) need operator attention"
+          description: >-
+            The lease reaper found one or more lapsed leases it could not place
+            under a caller partition in the last hour. Those leases remain held
+            until an operator drains them.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aleaseunresolved"
+
+      - alert: A2ALeaseLapsedHigh
+        expr: sum by (job) (a2a:server_lease_events:rate5m{event="lapsed"}) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.job }}: {{ printf "%.2f" $value }} task leases/s lapsing'
+          description: >-
+            Delegated task leases have lapsed more than 0.05 times a second for
+            15 minutes, stopping running or parked tasks. Upstream delegators
+            may be stopping or failing to renew leases.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aleaselapsedhigh"
+
+      - alert: A2AHaltTriggered
+        expr: |
+          sum by (job, scope) (increase(a2a_server_halts_total{action="halt"}[15m])) > 0
+            or
+          sum by (job, scope) (a2a_server_halts_total{action="halt"} unless a2a_server_halts_total{action="halt"} offset 15m) > 0
+            or
+          sum by (job, scope) (increase(a2a_server_halt_stopped_tasks_total[15m])) > 0
+            or
+          sum by (job, scope) (a2a_server_halt_stopped_tasks_total unless a2a_server_halt_stopped_tasks_total offset 15m) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: halt applied (scope={{ $labels.scope }})"
+          description: >-
+            A kill-switch halt was applied or stopped running tasks in the last
+            15 minutes for scope {{ $labels.scope }}. Confirm the halt is
+            intentional and resume when the incident ends.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2ahalttriggered"
+
+      - alert: A2ATurnClaimsReaped
+        expr: a2a:server_claim_events:rate5m > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: turn claims are being recovered ({{ $labels.event }})"
+          description: >-
+            The claim reaper has recovered tasks ({{ $labels.event }}) in every
+            five-minute window for 10 minutes: replicas are crashing, being
+            killed before drain finishes, or stalling past the claim lease.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2aturnclaimsreaped"
+
+      - alert: A2ASubscribeNotificationsDegraded
+        expr: |
+          sum by (job) (a2a:server_subscribe_wakes:rate5m{cause="resync"}) > 0.02
+            or
+          (
+            sum by (job) (a2a:server_subscribe_wakes:rate5m{cause="timeout"})
+              /
+            sum by (job) (a2a:server_subscribe_wakes:rate5m)
+            > 0.8
+            and on (job)
+            sum by (job) (a2a:server_subscribe_wakes:rate5m) > 0.1
+          )
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: cross-replica subscribe notifications degraded"
+          description: >-
+            Subscribe streams are repeatedly resyncing their notification
+            listener or falling back to poll timeouts (>80% timeouts over 15
+            minutes). Check database LISTEN connectivity.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2asubscribenotificationsdegraded"
+
+      - alert: A2ASteeringDropRatioHigh
+        expr: |
+          (
+            sum by (job) (a2a:server_steering:rate5m{outcome=~"full|ended|too_large|halted|unread"})
+              /
+            sum by (job) (a2a:server_steering:rate5m)
+            > 0.2
+          )
+            and on (job)
+          sum by (job) (a2a:server_steering:rate5m) > 0.05
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: {{ $value | humanizePercentage }} of steering messages were dropped or refused"
+          description: >-
+            More than 20% of steering messages ended as full, ended, too_large,
+            halted or unread for 15 minutes while handling more than 0.05 a
+            second. Split by outcome with a2a:server_steering:rate5m.
+          runbook_url: "https://a2a-rust.com/deployment/observability/alerts.html#a2asteeringdropratiohigh"

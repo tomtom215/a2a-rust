@@ -44,7 +44,7 @@ A custom store that does not return the position falls back to reading the
 log's end and then the task, which can lose the one event another replica has
 logged and not yet stored, or repeat one it logged and stored between the two
 reads
-([The log position a stored task reflects](../../building-agents/stores/replicas.md#the-log-position-a-stored-task-reflects)).
+([The log position a stored task reflects](../../building-agents/stores/multi-tenant.md#the-log-position-a-stored-task-reflects)).
 And a store without an event log has nothing to replay: its subscribers get
 the ending and not the middle.
 

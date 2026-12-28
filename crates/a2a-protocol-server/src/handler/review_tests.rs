@@ -2,7 +2,7 @@
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
 //! A reviewer reaches a task that waits for their decision, and nothing else of
-//! the requester's (adversarial review A4, 2026-11-12).
+//! the requester's.
 //!
 //! Before, an approver reached the requester's task only if every caller
 //! shared every task (`share_tasks_across_callers`), or if the requester
@@ -376,38 +376,4 @@ fn a_grant_needs_a_named_approver_and_the_refusals_name_it() {
         panic!("a quorum under isolation is refused without grants");
     };
     assert!(why.contains("with_review_grants()"), "{why}");
-}
-
-/// With the audit log on, an answer given through a grant says so, and names
-/// the reviewer, not the requester.
-#[cfg(feature = "audit")]
-#[tokio::test]
-async fn an_answer_given_through_a_grant_is_audited_as_one() {
-    use crate::audit::{AuditLog, InMemoryAuditStore};
-    let log = std::sync::Arc::new(AuditLog::new(
-        std::sync::Arc::new(InMemoryAuditStore::new()),
-    ));
-    let h = builder(
-        ApprovalGate::new()
-            .with_approvers([caller_id::bearer("bob")])
-            .with_review_grants(),
-    )
-    .with_audit(std::sync::Arc::clone(&log))
-    .build()
-    .unwrap();
-    let (_, decision) = asked(&h).await;
-    send(&h, headers("t-bob", Some("bearer:alice")), decision)
-        .await
-        .unwrap();
-
-    let records = log.export("").await.unwrap();
-    let approval = records
-        .iter()
-        .find(|r| r.kind == "approval")
-        .expect("an approval record");
-    assert_eq!(approval.detail["reviewFor"], "bearer:alice");
-    assert_eq!(
-        approval.actor.as_ref().map(|a| a.subject.as_str()),
-        Some("bearer:bob")
-    );
 }

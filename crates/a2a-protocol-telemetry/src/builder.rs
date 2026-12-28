@@ -41,7 +41,7 @@ pub struct TelemetryBuilder {
     /// Whether `OTEL_METRICS_EXPORTER=prometheus` binds a listener of its own.
     #[cfg(feature = "prometheus")]
     prometheus_listener: bool,
-    /// Whether process and runtime metrics are reported (audit C-13).
+    /// Whether process and runtime metrics are reported.
     process_metrics: bool,
     /// The runtime whose metrics are reported; the one `build` runs in when
     /// `None`.
@@ -163,12 +163,9 @@ impl TelemetryBuilder {
     /// The least severe span exported, and event recorded on one (default
     /// `INFO`, the level of every span this SDK makes).
     ///
-    /// Until 2026-10-29 spans had no level filter: every `DEBUG` and `TRACE`
-    /// event of every crate in the process (h2's frames, hyper's, sqlx's)
-    /// that happened inside an exported span was exported as a span event,
-    /// and `RUST_LOG`, which filters only what is printed, could not turn
-    /// them off (audit C-01). Each layer now tells `tracing` its most
-    /// verbose level, so callsites below it are not even evaluated.
+    /// Each layer sets its most verbose level filter so `DEBUG` and `TRACE`
+    /// events from transport and database crates are neither evaluated nor
+    /// exported as span events unless explicitly enabled.
     #[must_use]
     pub const fn with_span_level(mut self, level: tracing::Level) -> Self {
         self.span_level = level;
@@ -427,6 +424,7 @@ impl TelemetryBuilder {
             .compression
             .map_or_else(|| compression::from_env(env, signal, &self.notes), Some);
         if let (Signal::Traces, Some(lf)) = (signal, &self.langfuse) {
+            lf.validate_endpoint()?;
             let endpoint = lf.traces_endpoint();
             return Ok(Target {
                 signal,

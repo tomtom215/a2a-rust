@@ -1,0 +1,9 @@
+%% SPDX-License-Identifier: Apache-2.0
+%% Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
+%%{init: {'flowchart': {'rankSpacing': 26, 'nodeSpacing': 20}}}%%
+flowchart TB
+    run(["Child running"]) --> settled{"Settled?"}
+    settled -->|"yes"| charge["Parent charged reported spend"]
+    settled -->|"no"| stop{"Cancelled, lost,<br/>or dropped?"}
+    stop -->|"yes"| cancel["CancelTask; reservation kept"]
+    stop -->|"no: parent gone"| lapse["Lease lapses; agent stops child"]

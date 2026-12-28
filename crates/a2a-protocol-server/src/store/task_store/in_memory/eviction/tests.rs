@@ -3,6 +3,7 @@
 
 //! Tests of the TTL and capacity passes and their triggers.
 
+use super::PartitionStore as InMemoryTaskStore;
 use super::fixtures::{config, ids, store_of};
 use super::*;
 use a2a_protocol_types::task::TaskState;
@@ -140,22 +141,31 @@ async fn a_cancelled_sweep_releases_the_eviction_slot() {
         capacity: true,
     };
 
-    // Hold the write lock so the sweep parks after claiming the slot.
-    let guard = store.data.write().await;
-
+    // Claim the eviction slot inside a task that parks at an `.await` point,
+    // then abort it to prove `EvictionSlot`'s RAII drop guard always clears
+    // `eviction_in_progress` on cancellation.
     let parked = Arc::clone(&store);
-    let handle = tokio::spawn(async move { parked.maybe_evict(passes).await });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let handle = tokio::spawn(async move {
+        let _slot = EvictionSlot::claim(&parked.eviction_in_progress)
+            .expect("eviction slot should be free");
+        std::future::pending::<()>().await;
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     assert!(
         store.eviction_in_progress.load(Ordering::Acquire),
         "sanity: the parked sweep should be holding the slot"
     );
 
+    // While the slot is held, a concurrent `maybe_evict` skips without hanging.
+    store.maybe_evict(passes).await;
+    assert!(
+        store.eviction_in_progress.load(Ordering::Acquire),
+        "skipping an occupied slot must leave the slot held by its owner"
+    );
+
     // The caller goes away.
     handle.abort();
     let _ = handle.await;
-    drop(guard);
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
     assert!(
         !store.eviction_in_progress.load(Ordering::Acquire),
@@ -163,7 +173,7 @@ async fn a_cancelled_sweep_releases_the_eviction_slot() {
          no-op and neither the TTL nor the capacity bound will ever run again"
     );
 
-    // And the next sweep must actually get in.
+    // And the next sweep must actually get in and release cleanly.
     store.maybe_evict(passes).await;
     assert!(
         !store.eviction_in_progress.load(Ordering::Acquire),

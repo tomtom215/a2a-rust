@@ -44,13 +44,10 @@ leaving a reader to infer them:
 3. **No continuity.** If this maintainer stops, the project stops. There is no
    succession provision, because there is no one to succeed to.
 
-None of this is a reason to distrust the code, which is gated by mechanisms
-that do not depend on who is watching — the conformance suites, the mutation
-gate, the fuzzers, the DCO check, and the gate-proof harnesses that verify
-those gates can fail. It *is* a reason not to read a complete set of governance
-files as a complete governance story. See
-[`docs/rust-sdk-assessment.md` §7](docs/rust-sdk-assessment.md) for what that
-distinction means in practice for downstream adoption.
+None of this is a reason to distrust the code, which is gated by automated
+mechanisms — official conformance suites, fuzzers, DCO checks, and CI gates.
+It *is* a reason to evaluate bus-factor risk openly alongside the technical
+evidence when adopting this SDK in production.
 
 ## Becoming a maintainer
 
@@ -63,7 +60,6 @@ via a GitHub issue or the email above.
 ## Security and conduct contacts
 
 See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and
-[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) for conduct reports. Note that
-addresses at `a2a-rust.dev` do **not** work — the domain is unregistered
-(NXDOMAIN, re-verified 2026-08-11). Use the GitHub channels or the email
-above.
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) for conduct reports, or contact
+the maintainer via GitHub or `tomf@tomtomtech.net`. Canonical documentation
+lives at [`https://a2a-rust.com`](https://a2a-rust.com).

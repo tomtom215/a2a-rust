@@ -33,3 +33,16 @@ level = 1
 enable = true
 limit-results = 20
 boost-hierarchy = 2
+heading-split-level = 1
+
+[output.html.search.chapter]
+# Keep full-text search focused on SDK guides and active references;
+# historical changelogs, upgrade archives, ADR logs, and raw benchmark
+# tables stay browsable via navigation without bloating the search index.
+"reference/adrs.md" = { enable = false }
+"reference/benchmarks.md" = { enable = false }
+"reference/changelog.md" = { enable = false }
+"reference/changelog" = { enable = false }
+"reference/cross-language-benchmarks.md" = { enable = false }
+"reference/upgrading.md" = { enable = false }
+"reference/upgrading" = { enable = false }

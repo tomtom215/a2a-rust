@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Tom F. <tomf@tomtomtech.net> (https://github.com/tomtom215)
 
-//! The per-call span and metric for a binding implemented outside this
-//! crate, such as `a2a-protocol-slimrpc` (ADR 0013, decision 2: "an RPC
-//! `SERVER` span per A2A method on every binding").
+//! Per-call RPC `SERVER` span and metric helper for out-of-tree custom
+//! transport bindings.
 //!
 //! The bindings in this crate open a [`ServerSpan`] directly. It stays
 //! private, with the per-binding status mapping beside it, so what is public

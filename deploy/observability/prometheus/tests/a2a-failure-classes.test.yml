@@ -29,6 +29,8 @@ tests:
         values: '0+1x30'
       - series: 'rpc_server_call_duration_seconds_count{job="callers",rpc_system_name="jsonrpc",rpc_status_code="-32009",error_type="-32009"}'
         values: '0+1x30'
+      - series: 'rpc_server_call_duration_seconds_count{job="callers",rpc_system_name="jsonrpc",rpc_status_code="-32010",error_type="-32010"}'
+        values: '0+1x30'
       - series: 'rpc_server_call_duration_seconds_count{job="callers",rpc_system_name="a2a_http_json",rpc_method="lf.a2a.v1.A2AService/GetTask",rpc_status_code="404"}'
         values: '0+2x30'
       - series: 'rpc_server_call_duration_seconds_count{job="callers",rpc_system_name="grpc",rpc_method="lf.a2a.v1.A2AService/GetTask",rpc_status_code="NOT_FOUND"}'
@@ -45,7 +47,7 @@ tests:
         eval_time: 25m
         exp_samples:
           - labels: '{rpc_system_name="jsonrpc"}'
-            value: 4
+            value: 5
           - labels: '{rpc_system_name="a2a_http_json"}'
             value: 2
           - labels: '{rpc_system_name="grpc"}'
@@ -89,6 +91,8 @@ tests:
       - series: 'rpc_client_call_duration_seconds_count{job="cli",server_address="gone",rpc_system_name="a2a_http_json",rpc_method="lf.a2a.v1.A2AService/GetTask",error_type="404"}'
         values: '0+1x30'
       - series: 'rpc_client_call_duration_seconds_count{job="cli",server_address="gone",rpc_system_name="jsonrpc",rpc_method="lf.a2a.v1.A2AService/GetTask",error_type="-32001"}'
+        values: '0+1x30'
+      - series: 'rpc_client_call_duration_seconds_count{job="cli",server_address="gone",rpc_system_name="jsonrpc",rpc_method="lf.a2a.v1.A2AService/SendMessage",error_type="-32010"}'
         values: '0+1x30'
       - series: 'rpc_client_call_duration_seconds_count{job="cli",server_address="slow",rpc_system_name="jsonrpc",rpc_method="lf.a2a.v1.A2AService/SendMessage"}'
         values: '0+8x30'
