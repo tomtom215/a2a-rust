@@ -163,7 +163,7 @@ All 11 A2A v1.0 methods are served over JSON-RPC 2.0, HTTP+JSON (REST), gRPC (`l
 |---|---|---|---|
 | **Official `a2a-tck`** (`5e6f37c`) | Full, minimal, & required-extension profiles (JSON-RPC, HTTP+JSON, gRPC) | **87 / 115 MUST pass, 0 fail** (5 skipped, 7 manual, 16 untested upstream); minimal 65 MUST pass | [`SPEC_COMPLIANCE.md`](SPEC_COMPLIANCE.md), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | **Go `a2a-inspector`** (`v1.0.0-alpha.2`) | Live SUT inspection across JSON-RPC, HTTP+JSON, and gRPC | **0 findings** across all 3 bindings | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
-| **Official `a2a-itk` ACTS** (`604239c6`) | JSON-RPC, gRPC, HTTP+JSON (v1.0) | **v1.0 conformant:** JSON-RPC 101/101, gRPC 88/88, HTTP+JSON 94/94 *(draft v1.1 not claimed complete)* | [`SPEC_COMPLIANCE.md`](SPEC_COMPLIANCE.md), [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) |
+| **Official `a2a-itk` ACTS** (`04aed595`) | A2A 1.0 across all three standard bindings | JSON-RPC 102/102, gRPC 89/89, HTTP+JSON 95/95 | [Standalone run](book/src/reference/conformance-testing.md#run-the-newer-acts-corpus-locally), [CI pins and scope](SPEC_COMPLIANCE.md) |
 | **4-Binding Equivalence & Interop** | JSON-RPC, REST, gRPC, and custom §12 WebSocket (`BIND-EQUIV-*`) + Go/Python interop | Gated in CI & nightly interop | [`crates/a2a-protocol-sdk/tests/binding_equivalence/`](crates/a2a-protocol-sdk/tests/binding_equivalence/) |
 
 Full conformance boundaries and claims live in the [Conformance Statement](https://a2a-rust.com/reference/conformance-statement.html) and [`SPEC_COMPLIANCE.md`](SPEC_COMPLIANCE.md). Verification gaps and `1.0` graduation criteria are tracked in [`ROADMAP.md`](ROADMAP.md) and [`STABILITY.md`](STABILITY.md).

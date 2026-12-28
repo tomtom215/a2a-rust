@@ -15,6 +15,21 @@ For releases prior to `0.15.0` (`0.2.0` through `0.14.1`), see the
 
 ## [Unreleased]
 
+### Fixed
+
+- A2A 1.0 task responses, streams and webhooks omit 1.1 generation, timeline
+  and timestamp fields. The server keeps the full task for 1.1 readers and
+  signs the content each recipient receives. Webhook registrations inherit
+  the request version unless they specify one.
+- On HTTP, a 1.1 `SendLiveMessage` opening that names a task and requests
+  `text/event-stream` now streams the continuation. JSON uplinks still get
+  one acknowledgement.
+- A send that loses a turn and observes a changed generation now reports
+  `TaskGenerationMismatch` before the busy error. Prometheus classifies this
+  conflict as a caller error and excludes it from server failure alerts.
+- Restored Rust 1.94 builds and SQLite-only test compilation. The Linux SSE
+  retention test now isolates allocator state and checks both runtime workers.
+
 ---
 
 ## [0.17.0] - 2026-12-28

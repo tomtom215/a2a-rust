@@ -122,6 +122,26 @@ The run writes `itk/acts-report-*.json`, one per binding. The ACTS job runs in
 `nightly.yml` (nightly and manual dispatch) and on releases (`release.yml`),
 attesting the summary onto each released `.crate`.
 
+### Run the newer ACTS corpus locally
+
+The nightly job also exercises multi-agent traversal, which uses a separate
+instruction contract. To run just ACTS at the newer revision from the
+repository root, use a separate checkout with Rust and [uv](https://docs.astral.sh/uv/).
+
+```bash
+mount_dir="$PWD/itk"
+runner="$(mktemp -d)"
+git clone https://github.com/a2aproject/a2a-itk.git "$runner"
+cd "$runner"
+git checkout --detach 04aed595bbcf5eeb445507e2363a4724948b7b5f
+uv run --locked run_acts.py --mount "$mount_dir" --sdk a2a-rust \
+  --language rust --transport all --spec-version 1.0 --out reports/1.0
+```
+
+Run the same command with `--spec-version 1.1 --out reports/1.1` for the
+preview. Keep the reports separate. Each binding runs against a fresh
+agent and the two versions have different test inventories.
+
 ## Official Go `a2a-inspector`
 
 The `conformance` job in `.github/workflows/ci.yml` also validates the live `a2a-tck-sut` across JSON-RPC,

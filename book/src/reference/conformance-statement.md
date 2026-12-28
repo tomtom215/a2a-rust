@@ -17,6 +17,12 @@ for the requirement-by-requirement traceability matrix.
   when opted in (`DispatchConfig::supported_versions` / `GrpcConfig::supported_versions`, including early `ProtocolVersion::V1_1` preview),
   and clients skip unrecognized future `StreamResponse` frames fail-open (`EventStream::skipped_frames()`).
 
+For a shared task, the server retains its complete history and selects fields
+for each reader before signing. A 1.0 response keeps `status.timestamp` and
+omits the 1.1 event timestamp, generation, timeline, task dates and artifact
+generation spans. Webhooks use their explicit delivery version or inherit
+the version of the request that registered them.
+
 ## External suites
 
 **Official `a2aproject/a2a-tck`** (pinned at `5e6f37c2d38eb3d7684686243c34d365c83df49b`, run in `.github/workflows/ci.yml` against `tck/sut`):
@@ -37,7 +43,13 @@ In the full profile the suite classifies the requirements it models as:
 
 **Official Go `a2aproject/a2a-inspector`** (`v1.0.0-alpha.2`, run in `.github/workflows/ci.yml`): **0 findings** across JSON-RPC, HTTP+JSON, and gRPC.
 
-**Official `a2aproject/a2a-itk` ACTS** (pinned at `604239c6`, run in `.github/workflows/nightly.yml` and `.github/workflows/release.yml`): v1.0 conformant across JSON-RPC (101/101), gRPC (88/88), and HTTP+JSON (94/94). Draft v1.1 scenarios are not claimed complete.
+**Official `a2aproject/a2a-itk` ACTS** (pinned at `604239c6`, run in `.github/workflows/nightly.yml` and `.github/workflows/release.yml`): v1.0 conformant across JSON-RPC (101/101), gRPC (88/88), and HTTP+JSON (94/94). The [standalone run](./conformance-testing.md#run-the-newer-acts-corpus-locally)
+at `04aed595` grades 102/102 JSON-RPC, 89/89 gRPC and 95/95 HTTP+JSON
+checks on 1.0. These counts include checks repeated across bindings.
+The separate 1.1 run at the same revision passed 186/186 JSON-RPC,
+180/180 gRPC and 177/177 HTTP+JSON checks. These results apply to the
+[preview corpus](https://github.com/a2aproject/a2a-itk/tree/04aed595bbcf5eeb445507e2363a4724948b7b5f/scenarios/acts).
+The 1.1 specification may still change before release.
 
 ## Where the claim stops
 
