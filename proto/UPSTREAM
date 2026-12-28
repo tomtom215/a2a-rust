@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-# The upstream release `a2a_v1/a2a.proto` is copied from, byte for byte.
-#
-# key=value, one per line. Read offline by scripts/check_proto_copies.sh (every
-# vendored copy must hash to `sha256`) and online by
-# scripts/check_a2a_proto_upstream.sh (the tag must still resolve to `commit`,
-# the file there must still hash to `sha256`, and no newer A2A release may
-# carry a different proto). Change all of them together, never one.
+# Code generation uses a pinned revision of the upstream preview branch.
+# check_proto_copies.sh verifies the vendored digest without network access.
 repository=https://github.com/a2aproject/A2A
-tag=dev-1.1
+ref=refs/heads/dev-1.1
 commit=97914c1b7f0b6ceff1e2a5e2b11894d72767c10d
 path=specification/a2a.proto
 sha256=d3ed0db7764cf693e47d46b359afd6da902191cc5c0ff419f8a55ff3457a8d1c
+
+# check_a2a_proto_upstream.sh independently checks the stable wire baseline.
+release_tag=v1.0.1
+release_commit=3303592588e388e62e0f69f701af531d2f4e3991
+release_sha256=e195bf96ab630c69797851970203e1b2b6b19528f2e9803b7d904b91a5104016

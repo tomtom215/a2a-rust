@@ -69,10 +69,10 @@ for copy in "${COPIES[@]}"; do
     done < <(find "$copy/a2a_v1" -type f -name '*.proto' 2>/dev/null | sort)
 done
 
-# The reference must also be the upstream release it claims to be. Until
+# The reference must also be the upstream revision it claims to be. Until
 # 2026-10-10 nothing checked that: every copy agreed with every other while all
 # six were still A2A v1.0.0's text, five months after v1.0.1 rewrote the tenant
-# comments. `proto/UPSTREAM` records the release; this is the offline half of
+# comments. `proto/UPSTREAM` records the revision; this is the offline half of
 # the check (`check_a2a_proto_upstream.sh` is the online half).
 PIN_FILE="proto/UPSTREAM"
 pinned_sha=$(sed -n 's/^sha256=//p' "$PIN_FILE")
@@ -101,6 +101,9 @@ if [ "$fail" -ne 0 ]; then
     exit 1
 fi
 
+# Keep the nightly alarm covered in offline CI as well.
+bash scripts/ci/test_proto_upstream.sh
+
 printf 'check_proto_copies: %d file(s) x %d cop(ies) — all identical, a2a.proto = %s %s\n' \
     "${#REFERENCE_FILES[@]}" "${#COPIES[@]}" \
-    "$(sed -n 's/^tag=//p' "$PIN_FILE")" "$pinned_sha"
+    "$(sed -n 's/^ref=//p' "$PIN_FILE")" "$pinned_sha"
